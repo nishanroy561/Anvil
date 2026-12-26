@@ -122,9 +122,6 @@ export const me = () => request<UserOut>("/v1/auth/me");
 
 export const listProjects = () => request<Project[]>("/v1/projects");
 
-export const createProject = (name: string) =>
-  request<Project>("/v1/projects", { method: "POST", body: JSON.stringify({ name }) });
-
 export const listApiKeys = (projectId: string) =>
   request<ApiKey[]>(`/v1/projects/${projectId}/api-keys`);
 
@@ -153,7 +150,7 @@ export interface TraceFilters {
   limit?: number;
 }
 
-export function traceQueryString(f: TraceFilters): string {
+function traceQueryString(f: TraceFilters): string {
   const params = new URLSearchParams();
   if (f.q) params.set("q", f.q);
   if (f.status) params.set("status", f.status);

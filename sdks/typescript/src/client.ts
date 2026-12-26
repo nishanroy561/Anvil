@@ -10,10 +10,10 @@
 
 import { Trace, applyRedact, type RedactHook } from "./wire.js";
 
-export const DEFAULT_BASE_URL = "http://localhost:8000";
+const DEFAULT_BASE_URL = "http://localhost:8000";
 /** The wire schema caps a batch at 500 traces. */
-export const MAX_BATCH = 500;
-export const BACKOFF_BASE_MS = 500;
+const MAX_BATCH = 500;
+const BACKOFF_BASE_MS = 500;
 export const BACKOFF_MAX_MS = 30_000;
 
 export interface Stats {

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { isTruncationMarker } from "@/lib/types";
 
 /** Marker ingest leaves when a field blew the size cap — never render it as data. */
-export function TruncationNotice({ bytes }: { bytes?: number }) {
+function TruncationNotice({ bytes }: { bytes?: number }) {
   return (
     <div className="rounded-md border border-line bg-iron-850 px-3 py-2 text-2xs text-ink-muted">
       Content truncated at ingest

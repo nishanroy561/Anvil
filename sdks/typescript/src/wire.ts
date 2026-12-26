@@ -22,7 +22,7 @@ export const MAX_FIELD_BYTES = 100_000;
 const PREVIEW_CHARS = 2048;
 const TRUNCATED_FLAG = "anvil_truncated";
 
-export function newId(): string {
+function newId(): string {
   // Client-generated UUIDs make ingestion idempotent — a retried batch upserts
   // the same rows rather than duplicating them.
   return randomUUID();
@@ -50,7 +50,7 @@ function encode(value: unknown): string {
   }
 }
 
-export function coerce(value: unknown): unknown {
+function coerce(value: unknown): unknown {
   if (value === undefined) return null;
   if (value === null || ["string", "number", "boolean"].includes(typeof value)) return value;
   if (value instanceof Error) return `${value.name}: ${value.message}`;
@@ -61,7 +61,7 @@ export function coerce(value: unknown): unknown {
   }
 }
 
-export function truncateField(value: unknown): unknown {
+function truncateField(value: unknown): unknown {
   if (value === null || value === undefined) return null;
   const encoded = encode(value);
   const size = Buffer.byteLength(encoded, "utf8");

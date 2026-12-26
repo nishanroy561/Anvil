@@ -106,7 +106,7 @@ export interface FailureInboxPage {
 /** One org-month. Counters only ever move up (ADR-0022): `traces_ingested` means
  *  "ingested during this month", so retention deleting the traces doesn't reduce
  *  it. There is deliberately no quota or limit field — Anvil has no tiers. */
-export interface UsageMonth {
+interface UsageMonth {
   month: string;
   traces_ingested: number;
   eval_items: number;
@@ -122,7 +122,7 @@ export interface UsageSummary {
   current_month: UsageMonth | null;
 }
 
-export interface TimeBucket {
+interface TimeBucket {
   bucket: string;
   traces: number;
   errors: number;
@@ -169,7 +169,7 @@ export interface DatasetItem {
 
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
-export interface GraderSummary {
+interface GraderSummary {
   mean: number | null;
   pass_rate: number | null;
   scored_items: number;
@@ -183,7 +183,7 @@ export interface GraderSummary {
   tautological_items?: number;
 }
 
-export interface EvalRunSummary {
+interface EvalRunSummary {
   graders: Record<string, GraderSummary>;
   total_items: number;
   failed_items: number;
@@ -224,7 +224,7 @@ export interface EvalResult {
 }
 
 /** Why a grader declined to call a result. `null` when it did call one. */
-export type InconclusiveReason =
+type InconclusiveReason =
   | "no_paired_scores"
   | "tautological"
   | "insufficient_data"
@@ -327,7 +327,7 @@ export interface MonitorSample {
   created_at: string;
 }
 
-export interface ScoreBucket {
+interface ScoreBucket {
   bucket: string;
   /** Null when every sample in the bucket errored — not zero. */
   mean_score: number | null;
