@@ -13,6 +13,7 @@ from .config import get_settings
 from .metrics import DLQ_DEPTH, STREAM_DEPTH
 from .redis_client import get_redis
 from .routers import (
+    alerts,
     auth,
     datasets,
     eval_runs,
@@ -94,5 +95,6 @@ app.include_router(traces.router)
 app.include_router(datasets.router)
 app.include_router(eval_runs.router)
 app.include_router(monitors.router)
+app.include_router(alerts.router)
 app.include_router(feedback.router)
 app.include_router(usage.router)
