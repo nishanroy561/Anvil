@@ -23,14 +23,14 @@ import json
 import sys
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "apps" / "worker"))
 
-from sqlalchemy import insert, select, text  # noqa: E402
-
+from _liveworker import refuse_if_worker_running  # noqa: E402
+from _tenants import drop_tenant  # noqa: E402
 from anvil_worker.alerter import evaluate  # noqa: E402
 from anvil_worker.channels import load_channels  # noqa: E402
 from anvil_worker.config import get_settings  # noqa: E402
@@ -44,9 +44,7 @@ from anvil_worker.tables import (  # noqa: E402
     monitor_scores,
     traces,
 )
-
-from _liveworker import refuse_if_worker_running  # noqa: E402
-from _tenants import drop_tenant  # noqa: E402
+from sqlalchemy import insert, select, text  # noqa: E402
 
 RECEIVED: list[dict] = []
 
@@ -67,7 +65,7 @@ class Receiver(BaseHTTPRequestHandler):
 
 
 def now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def setup(webhook_url: str):
@@ -126,7 +124,7 @@ async def setup(webhook_url: str):
 async def emit(project_id, n: int, output: str, minutes_ago: int = 1):
     """Traffic. `ok` either way — drift is invisible to status and cost."""
     async with engine.begin() as conn:
-        for i in range(n):
+        for _i in range(n):
             await conn.execute(
                 insert(traces).values(
                     id=uuid.uuid4(),
@@ -182,7 +180,6 @@ async def main() -> int:
     # A live worker's sampler claims monitors on its own 30-second tick, so it
     # would race this script for the very monitor under test.
     import redis.asyncio as _aioredis
-
     from anvil_worker.config import get_settings as _get_settings
     from anvil_worker.streams import PERSISTERS_GROUP, TRACES_STREAM
 

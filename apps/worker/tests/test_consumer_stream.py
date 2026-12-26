@@ -8,10 +8,9 @@ worker mid-run without losing a trace — depends on.
 import json
 import uuid
 
-from sqlalchemy import text
-
 from anvil_worker.db import engine
 from anvil_worker.streams import DLQ_STREAM, PERSISTERS_GROUP, TRACES_STREAM
+from sqlalchemy import text
 
 from .conftest import requires_services
 from .factories import make_trace

@@ -62,8 +62,10 @@ async def current_user(
         raise HTTPException(401, detail={"code": "unauthenticated", "message": "Login required"})
     try:
         user_id = _serializer().loads(token, max_age=get_settings().session_max_age_s)
-    except BadSignature:
-        raise HTTPException(401, detail={"code": "unauthenticated", "message": "Invalid session"})
+    except BadSignature as exc:
+        raise HTTPException(
+            401, detail={"code": "unauthenticated", "message": "Invalid session"}
+        ) from exc
     user = await session.get(User, uuid.UUID(user_id))
     if user is None:
         raise HTTPException(401, detail={"code": "unauthenticated", "message": "Unknown user"})

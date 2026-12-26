@@ -144,7 +144,7 @@ async def deliver(event: dict, rule: dict, configs: dict[str, dict]) -> bool:
             continue
         try:
             await asyncio.wait_for(channel.send(event, rule, config), timeout=DEFAULT_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             log.warning("alert channel %r timed out after %ss", name, DEFAULT_TIMEOUT_S)
             delivered = False
         except Exception:

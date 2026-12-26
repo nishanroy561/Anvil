@@ -8,11 +8,9 @@ retry window — falls out of that one decision.
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
-
 from anvil_worker.db import engine
 from anvil_worker.feedback_consumer import FeedbackConsumer, FeedbackEvent
 from anvil_worker.streams import (
@@ -20,6 +18,7 @@ from anvil_worker.streams import (
     FEEDBACK_DEFERRED_KEY,
     FEEDBACK_STREAM,
 )
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -27,7 +26,7 @@ pytestmark = requires_services
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def insert_trace(project_id: uuid.UUID, trace_id: uuid.UUID | None = None) -> uuid.UUID:

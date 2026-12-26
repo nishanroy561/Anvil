@@ -8,7 +8,7 @@ The API only *reads* `org_usage` — the worker's daily pass owns writing it
 (ADR-0022). Recomputing here would put a full table scan on a dashboard request.
 """
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
@@ -65,7 +65,7 @@ async def get_usage(
         for r in rows
     ]
 
-    this_month = _month_start(datetime.now(timezone.utc))
+    this_month = _month_start(datetime.now(UTC))
     return UsageSummary(
         # Oldest first: the panel reads as a timeline, and a chart would otherwise
         # have to reverse it.

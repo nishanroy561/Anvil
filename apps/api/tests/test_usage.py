@@ -6,11 +6,10 @@ that implies a ceiling implies an upgrade.
 """
 
 import uuid
-from datetime import date, datetime, timedelta, timezone
-
-from sqlalchemy import text
+from datetime import UTC, date, datetime, timedelta
 
 from anvil_api.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -19,7 +18,7 @@ pytestmark = requires_services
 
 def month_of(offset: int = 0) -> date:
     """First of the month, `offset` months back."""
-    today = datetime.now(timezone.utc).date().replace(day=1)
+    today = datetime.now(UTC).date().replace(day=1)
     for _ in range(offset):
         today = (today - timedelta(days=1)).replace(day=1)
     return today
@@ -49,7 +48,7 @@ async def insert_usage(
                 "month": month,
                 "t": traces,
                 "i": items,
-                "now": datetime.now(timezone.utc),
+                "now": datetime.now(UTC),
             },
         )
 

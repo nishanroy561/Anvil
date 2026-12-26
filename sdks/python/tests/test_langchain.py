@@ -4,10 +4,11 @@ Everything here runs on langchain's fake models: the suite is keyless and makes
 no network calls (CLAUDE.md).
 """
 
-from typing import List
 from uuid import uuid4
 
+import anvil_sdk as anvil
 import pytest
+from anvil_sdk.langchain import AnvilCallbackHandler
 from langchain_core.documents import Document
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.outputs import ChatGeneration, LLMResult
@@ -16,12 +17,9 @@ from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 
-import anvil_sdk as anvil
-from anvil_sdk.langchain import AnvilCallbackHandler
-
 
 class StubRetriever(BaseRetriever):
-    def _get_relevant_documents(self, query: str, *, run_manager=None) -> List[Document]:
+    def _get_relevant_documents(self, query: str, *, run_manager=None) -> list[Document]:
         return [Document(page_content=f"about {query}", metadata={"source": "kb-1"})]
 
 

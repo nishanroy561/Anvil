@@ -34,7 +34,7 @@ import json
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -43,8 +43,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apps" / "worker"))
 
 import redis.asyncio as aioredis  # noqa: E402
-from sqlalchemy import select  # noqa: E402
-
+from _liveworker import refuse_if_worker_running  # noqa: E402
+from _tenants import drop_tenant  # noqa: E402
 from anvil_worker.config import get_settings  # noqa: E402
 from anvil_worker.db import engine  # noqa: E402
 from anvil_worker.eval_runner import EvalRunner  # noqa: E402
@@ -52,10 +52,9 @@ from anvil_worker.feedback_consumer import FeedbackConsumer  # noqa: E402
 from anvil_worker.graders import load_graders  # noqa: E402
 from anvil_worker.ingest_consumer import IngestConsumer  # noqa: E402
 from anvil_worker.streams import FEEDBACK_DEFERRED_KEY  # noqa: E402
-from anvil_worker.tables import eval_results, feedback as feedback_table  # noqa: E402
-
-from _liveworker import refuse_if_worker_running  # noqa: E402
-from _tenants import drop_tenant  # noqa: E402
+from anvil_worker.tables import eval_results  # noqa: E402
+from anvil_worker.tables import feedback as feedback_table  # noqa: E402
+from sqlalchemy import select  # noqa: E402
 
 BASE = "http://localhost:8000"
 PASSWORD = "hunter2hunter2"
@@ -67,7 +66,7 @@ USER = "end-user-42"
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ---- live API helpers -------------------------------------------------------

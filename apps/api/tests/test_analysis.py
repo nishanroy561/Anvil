@@ -10,7 +10,6 @@ the half it skipped is the half this product exists for.
 import uuid
 
 import pytest
-
 from anvil_api.services.analysis import (
     MIN_N,
     _mcnemar_exact,

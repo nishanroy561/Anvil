@@ -58,7 +58,7 @@ def load_config(path: str) -> dict:
     anyone who wants comments and block strings `pip install anvil-sdk[cli]`.
     """
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             raw = fh.read()
     except OSError as exc:
         raise CliError(f"couldn't read config {path!r}: {exc}") from exc
@@ -96,7 +96,7 @@ def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
         if target.get("prompt"):
             raise CliError("target has both 'prompt' and 'prompt_file'; use one")
         try:
-            with open(prompt_file, "r", encoding="utf-8") as fh:
+            with open(prompt_file, encoding="utf-8") as fh:
                 target["prompt"] = fh.read()
         except OSError as exc:
             raise CliError(f"couldn't read prompt_file {prompt_file!r}: {exc}") from exc

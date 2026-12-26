@@ -8,7 +8,6 @@ $0.00 despite seven billable API calls.
 import asyncio
 
 import pytest
-
 from anvil_worker.config import get_settings
 from anvil_worker.graders import GradeContext, load_graders, run_grader
 

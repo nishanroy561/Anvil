@@ -34,12 +34,11 @@ os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["REDIS_URL"] = TEST_REDIS_URL
 os.environ["SECRET_KEY"] = "test-secret"
 
-from httpx import ASGITransport, AsyncClient  # noqa: E402
-
 from anvil_api.db import engine  # noqa: E402
 from anvil_api.main import app  # noqa: E402
 from anvil_api.models import Base  # noqa: E402
 from anvil_api.redis_client import get_redis  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
 
 
 def _reachable(url: str, default_port: int) -> bool:

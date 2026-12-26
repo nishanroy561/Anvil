@@ -26,11 +26,10 @@ import subprocess
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-
 from _tenants import drop_tenant
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +41,7 @@ TRACE_NAMES = ["rag query", "support chat", "summarize", "classify ticket"]
 
 def make_trace() -> dict:
     """One synthetic trace with 5–10 spans and a plausible shape."""
-    started = datetime.now(timezone.utc) - timedelta(seconds=random.uniform(0, 3600))
+    started = datetime.now(UTC) - timedelta(seconds=random.uniform(0, 3600))
     span_count = random.randint(5, 10)
     root_id = str(uuid.uuid4())
     duration_ms = random.randint(200, 4000)

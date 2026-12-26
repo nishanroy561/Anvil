@@ -7,7 +7,6 @@ leave judging byte-identical to the untraced case.
 """
 
 import pytest
-
 from anvil_worker import dogfood
 from anvil_worker.graders import GradeContext
 from anvil_worker.graders.judges import AccuracyJudge, Verdict

@@ -1,12 +1,11 @@
 import asyncio
 
 from alembic import context
+from anvil_api.config import get_settings
+from anvil_api.models import Base
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
-from anvil_api.config import get_settings
-from anvil_api.models import Base
 
 config = context.config
 config.set_main_option("sqlalchemy.url", get_settings().database_url)

@@ -11,7 +11,7 @@ and the customer would lose the single most valuable signal they can send us
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from redis.asyncio import Redis
 
@@ -45,7 +45,7 @@ async def publish_feedback(
         "rating": rating,
         "comment": comment,
         "user_ref": user_ref,
-        "enqueued_at": datetime.now(timezone.utc).isoformat(),
+        "enqueued_at": datetime.now(UTC).isoformat(),
     }
     await redis.xadd(
         FEEDBACK_STREAM,

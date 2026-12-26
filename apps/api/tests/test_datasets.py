@@ -7,9 +7,8 @@ loop and an unbounded judge bill.
 
 import uuid
 
-from sqlalchemy import text
-
 from anvil_api.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 

@@ -7,7 +7,6 @@ LLM injected through `GradeContext.model_factory`.
 import asyncio
 
 import pytest
-
 from anvil_worker.graders import (
     GradeContext,
     GradeResult,

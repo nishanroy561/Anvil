@@ -29,7 +29,7 @@ import statistics
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import httpx
@@ -90,7 +90,7 @@ async def provision(base_url: str) -> tuple[httpx.AsyncClient, str, str]:
 async def seed(conn: asyncpg.Connection, project_id: str, total: int, spans_each: int) -> str:
     """Bulk-insert traces and spans. Returns the id of the 100-span trace."""
     pid = uuid.UUID(project_id)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     chunk = 2000
 
     written = 0
@@ -98,7 +98,7 @@ async def seed(conn: asyncpg.Connection, project_id: str, total: int, spans_each
         batch = min(chunk, total - written)
         trace_rows, span_rows = [], []
 
-        for i in range(batch):
+        for _i in range(batch):
             tid = uuid.uuid4()
             name = random.choice(NAMES)
             question = random.choice(QUESTIONS)

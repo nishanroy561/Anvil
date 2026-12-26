@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 SPAN_TYPES = ("llm", "retrieval", "tool", "embedding", "chain", "custom")
 
@@ -32,10 +33,10 @@ def new_id() -> str:
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
-def _iso(value: Optional[datetime]) -> Optional[str]:
+def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
@@ -89,16 +90,16 @@ class Span:
     name: str
     type: str = "custom"
     id: str = field(default_factory=new_id)
-    parent_span_id: Optional[str] = None
+    parent_span_id: str | None = None
     status: str = "in_progress"
     input: Any = None
     output: Any = None
     attributes: dict = field(default_factory=dict)
-    tokens_in: Optional[int] = None
-    tokens_out: Optional[int] = None
-    error: Optional[str] = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    error: str | None = None
     started_at: datetime = field(default_factory=utcnow)
-    ended_at: Optional[datetime] = None
+    ended_at: datetime | None = None
 
     # Set by the manual API (`start_span`) so `.end()` can close the contextvar
     # scope and submit. Unused by the context managers, which do it themselves.
@@ -107,12 +108,12 @@ class Span:
     def end(
         self,
         output: Any = None,
-        status: Optional[str] = None,
-        error: Optional[str] = None,
-        tokens_in: Optional[int] = None,
-        tokens_out: Optional[int] = None,
+        status: str | None = None,
+        error: str | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
         **attributes: Any,
-    ) -> "Span":
+    ) -> Span:
         if output is not None:
             self.output = output
         if error is not None:
@@ -157,11 +158,11 @@ class Trace:
     input: Any = None
     output: Any = None
     metadata: dict = field(default_factory=dict)
-    model: Optional[str] = None
-    session_id: Optional[str] = None
-    user_ref: Optional[str] = None
+    model: str | None = None
+    session_id: str | None = None
+    user_ref: str | None = None
     started_at: datetime = field(default_factory=utcnow)
-    ended_at: Optional[datetime] = None
+    ended_at: datetime | None = None
     spans: list = field(default_factory=list)
 
     _on_end: Any = field(default=None, repr=False, compare=False)
@@ -169,9 +170,9 @@ class Trace:
     def end(
         self,
         output: Any = None,
-        status: Optional[str] = None,
+        status: str | None = None,
         **metadata: Any,
-    ) -> "Trace":
+    ) -> Trace:
         if output is not None:
             self.output = output
         if metadata:
@@ -203,7 +204,7 @@ class Trace:
         }
 
 
-def apply_redact(trace: Trace, redact: Optional[Callable[[Any], Any]]) -> bool:
+def apply_redact(trace: Trace, redact: Callable[[Any], Any] | None) -> bool:
     """Runs the customer's redact hook over the trace and each span.
 
     Returns False if the hook asked to drop the trace (returned None). A hook

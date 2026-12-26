@@ -209,7 +209,7 @@ async def run_grader(
     timeout = settings.judge_timeout_s if is_judge else settings.grader_timeout_s
     try:
         result = await asyncio.wait_for(grader.grade(output, context, config), timeout=timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         log.warning("grader %r timed out after %ss", name, timeout)
         return None, f"grader timed out after {timeout}s"
     except Exception as exc:  # a plugin bug costs one score, not the run

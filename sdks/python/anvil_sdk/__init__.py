@@ -25,7 +25,8 @@ Spec: plan/sdk.md. Wire format: packages/shared/trace-schema.json.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 from ._client import AnvilClient
 from ._tracer import (
@@ -63,7 +64,7 @@ __all__ = [
 
 log = logging.getLogger("anvil_sdk")
 
-_client: Optional[AnvilClient] = None
+_client: AnvilClient | None = None
 
 
 def init(
@@ -71,10 +72,10 @@ def init(
     base_url: str = "http://localhost:8000",
     flush_interval: float = 2.0,
     max_queue: int = 1000,
-    redact: Optional[Callable[[Any], Any]] = None,
+    redact: Callable[[Any], Any] | None = None,
     timeout: float = 5.0,
     **kwargs: Any,
-) -> Optional[AnvilClient]:
+) -> AnvilClient | None:
     """Configure the global client.
 
     `redact` runs over every trace and span before anything leaves the process —
@@ -102,11 +103,11 @@ def init(
         return None
 
 
-def get_client() -> Optional[AnvilClient]:
+def get_client() -> AnvilClient | None:
     return _client
 
 
-def set_client(client: Optional[AnvilClient]) -> None:
+def set_client(client: AnvilClient | None) -> None:
     """Point the module-level API at a specific client. Mainly for tests."""
     global _client
     _client = client
@@ -115,8 +116,8 @@ def set_client(client: Optional[AnvilClient]) -> None:
 def feedback(
     trace_id: str,
     rating: int,
-    comment: Optional[str] = None,
-    user_ref: Optional[str] = None,
+    comment: str | None = None,
+    user_ref: str | None = None,
 ) -> None:
     """Attach an end-user thumbs up/down to a trace (-1 down, +1 up).
 

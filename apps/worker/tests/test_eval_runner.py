@@ -10,11 +10,10 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy import insert, select, text
-
 from anvil_worker.db import engine
 from anvil_worker.eval_runner import EvalRunner, summarize
 from anvil_worker.tables import dataset_items, datasets, eval_results, eval_runs
+from sqlalchemy import insert, select, text
 
 from .conftest import requires_services
 

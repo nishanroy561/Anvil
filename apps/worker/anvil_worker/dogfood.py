@@ -25,10 +25,12 @@ the normal ingest path, so aiming it at a project under evaluation mixes
 Anvil's own traffic into the customer data being measured.
 """
 
+import contextlib
 import logging
 import os
+from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
-from typing import Any, Iterator, Optional
+from typing import Any
 
 from .providers import load_env
 
@@ -42,7 +44,7 @@ _client: Any = None
 _resolved = False
 
 
-def get_client() -> Optional[Any]:
+def get_client() -> Any | None:
     """The internal-project client, or None when dogfooding is off.
 
     Memoised: resolution reads the environment and opens a background flusher
@@ -114,8 +116,8 @@ class Recorder:
         self,
         score: float,
         reasoning: str,
-        tokens_in: Optional[int] = None,
-        tokens_out: Optional[int] = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
     ) -> None:
         if self.span is None:
             return
@@ -134,7 +136,7 @@ _DISABLED = Recorder()
 
 
 @contextmanager
-def trace_judge(grader: str, model: Optional[str], prompt: str) -> Iterator[Recorder]:
+def trace_judge(grader: str, model: str | None, prompt: str) -> Iterator[Recorder]:
     """Wraps one judge call as a trace: `judge:<grader>` with one `llm` span.
 
     The two-level shape is deliberate — tokens live on spans in the wire format,
@@ -166,10 +168,8 @@ def trace_judge(grader: str, model: Optional[str], prompt: str) -> Iterator[Reco
         recorder = Recorder(traced, spanned)
     except Exception:  # noqa: BLE001
         log.debug("anvil: judge tracing setup failed", exc_info=True)
-        try:
+        with contextlib.suppress(Exception):  # noqa: BLE001
             stack.close()
-        except Exception:  # noqa: BLE001
-            pass
         yield _DISABLED
         return
 

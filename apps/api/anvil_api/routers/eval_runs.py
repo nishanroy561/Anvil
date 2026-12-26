@@ -7,7 +7,7 @@ after the worker has already spent the money.
 
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
@@ -305,7 +305,7 @@ async def cancel_eval_run(
             },
         )
     run.status = "cancelled"
-    run.completed_at = datetime.now(timezone.utc)
+    run.completed_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(run)
     return EvalRunOut.model_validate(run)

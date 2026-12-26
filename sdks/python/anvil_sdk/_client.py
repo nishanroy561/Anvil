@@ -10,12 +10,14 @@ wedged Anvil can never hold up interpreter exit.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import logging
 import random
 import threading
 import time
 from collections import deque
-from typing import Any, Callable, Optional
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 
@@ -67,9 +69,9 @@ class AnvilClient:
         base_url: str = DEFAULT_BASE_URL,
         flush_interval: float = 2.0,
         max_queue: int = 1000,
-        redact: Optional[Callable[[Any], Any]] = None,
+        redact: Callable[[Any], Any] | None = None,
         timeout: float = 5.0,
-        transport: Optional[httpx.BaseTransport] = None,
+        transport: httpx.BaseTransport | None = None,
         start_worker: bool = True,
     ) -> None:
         self.api_key = api_key
@@ -108,7 +110,7 @@ class AnvilClient:
             },
         )
 
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         if start_worker:
             self._thread = threading.Thread(
                 target=self._run, name="anvil-flusher", daemon=True
@@ -138,8 +140,8 @@ class AnvilClient:
         self,
         trace_id: str,
         rating: int,
-        comment: Optional[str] = None,
-        user_ref: Optional[str] = None,
+        comment: str | None = None,
+        user_ref: str | None = None,
     ) -> None:
         """Attach an end-user thumbs up/down to a trace. Never blocks, never raises.
 
@@ -319,7 +321,7 @@ class AnvilClient:
             self._feedback.appendleft(item)
             self.stats.feedback_queued = len(self._feedback)
 
-    def _bump_feedback_backoff(self, retry_after: Optional[str] = None) -> None:
+    def _bump_feedback_backoff(self, retry_after: str | None = None) -> None:
         if retry_after:
             try:
                 self._feedback_backoff = min(float(retry_after), BACKOFF_MAX)
@@ -331,7 +333,7 @@ class AnvilClient:
         self._feedback_backoff = min(BACKOFF_MAX, nxt) * (0.5 + random.random() * 0.5)
         self._feedback_next_attempt = time.monotonic() + self._feedback_backoff
 
-    def _bump_backoff(self, retry_after: Optional[str] = None) -> None:
+    def _bump_backoff(self, retry_after: str | None = None) -> None:
         if retry_after:
             try:
                 self._backoff = min(float(retry_after), BACKOFF_MAX)
@@ -377,7 +379,5 @@ class AnvilClient:
         except Exception:  # noqa: BLE001
             log.debug("anvil: shutdown flush failed", exc_info=True)
         finally:
-            try:
+            with contextlib.suppress(Exception):  # noqa: BLE001
                 self._http.close()
-            except Exception:  # noqa: BLE001
-                pass

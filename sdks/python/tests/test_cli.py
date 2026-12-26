@@ -12,7 +12,6 @@ import json
 import httpx
 import pytest
 import respx
-
 from anvil_sdk import cli
 
 BASE = "http://anvil.test"

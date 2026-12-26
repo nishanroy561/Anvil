@@ -11,7 +11,7 @@ indistinguishable from one that runs and finds nothing wrong.
 
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
@@ -220,7 +220,7 @@ async def monitor_score_series(
     look like a quality collapse.
     """
     monitor = await owned_monitor(monitor_id, caller, session)
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since = datetime.now(UTC) - timedelta(days=days)
 
     rows = await session.execute(
         select(MonitorScore.created_at, MonitorScore.scores)
@@ -231,7 +231,7 @@ async def monitor_score_series(
     buckets: dict[datetime, list[float]] = {}
     graders: list[str] = []
     for created_at, scores in rows:
-        day = created_at.astimezone(timezone.utc).replace(
+        day = created_at.astimezone(UTC).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
         for name, entry in (scores or {}).items():

@@ -7,10 +7,9 @@ genuinely still running.
 
 import uuid
 
-from sqlalchemy import text
-
 from anvil_worker.db import engine
 from anvil_worker.ingest_consumer import reap_stale_traces
+from sqlalchemy import text
 
 from .conftest import requires_services
 from .factories import make_trace, utc

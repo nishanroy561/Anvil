@@ -23,12 +23,13 @@ the delivery counter would dead-letter a perfectly healthy row after
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import socket
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from redis.asyncio import Redis
@@ -97,7 +98,7 @@ class FeedbackEvent:
         if enqueued_at is not None and enqueued_at.tzinfo is None:
             # A naive timestamp would make every age subtraction raise. UTC
             # everywhere is the convention (plan.md), so assume it.
-            enqueued_at = enqueued_at.replace(tzinfo=timezone.utc)
+            enqueued_at = enqueued_at.replace(tzinfo=UTC)
         return cls(
             id=event_id,
             project_id=project_id,
@@ -108,7 +109,7 @@ class FeedbackEvent:
             # A payload with no usable timestamp is treated as brand new. The
             # alternative — treating it as expired — would silently discard
             # feedback over a clock-format bug.
-            enqueued_at=enqueued_at or datetime.now(timezone.utc),
+            enqueued_at=enqueued_at or datetime.now(UTC),
         )
 
     def to_payload(self) -> dict:
@@ -367,7 +368,7 @@ class FeedbackConsumer:
         """
         if not events:
             return set()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         depth = int(await self.redis.zcard(FEEDBACK_DEFERRED_KEY) or 0)
 
         mapping: dict[str, float] = {}
@@ -411,12 +412,10 @@ class FeedbackConsumer:
         return out
 
     async def refresh_deferred_depth(self) -> None:
-        try:
+        with contextlib.suppress(RedisError):
             FEEDBACK_DEFERRED_DEPTH.set(
                 int(await self.redis.zcard(FEEDBACK_DEFERRED_KEY) or 0)
             )
-        except RedisError:
-            pass
 
     # ── batch processing ─────────────────────────────────────────────────
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 from uuid import UUID
 
 from ._wire import Span, Trace
@@ -62,7 +62,7 @@ def _text(value: Any) -> Any:
     return str(value)
 
 
-def _model_name(serialized: Optional[dict], kwargs: dict) -> Optional[str]:
+def _model_name(serialized: dict | None, kwargs: dict) -> str | None:
     params = kwargs.get("invocation_params") or {}
     for source, key in (
         (params, "model"),
@@ -77,7 +77,7 @@ def _model_name(serialized: Optional[dict], kwargs: dict) -> Optional[str]:
     return name if isinstance(name, str) else None
 
 
-def _usage(response: Any) -> tuple[Optional[int], Optional[int]]:
+def _usage(response: Any) -> tuple[int | None, int | None]:
     """Token counts moved between LLMResult.llm_output and per-generation
     usage_metadata across langchain versions; check both."""
     llm_output = getattr(response, "llm_output", None) or {}
@@ -101,10 +101,10 @@ class AnvilCallbackHandler(BaseCallbackHandler):
 
     def __init__(
         self,
-        trace_name: Optional[str] = None,
-        session_id: Optional[str] = None,
-        user_ref: Optional[str] = None,
-        metadata: Optional[dict] = None,
+        trace_name: str | None = None,
+        session_id: str | None = None,
+        user_ref: str | None = None,
+        metadata: dict | None = None,
         client: Any = None,
     ) -> None:
         self.trace_name = trace_name
@@ -112,14 +112,14 @@ class AnvilCallbackHandler(BaseCallbackHandler):
         self.user_ref = user_ref
         self.metadata = dict(metadata or {})
         self._client = client
-        self._spans: Dict[UUID, Span] = {}
-        self._trace: Optional[Trace] = None
-        self._root_run: Optional[UUID] = None
+        self._spans: dict[UUID, Span] = {}
+        self._trace: Trace | None = None
+        self._root_run: UUID | None = None
 
     # ---- plumbing ------------------------------------------------------
 
     @property
-    def trace(self) -> Optional[Trace]:
+    def trace(self) -> Trace | None:
         """The trace built by the last (or in-flight) run — `handler.trace.id`
         is how a caller round-trips the id to their frontend for feedback."""
         return self._trace
@@ -127,11 +127,11 @@ class AnvilCallbackHandler(BaseCallbackHandler):
     def _open(
         self,
         run_id: UUID,
-        parent_run_id: Optional[UUID],
+        parent_run_id: UUID | None,
         name: str,
         span_type: str,
         payload: Any,
-        attributes: Optional[dict] = None,
+        attributes: dict | None = None,
     ) -> Span:
         if self._trace is None or self._root_run is None:
             self._trace = Trace(
@@ -156,7 +156,7 @@ class AnvilCallbackHandler(BaseCallbackHandler):
         return span
 
     def _close(
-        self, run_id: UUID, output: Any = None, error: Optional[str] = None, **fields: Any
+        self, run_id: UUID, output: Any = None, error: str | None = None, **fields: Any
     ) -> None:
         span = self._spans.pop(run_id, None)
         if span is not None:
@@ -164,7 +164,7 @@ class AnvilCallbackHandler(BaseCallbackHandler):
         if run_id == self._root_run:
             self._finish(output=output, error=error)
 
-    def _finish(self, output: Any = None, error: Optional[str] = None) -> None:
+    def _finish(self, output: Any = None, error: str | None = None) -> None:
         """Root run finished: close and ship the trace."""
         from . import get_client
 

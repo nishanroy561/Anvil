@@ -6,10 +6,9 @@ write to Postgres on the request path — its only durable act is the XADD.
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from anvil_api.config import get_settings
 from anvil_api.redis_client import get_redis
 from anvil_api.services.normalize import TRUNCATED_FLAG
@@ -21,7 +20,7 @@ pytestmark = requires_services
 
 
 def utc(offset_s: float = 0) -> str:
-    return (datetime.now(timezone.utc) + timedelta(seconds=offset_s)).isoformat()
+    return (datetime.now(UTC) + timedelta(seconds=offset_s)).isoformat()
 
 
 def make_batch(count: int = 1, spans_per_trace: int = 1, **trace_overrides) -> dict:

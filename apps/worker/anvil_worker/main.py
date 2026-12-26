@@ -5,6 +5,7 @@ plan/evaluation.md §3/§6/§7, plan/retention.md).
 """
 
 import asyncio
+import contextlib
 import logging
 import signal
 
@@ -77,11 +78,9 @@ async def main() -> None:
 
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, _request_stop)
-        except NotImplementedError:
+        with contextlib.suppress(NotImplementedError):
             # Windows dev boxes: fall back to KeyboardInterrupt handling.
-            pass
+            loop.add_signal_handler(sig, _request_stop)
 
     log.info("anvil worker up (metrics on :%d)", settings.metrics_port)
     try:

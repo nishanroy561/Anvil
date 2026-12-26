@@ -9,10 +9,9 @@ counters. A shared `dropped` number would let trace loss hide feedback loss.
 
 import json
 
+import anvil_sdk as anvil
 import httpx
 import respx
-
-import anvil_sdk as anvil
 from anvil_sdk._client import AnvilClient
 
 FEEDBACK = "https://anvil.test/v1/feedback"

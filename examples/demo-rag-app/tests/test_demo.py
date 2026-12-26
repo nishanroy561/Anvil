@@ -6,17 +6,15 @@ Keyless: the LLM is the mock chat model from `demo.chain` (CLAUDE.md).
 
 import json
 
+import anvil_sdk as anvil
 import httpx
 import pytest
 import respx
-from fastapi.testclient import TestClient
-
-import anvil_sdk as anvil
 from anvil_sdk._client import AnvilClient
-
 from demo.app import app
 from demo.chain import DEMO_MODELS, MockChatModel, build_chain
 from demo.seed import seed
+from fastapi.testclient import TestClient
 
 INGEST = "https://anvil.test/v1/ingest/traces"
 

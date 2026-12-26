@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import random
 import time
-from typing import Any, List, Optional
+from typing import Any
 
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.documents import Document
@@ -64,9 +64,9 @@ class MockChatModel(BaseChatModel):
 
     def _generate(
         self,
-        messages: List[BaseMessage],
-        stop: Optional[List[str]] = None,
-        run_manager: Optional[CallbackManagerForLLMRun] = None,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
         **kwargs: Any,
     ) -> ChatResult:
         delay = self.latency_ms * (6 if self.slow else 1)
@@ -124,7 +124,7 @@ def _canned_answer(question: str) -> str:
 
 
 def build_model(
-    model: Optional[str] = None, fail: bool = False, slow: bool = False, degraded: bool = False
+    model: str | None = None, fail: bool = False, slow: bool = False, degraded: bool = False
 ) -> BaseChatModel:
     name = model or random.choice(DEMO_MODELS)
     if os.getenv("DEMO_LLM", "mock").lower() == "real":
@@ -137,11 +137,11 @@ def build_model(
     return MockChatModel(model=name, fail=fail, slow=slow, degraded=degraded)
 
 
-def format_docs(docs: List[Document]) -> str:
+def format_docs(docs: list[Document]) -> str:
     return "\n\n".join(f"[{d.metadata['source']}] {d.page_content}" for d in docs)
 
 
-def build_chain(model: Optional[BaseChatModel] = None, k: int = 3):
+def build_chain(model: BaseChatModel | None = None, k: int = 3):
     """The whole app in one runnable. Instrumentation is *not* in here — the
     caller attaches AnvilCallbackHandler, which is the one-line story."""
     retriever = DemoRetriever(k=k)

@@ -23,7 +23,7 @@ import asyncio
 import logging
 import random
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, select, update
 
@@ -50,7 +50,7 @@ LOOKBACK_MINUTES = 120
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def is_due(cron: str, last_run_at: datetime | None, now: datetime | None = None) -> bool:
@@ -63,7 +63,7 @@ def is_due(cron: str, last_run_at: datetime | None, now: datetime | None = None)
     if last_run_at is None:
         return True
     if last_run_at.tzinfo is None:
-        last_run_at = last_run_at.replace(tzinfo=timezone.utc)
+        last_run_at = last_run_at.replace(tzinfo=UTC)
 
     try:
         from croniter import croniter

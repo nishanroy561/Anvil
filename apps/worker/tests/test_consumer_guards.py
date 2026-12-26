@@ -6,9 +6,8 @@ a regressed trace could reach the database.
 
 import uuid
 
-from sqlalchemy import text
-
 from anvil_worker.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 from .factories import make_span, make_trace, utc

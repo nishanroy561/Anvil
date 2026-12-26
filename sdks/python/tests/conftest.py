@@ -1,9 +1,8 @@
 import json
 from pathlib import Path
 
-import pytest
-
 import anvil_sdk
+import pytest
 from anvil_sdk._client import AnvilClient
 
 # The SDK is only correct if what it emits validates against the same schema the

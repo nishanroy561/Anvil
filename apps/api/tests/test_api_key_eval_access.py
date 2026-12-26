@@ -8,9 +8,8 @@ hold identically on the new path — an API key reaching another project must
 
 import uuid
 
-from httpx import ASGITransport, AsyncClient
-
 from anvil_api.main import app
+from httpx import ASGITransport, AsyncClient
 
 from .conftest import requires_services
 

@@ -7,11 +7,10 @@ everything 1.0, looks healthy).
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import text
+from datetime import UTC, datetime, timedelta
 
 from anvil_api.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -74,7 +73,7 @@ async def insert_score(monitor_id: str, trace_id: str, scores: dict, days_ago: i
     # The timestamp is computed here rather than as `now() - interval` in SQL:
     # asyncpg binds an interval from a timedelta, not a string, and passing a
     # ready datetime keeps the helper obvious.
-    created_at = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    created_at = datetime.now(UTC) - timedelta(days=days_ago)
     async with engine.begin() as conn:
         await conn.execute(
             text(

@@ -8,13 +8,12 @@ after a POST would be testing the worker, which has its own suite.
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import text
+from datetime import UTC, datetime, timedelta
 
 from anvil_api.db import engine
 from anvil_api.redis_client import get_redis
 from anvil_api.streams import FEEDBACK_STREAM
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -22,7 +21,7 @@ pytestmark = requires_services
 
 
 def ago(**kwargs) -> datetime:
-    return datetime.now(timezone.utc) - timedelta(**kwargs)
+    return datetime.now(UTC) - timedelta(**kwargs)
 
 
 async def insert_trace(project_id: str, *, name: str = "ask", minutes: int = 5) -> str:

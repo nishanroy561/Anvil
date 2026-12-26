@@ -19,7 +19,7 @@ than a dependency. Three properties make it safe to be wrong about:
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from redis.asyncio import Redis
 
@@ -38,7 +38,7 @@ async def publish(redis: Redis) -> int:
     """Write the current snapshot. Returns how many plugin graders were announced."""
     entries = plugin_snapshot()
     payload = json.dumps(
-        {"published_at": datetime.now(timezone.utc).isoformat(), "graders": entries}
+        {"published_at": datetime.now(UTC).isoformat(), "graders": entries}
     )
     await redis.set(REGISTRY_KEY, payload, ex=TTL_S)
     return len(entries)

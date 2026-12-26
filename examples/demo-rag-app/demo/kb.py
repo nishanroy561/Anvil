@@ -7,7 +7,6 @@ keyword overlap over a dozen documents, with no vector store to install.
 from __future__ import annotations
 
 import random
-from typing import List
 
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
@@ -53,7 +52,7 @@ class DemoRetriever(BaseRetriever):
 
     def _get_relevant_documents(
         self, query: str, *, run_manager: CallbackManagerForRetrieverRun = None
-    ) -> List[Document]:
+    ) -> list[Document]:
         import time
 
         time.sleep(self.latency_ms / 1000)

@@ -7,12 +7,11 @@ dataset must survive the deletion of the traces it was built from.
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import text
+from datetime import UTC, datetime, timedelta
 
 from anvil_worker import retention as ret
 from anvil_worker.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -20,7 +19,7 @@ pytestmark = requires_services
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def insert_traces(

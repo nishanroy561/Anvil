@@ -6,11 +6,10 @@ pipeline's own round trip is covered in the worker suite.
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import text
+from datetime import UTC, datetime, timedelta
 
 from anvil_api.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -18,7 +17,7 @@ pytestmark = requires_services
 
 
 def ago(**kwargs) -> datetime:
-    return datetime.now(timezone.utc) - timedelta(**kwargs)
+    return datetime.now(UTC) - timedelta(**kwargs)
 
 
 async def insert_trace(

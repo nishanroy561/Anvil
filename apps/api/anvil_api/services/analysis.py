@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import math
 import uuid
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 import numpy as np
 

@@ -1,6 +1,6 @@
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -90,5 +90,5 @@ async def revoke_api_key(
     pair = row.first()
     if pair is None:
         raise _NOT_FOUND
-    pair[0].revoked_at = datetime.now(timezone.utc)
+    pair[0].revoked_at = datetime.now(UTC)
     await session.commit()

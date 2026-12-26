@@ -13,7 +13,7 @@ hand-built rather than composed from generic filters:
 import base64
 import binascii
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import and_, func, select, tuple_
@@ -48,10 +48,10 @@ def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
         raw = base64.urlsafe_b64decode(cursor.encode()).decode()
         ts, trace_id = raw.split("|", 1)
         return datetime.fromisoformat(ts), uuid.UUID(trace_id)
-    except (ValueError, binascii.Error, UnicodeDecodeError):
+    except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
         raise HTTPException(
             400, detail={"code": "invalid_cursor", "message": "Malformed pagination cursor"}
-        )
+        ) from exc
 
 
 def _feedback_exists(negative: bool | None = None):
@@ -145,10 +145,10 @@ async def list_traces(
                     "message": f"Search needs at least {settings.search_min_chars} characters",
                 },
             )
-        window_start = since or datetime.now(timezone.utc) - timedelta(
+        window_start = since or datetime.now(UTC) - timedelta(
             days=settings.search_default_days
         )
-        oldest_allowed = datetime.now(timezone.utc) - timedelta(days=settings.search_max_days)
+        oldest_allowed = datetime.now(UTC) - timedelta(days=settings.search_max_days)
         if window_start < oldest_allowed:
             window_start = oldest_allowed
         filters.append(Trace.started_at >= window_start)
@@ -288,7 +288,7 @@ async def metrics_overview(
     job (checklist row 14).
     """
     project = await owned_project(project_id, user, session)
-    window_start = since or datetime.now(timezone.utc) - timedelta(days=7)
+    window_start = since or datetime.now(UTC) - timedelta(days=7)
     filters = [Trace.project_id == project.id, Trace.started_at >= window_start]
     if until is not None:
         filters.append(Trace.started_at <= until)

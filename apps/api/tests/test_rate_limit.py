@@ -5,11 +5,10 @@ a rate limiter must never become the outage.
 """
 
 import pytest
-from redis.exceptions import RedisError
-
 from anvil_api.config import get_settings
 from anvil_api.metrics import RATELIMIT_REJECTIONS
 from anvil_api.services import rate_limit
+from redis.exceptions import RedisError
 
 from .conftest import requires_services
 

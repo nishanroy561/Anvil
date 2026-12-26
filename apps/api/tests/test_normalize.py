@@ -5,7 +5,7 @@ field was oversized or one clock was wrong loses observability data exactly when
 the customer's system is misbehaving.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from anvil_api.services.normalize import (
     CLOCK_ADJUSTED_FLAG,
@@ -19,7 +19,7 @@ MAX_FIELD = 1024
 
 
 def utc(offset_s: float = 0) -> str:
-    return (datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc) + timedelta(seconds=offset_s)).isoformat()
+    return (datetime(2026, 7, 19, 12, 0, tzinfo=UTC) + timedelta(seconds=offset_s)).isoformat()
 
 
 def _trace(**overrides) -> dict:

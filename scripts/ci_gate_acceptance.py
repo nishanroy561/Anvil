@@ -28,7 +28,6 @@ import uuid
 from pathlib import Path
 
 import httpx
-
 from _tenants import DEFAULT_DATABASE_URL, drop_tenant_sync
 
 BASE = "http://localhost:8000"

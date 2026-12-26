@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from importlib.metadata import entry_points
 
 import pytest
-
 from anvil_worker import channels as ch
 from anvil_worker.graders import (
     GRADERS_ENTRY_POINT,
@@ -381,9 +380,8 @@ def test_a_plugin_with_no_schema_gets_a_permissive_one():
 def test_a_pydantic_config_schema_is_accepted():
     """plugins.md §1 writes the contract as `config_schema: type[BaseModel]`, so a
     pydantic model has to work as well as a plain dict."""
-    from pydantic import BaseModel
-
     from anvil_worker.graders import plugin_snapshot
+    from pydantic import BaseModel
 
     class Config(BaseModel):
         threshold: float = 0.5
@@ -434,9 +432,8 @@ def test_a_broken_config_schema_costs_the_form_not_the_grader(caplog):
 
 async def test_announcing_never_raises_when_redis_is_down():
     """A worker that cannot announce itself still grades; it just isn't listed."""
-    from redis.exceptions import ConnectionError as RedisConnectionError
-
     from anvil_worker.announce import Announcer
+    from redis.exceptions import ConnectionError as RedisConnectionError
 
     class DeadRedis:
         async def set(self, *_a, **_kw):

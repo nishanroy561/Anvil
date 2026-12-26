@@ -1,11 +1,11 @@
 """Trace payload builders for tests — the shape the API puts on the stream."""
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 
 def utc(offset_s: float = 0) -> str:
-    return (datetime.now(timezone.utc) + timedelta(seconds=offset_s)).isoformat()
+    return (datetime.now(UTC) + timedelta(seconds=offset_s)).isoformat()
 
 
 # `ended_at=None` must mean "still running", which is distinct from "not

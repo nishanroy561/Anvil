@@ -4,11 +4,10 @@ The demo org/user/project/key is the harness for every later phase's manual
 flows, so a broken seeder blocks the whole build.
 """
 
-from sqlalchemy import select
-
 from anvil_api.db import SessionLocal
 from anvil_api.models import ApiKey, Organization, Project, User
 from anvil_api.seed import DEMO_EMAIL, DEMO_PASSWORD, seed
+from sqlalchemy import select
 
 from .conftest import requires_services
 

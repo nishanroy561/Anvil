@@ -34,7 +34,7 @@ import asyncio
 import json
 import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -43,14 +43,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "apps" / "worker"))
 
 import redis.asyncio as aioredis  # noqa: E402
-from sqlalchemy import func, insert, select, text  # noqa: E402
-
 from anvil_worker import retention as ret  # noqa: E402
 from anvil_worker.config import get_settings  # noqa: E402
 from anvil_worker.db import engine  # noqa: E402
 from anvil_worker.eval_runner import EvalRunner  # noqa: E402
 from anvil_worker.graders import load_graders  # noqa: E402
 from anvil_worker.tables import eval_results, org_usage, traces  # noqa: E402
+from sqlalchemy import func, insert, select, text  # noqa: E402
 
 BASE = "http://localhost:8000"
 PASSWORD = "hunter2hunter2"
@@ -58,7 +57,7 @@ ANSWER = "Refunds land on your original payment method in 5-7 business days."
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def new_tenant(label: str) -> tuple[httpx.Client, str]:

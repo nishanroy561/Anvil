@@ -4,10 +4,9 @@ The rule under test throughout: whatever Anvil does, the host app is unaffected.
 No blocking, no exceptions, bounded memory.
 """
 
+import anvil_sdk as anvil
 import httpx
 import respx
-
-import anvil_sdk as anvil
 from anvil_sdk._client import BACKOFF_MAX, AnvilClient
 
 INGEST = "https://anvil.test/v1/ingest/traces"

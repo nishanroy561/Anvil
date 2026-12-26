@@ -31,10 +31,9 @@ os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["REDIS_URL"] = TEST_REDIS_URL
 
 import redis.asyncio as aioredis  # noqa: E402
-from sqlalchemy import text  # noqa: E402
-
 from anvil_worker.db import engine  # noqa: E402
 from anvil_worker.ingest_consumer import IngestConsumer  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 
 
 def _reachable(url: str, default_port: int) -> bool:

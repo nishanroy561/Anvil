@@ -6,7 +6,6 @@ error rather than a crash.
 """
 
 import pytest
-
 from anvil_worker import providers
 from anvil_worker.providers import (
     NO_KEY_ERROR,
@@ -14,7 +13,6 @@ from anvil_worker.providers import (
     default_provider,
     provider_for,
 )
-
 
 # Keys are cleared and `.env` loading is blocked for the whole suite by the
 # autouse `_keyless` fixture in conftest.py.

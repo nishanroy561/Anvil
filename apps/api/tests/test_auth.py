@@ -1,7 +1,6 @@
 """Phase-1 acceptance: signup/login/session flow (plan/architecture.md §7 step 6)."""
 
 import pytest
-
 from anvil_api.auth import SESSION_COOKIE
 
 from .conftest import requires_services

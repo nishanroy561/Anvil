@@ -67,7 +67,7 @@ async def ingest_traces(
     try:
         payload = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise _reject(400, "invalid_json", f"Body is not valid JSON: {exc.msg}")
+        raise _reject(400, "invalid_json", f"Body is not valid JSON: {exc.msg}") from exc
 
     if errors := validate_batch(payload):
         await record_stat(redis, key_id, "invalid")
@@ -97,9 +97,9 @@ async def ingest_traces(
     # spend a queue slot on a batch that was going to fail validation.
     try:
         depth = await stream_depth(redis)
-    except RedisError:
+    except RedisError as exc:
         log.error("redis unavailable at ingest; returning 503 so SDKs retry")
-        raise _reject(503, "buffer_unavailable", "Ingestion buffer unavailable; retry shortly")
+        raise _reject(503, "buffer_unavailable", "Ingestion buffer unavailable; retry shortly") from exc
 
     if depth > settings.ingest_high_water:
         await record_stat(redis, key_id, "backpressure")
@@ -120,9 +120,9 @@ async def ingest_traces(
             settings.ingest_max_field_bytes,
             settings.ingest_stream_maxlen,
         )
-    except RedisError:
+    except RedisError as exc:
         log.error("redis XADD failed at ingest; returning 503 so SDKs retry")
-        raise _reject(503, "buffer_unavailable", "Ingestion buffer unavailable; retry shortly")
+        raise _reject(503, "buffer_unavailable", "Ingestion buffer unavailable; retry shortly") from exc
 
     await record_stat(redis, key_id, "accepted")
     return {"accepted": accepted}
@@ -137,10 +137,10 @@ async def ingest_stats(context: ApiKeyContext = Depends(current_api_key_context)
     try:
         raw = await redis.hgetall(STATS_KEY)
         depth = await stream_depth(redis)
-    except RedisError:
+    except RedisError as exc:
         raise HTTPException(
             503, detail={"code": "stats_unavailable", "message": "Redis unavailable"}
-        )
+        ) from exc
 
     prefix = f"{key_id}:"
     counters = {

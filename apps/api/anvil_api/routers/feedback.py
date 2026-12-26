@@ -80,7 +80,7 @@ async def submit_feedback(
             user_ref=body.user_ref,
             maxlen=settings.feedback_stream_maxlen,
         )
-    except RedisError:
+    except RedisError as exc:
         count_rejection("buffer_unavailable")
         log.error("redis XADD failed at feedback; returning 503 so clients retry")
         raise HTTPException(
@@ -89,7 +89,7 @@ async def submit_feedback(
                 "code": "buffer_unavailable",
                 "message": "Feedback buffer unavailable; retry shortly",
             },
-        )
+        ) from exc
 
     return FeedbackAccepted(id=feedback_id)
 

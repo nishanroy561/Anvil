@@ -23,7 +23,7 @@ connects the sampler to alerting.
 import asyncio
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, case, func, select, update
 
@@ -41,7 +41,7 @@ COMPARISONS = ("gt", "lt", "gte", "lte")
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def breaches(value: float | None, comparison: str, threshold: float) -> bool:

@@ -8,9 +8,8 @@ pairing across the stored snapshots, and the refusals.
 import json
 import uuid
 
-from sqlalchemy import text
-
 from anvil_api.db import engine
+from sqlalchemy import text
 
 from .conftest import requires_services
 
@@ -61,7 +60,7 @@ async def seed_run(
                 "n": len(item_ids),
             },
         )
-        for item_id, score in zip(item_ids, scores):
+        for item_id, score in zip(item_ids, scores, strict=True):
             entry = {"error": "grader timed out"} if score is None else {"score": score}
             if score is not None and tautological:
                 entry["tautological"] = True

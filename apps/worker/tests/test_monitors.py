@@ -7,11 +7,9 @@ genuinely fired.
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import insert, select, text
-
 from anvil_worker import alerter as alerter_mod
 from anvil_worker import sampler as sampler_mod
 from anvil_worker.alerter import Alerter, breaches, evaluate, measure
@@ -24,6 +22,7 @@ from anvil_worker.tables import (
     monitor_scores,
     traces,
 )
+from sqlalchemy import insert, select, text
 
 from .conftest import requires_services
 
@@ -31,7 +30,7 @@ pytestmark = requires_services
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def make_traces(project_id, n=10, *, status="ok", output="fine", minutes_ago=1,

@@ -11,23 +11,24 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from typing import Any, Callable, Iterator, Optional
+from typing import Any
 
 from ._wire import Span, Trace
 
 log = logging.getLogger("anvil_sdk")
 
-_current_trace: ContextVar[Optional[Trace]] = ContextVar("anvil_trace", default=None)
-_current_span: ContextVar[Optional[Span]] = ContextVar("anvil_span", default=None)
+_current_trace: ContextVar[Trace | None] = ContextVar("anvil_trace", default=None)
+_current_span: ContextVar[Span | None] = ContextVar("anvil_span", default=None)
 
 
-def current_trace() -> Optional[Trace]:
+def current_trace() -> Trace | None:
     return _current_trace.get()
 
 
-def current_span() -> Optional[Span]:
+def current_span() -> Span | None:
     return _current_span.get()
 
 
@@ -39,10 +40,10 @@ def _describe(exc: BaseException) -> str:
 def trace(
     name: str,
     input: Any = None,
-    metadata: Optional[dict] = None,
-    model: Optional[str] = None,
-    session_id: Optional[str] = None,
-    user_ref: Optional[str] = None,
+    metadata: dict | None = None,
+    model: str | None = None,
+    session_id: str | None = None,
+    user_ref: str | None = None,
     client: Any = None,
 ) -> Iterator[Trace]:
     """Root of a unit of work. `trace.id` is a client-generated UUID, exposed so
@@ -83,7 +84,7 @@ def span(
     name: str,
     type: str = "custom",
     input: Any = None,
-    attributes: Optional[dict] = None,
+    attributes: dict | None = None,
 ) -> Iterator[Span]:
     """A step inside a trace. Nests under whatever span is active, if any.
 
@@ -94,7 +95,7 @@ def span(
     parent = _current_span.get()
     owner = _current_trace.get()
 
-    implicit: Optional[Any] = None
+    implicit: Any | None = None
     if owner is None:
         implicit = trace(name, input=input)
         owner = implicit.__enter__()
@@ -148,7 +149,7 @@ def start_trace(name: str, **kwargs: Any) -> Trace:
     return obj
 
 
-def start_span(name: str, type: str = "custom", **kwargs: Any) -> Optional[Span]:
+def start_span(name: str, type: str = "custom", **kwargs: Any) -> Span | None:
     """Manual counterpart to `span()`. Returns None if no trace is active."""
     owner = _current_trace.get()
     if owner is None:
@@ -161,10 +162,8 @@ def start_span(name: str, type: str = "custom", **kwargs: Any) -> Optional[Span]
     token = _current_span.set(obj)
 
     def finish(_: Span) -> None:
-        try:
+        with suppress(ValueError):
             _current_span.reset(token)
-        except ValueError:
-            pass
 
     obj._on_end = finish
     return obj
@@ -185,9 +184,9 @@ def _capture_args(func: Callable, args: tuple, kwargs: dict) -> Any:
 
 
 def observe(
-    _func: Optional[Callable] = None,
+    _func: Callable | None = None,
     *,
-    name: Optional[str] = None,
+    name: str | None = None,
     type: str = "custom",
     capture_input: bool = True,
     capture_output: bool = True,

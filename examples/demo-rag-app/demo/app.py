@@ -9,12 +9,11 @@ import os
 import re
 from contextlib import asynccontextmanager
 
+import anvil_sdk as anvil
+from anvil_sdk.langchain import AnvilCallbackHandler
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-
-import anvil_sdk as anvil
-from anvil_sdk.langchain import AnvilCallbackHandler
 
 from .chain import build_chain
 from .ui import PAGE

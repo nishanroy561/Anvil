@@ -4,11 +4,10 @@ Covers edge-case checklist row 17's sibling concern — a credential only ever
 resolves resources inside its own org, and a revoked key resolves nothing.
 """
 
-from fastapi import Depends
-
 from anvil_api.auth import current_project_from_api_key
 from anvil_api.main import app
 from anvil_api.models import Project
+from fastapi import Depends
 
 from .conftest import requires_services
 
