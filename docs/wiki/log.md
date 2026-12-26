@@ -25,4 +25,5 @@
   - `fb015f3` **Batch P1-4:** Fixed responsive overflow in `Waterfall.tsx` and `TracesTable.tsx` (`980px`–`1280px`).
   - `64b1f44` **Batch P2-1:** Updated `Makefile` `test-worker` and `test-demo` to be self-contained via `uv run`.
   - `f689d8e` **Unslop & comment-sicko pass:** Removed section dividers, narrating comments, and prose bloat across 98 files (`-1,949` net lines).
-  - **Batch P2-2:** Decomposed the 5 largest Next.js page files (`monitors`, `alerts`, `evals/[runId]`, `evals/compare`, `app/page.tsx`) into 10 focused subcomponents under `apps/web/src/components/`.
+  - `1984330` **Batch P2-2:** Decomposed the 5 largest Next.js page files (`monitors`, `alerts`, `evals/[runId]`, `evals/compare`, `app/page.tsx`) into 10 focused subcomponents under `apps/web/src/components/`.
+  - **Batch P2-3 (docs):** Added SemVer/deprecation ADR (`plan/adr/0024-versioning-and-deprecation-policy.md`), `RELEASING.md`, and `OPERATIONS.md` (backup/restore, upgrade, scaling, and incident runbooks).
