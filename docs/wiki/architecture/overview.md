@@ -43,8 +43,9 @@ flowchart LR
   - `ingest.py` (`POST /v1/ingest` batch validation, normalization, rate-limiting, `XADD` to Redis)
   - `traces.py` (keyset-paginated trace list, `pg_trgm` free-text search with 3-char minimum, trace detail + spans, overview metrics)
   - `datasets.py` (datasets, trace promotion copying payloads per ADR-0018, item CRUD)
-  - `eval_runs.py` (grader catalog from `graders_catalog.json` + Redis worker announcement, run creation/cancel/results, statistical comparison via `services/analysis.py`)
-  - `monitors.py` (cron-validated scheduled monitors, alert rules, webhook config, alert event history)
+  - `eval_runs.py` (grader catalog from `graders_catalog.json` + Redis worker announcement & `announced_judges_available`, run creation/cancel/results, statistical comparison via `services/analysis.py`)
+  - `monitors.py` (cron-validated scheduled monitors, monitor scores/samples)
+  - `alerts.py` (alert rules, webhook config, alert event history)
   - `feedback.py` (`POST /v1/feedback` queued to Redis, failure inbox query)
   - `usage.py` (monotonic `org_usage` monthly rollups + `RETENTION_DAYS` reporting)
 - **Database Schema (`anvil_api/models/` & `alembic/versions/0001_initial_schema.py`):**
@@ -63,10 +64,10 @@ flowchart LR
 - **Entrypoint (`anvil_worker/main.py`):**
   - Starts Prometheus metrics server (`:9101`), optional OTel tracing, and loads pricing resolvers, graders, and alert channels (built-ins + entry-point plugins unless `DEPLOYMENT_MODE=cloud`, ADR-0012).
   - Runs 8 concurrent asyncio loops with graceful `SIGINT`/`SIGTERM` drain:
-    1. `Announcer` (`announce.py`) — publishes installed grader metadata to Redis (ADR-0023).
-    2. `IngestConsumer` (`ingest_consumer.py`) — consumes trace batches with tenant + monotonic completion guards (ADR-0003), pending-entry reclaim, and DLQ after 5 failed deliveries; derives cost via `pricing.py`.
+    1. `Announcer` (`announce.py`) — publishes installed grader metadata and `judges_available()` to Redis (ADR-0023).
+    2. `IngestConsumer` (`ingest_consumer.py`) — consumes trace batches via shared `StreamGroup` (`streams.py`) and `parse_uuid()` (`derive.py`) with tenant + monotonic completion guards (ADR-0003), pending-entry reclaim, and DLQ after 5 failed deliveries; derives cost via `pricing.py`.
     3. `run_reaper` (`ingest_consumer.py`) — marks stale `in_progress` traces as `abandoned`.
-    4. `FeedbackConsumer` (`feedback_consumer.py`) — consumes feedback events, retrying/deferring if the target trace has not yet landed in Postgres, then upserting per `(trace_id, user_ref)`.
+    4. `FeedbackConsumer` (`feedback_consumer.py`) — consumes feedback events via shared `StreamGroup` (`streams.py`) and `parse_uuid()` (`derive.py`), retrying/deferring if the target trace has not yet landed in Postgres, then upserting per `(trace_id, user_ref)`.
     5. `EvalRunner` (`eval_runner.py`) — claims queued eval runs, executes deterministic graders (`graders/deterministic.py`) and LLM judges (`graders/judges.py` via `providers.py`), handles heartbeats/reclaim, and optionally traces judge calls into an internal Anvil project (`dogfood.py`, ADR-0017).
     6. `Sampler` (`sampler.py`) — evaluates due `monitor_configs` on cron schedules and scores sampled traces.
     7. `Alerter` (`alerter.py`) — evaluates `alert_rules` and dispatches webhooks/plugin channels (`channels.py`).
@@ -83,8 +84,10 @@ flowchart LR
   - Trace detail: `/traces/[traceId]`
 - **Core UI & Data Layer:**
   - `src/lib/api.ts` & `src/lib/types.ts`: typed client targeting `/api` (rewritten by Next.js to `WEB_API_BASE_URL`).
+  - `Sidebar.tsx`: responsive desktop `w-56` rail + mobile slide-over navigation drawer (`< md`).
   - `Waterfall.tsx` + `SpanDetail.tsx` + `lib/waterfall.ts`: timeline waterfall with orphan-tolerant nesting and span inspector.
-  - `OverviewCharts.tsx` (Recharts), `TracesTable.tsx` (`@tanstack/react-virtual`), `UsagePanel.tsx`, `evals/{AddToDataset,GraderPicker,RunStatus}.tsx`.
+  - `OverviewCharts.tsx` (Recharts), `TracesTable.tsx` (`@tanstack/react-virtual`), `UsagePanel.tsx`.
+  - Feature components: `alerts/{CreateRuleForm,EventRow,WebhookPanel}.tsx`, `monitors/{CreateMonitorForm,MonitorCard}.tsx`, `landing/HeroWaterfall.tsx`, `evals/{AddToDataset,CompareAgainst,CompareTable,GraderPicker,ItemDiff,RunResults,RunStatus}.tsx`.
 
 ---
 
@@ -93,6 +96,6 @@ flowchart LR
 - **Python SDK (`sdks/python/anvil_sdk/`):** `anvil-sdk` 0.1.0 on PyPI. Bounded background queue (`_client.py`), contextvar span tree (`_tracer.py`), wire normalization/truncation (`_wire.py`), LangChain callback (`langchain.py`), and `anvil` CLI (`cli.py` for `anvil eval run` CI gating).
 - **TypeScript SDK (`sdks/typescript/src/`):** `@anvil/sdk` mirroring the Python client/tracer/wire contract using `AsyncLocalStorage`.
 - **Verification:**
-  - 5 unit/integration test suites (557 tests passing, 9 skipped).
+  - 5 unit/integration test suites (559 tests passing, 9 skipped).
   - `scripts/feature_sweep.py` (88 real-HTTP checks across all user-facing endpoints).
   - `scripts/loadtest_ingest.py`, `scripts/loadtest_reads.py`, and subsystem acceptance scripts.
