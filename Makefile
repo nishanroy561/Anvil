@@ -8,7 +8,7 @@
 .PHONY: up up-svc up-obs up-prod down clean \
         api worker web migrate seed \
         test test-api test-worker test-sdk-py test-sdk-ts test-demo test-plugins \
-        lint typecheck build-web \
+        lint typecheck deadcode build-web \
         accept accept-ingest accept-reads
 
 # ── running it ───────────────────────────────────────────────────────────
@@ -88,7 +88,13 @@ lint:                  ## every Python tree, not just apps/ — the SDK, the
 	python -m ruff check scripts
 
 typecheck:
-	cd apps/web && npx tsc --noEmit
+	cd apps/web && npm run typecheck
+	cd sdks/typescript && npm run typecheck
+
+deadcode:
+	cd apps/web && npm run deadcode
+	cd sdks/typescript && npm run deadcode
+	uvx vulture apps/api/anvil_api apps/worker/anvil_worker sdks/python/anvil_sdk --min-confidence 80
 
 build-web:
 	cd apps/web && npm run build

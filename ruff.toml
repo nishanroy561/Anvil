@@ -1,0 +1,7 @@
+line-length = 100
+target-version = "py311"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM"]
+# FastAPI uses Depends(...) in parameter defaults idiomatically.
+ignore = ["B008"]

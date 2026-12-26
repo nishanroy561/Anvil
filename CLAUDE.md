@@ -28,3 +28,10 @@ uvicorn anvil_api.main:app --reload          # API on :8000
 python -m pytest -q                          # tests
 cd apps/web && npm install && npm run dev    # web on :3000
 ```
+
+## Health Stack
+
+- typecheck: make typecheck
+- lint: uvx ruff check apps/api apps/worker sdks/python examples/demo-rag-app examples/plugin-example scripts
+- test: make test
+- deadcode: make deadcode

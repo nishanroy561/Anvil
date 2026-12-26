@@ -12,18 +12,25 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "deadcode": "knip"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
+    "knip": "^6.58.0",
     "typescript": "^5.5.0",
     "vitest": "^2.0.0"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }
