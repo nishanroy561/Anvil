@@ -132,3 +132,21 @@ async def test_plugin_configs_are_still_not_validated(tenant):
         },
     )
     assert run.status_code == 201, run.text
+
+
+async def test_unavailable_judges_are_marked_when_worker_lacks_extras(tenant):
+    await get_redis().set(
+        REGISTRY_KEY,
+        json.dumps(
+            {
+                "published_at": "2026-07-30T00:00:00Z",
+                "judges_available": False,
+                "graders": [],
+            }
+        ),
+    )
+    listed = await graders(tenant.client)
+    judges = [g for g in listed if g["kind"] == "judge"]
+    deterministic = [g for g in listed if g["kind"] == "deterministic"]
+    assert judges and all(g["available"] is False and g["unavailable_reason"] for g in judges)
+    assert deterministic and all(g["available"] is True for g in deterministic)

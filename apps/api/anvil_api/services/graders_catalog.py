@@ -103,6 +103,25 @@ async def announced_plugins(redis) -> list[dict]:
     return out
 
 
+async def announced_judges_available(redis) -> bool | None:
+    """Whether the worker has LLM judge provider SDKs installed (ADR-0023).
+
+    Returns None if the worker snapshot is absent, unparseable, or omits the
+    field so callers degrade to offering judges by default.
+    """
+    try:
+        raw = await redis.get(REGISTRY_KEY)
+    except RedisError:
+        return None
+    if not raw:
+        return None
+    try:
+        val = json.loads(raw).get("judges_available")
+    except (ValueError, AttributeError):
+        return None
+    return val if isinstance(val, bool) else None
+
+
 def validate_grader_config(name: str, config: dict | None) -> str | None:
     """Returns a human-readable problem with `config`, or None if it is fine.
 

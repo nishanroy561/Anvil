@@ -275,6 +275,8 @@ export interface GraderInfo {
   /** "plugin" means it came from a package installed in the worker (ADR-0023) —
    *  worth showing, since a teammate may not recognise the name. */
   source?: "builtin" | "plugin";
+  available?: boolean;
+  unavailable_reason?: string | null;
   config_schema: {
     type: "object";
     properties?: Record<

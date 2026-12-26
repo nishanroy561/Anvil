@@ -462,7 +462,24 @@ async def test_announcing_writes_a_ttld_snapshot():
 
     payload = _json.loads(written["value"])
     assert payload["published_at"]
+    assert isinstance(payload["judges_available"], bool)
     assert any(g["name"] == "duck_typed" for g in payload["graders"])
+
+
+def test_judges_available_reflects_installed_sdks(monkeypatch):
+    import importlib.util
+
+    from anvil_worker.announce import judges_available
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
+    assert judges_available() is False
+
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: object() if name == "langchain_anthropic" else None,
+    )
+    assert judges_available() is True
 
 
 def test_a_plugin_that_fails_to_load_does_not_stop_the_others(monkeypatch, caplog):

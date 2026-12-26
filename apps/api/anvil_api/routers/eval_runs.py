@@ -30,6 +30,7 @@ from ..schemas.evaluation import (
 )
 from ..services.analysis import compare_runs
 from ..services.graders_catalog import (
+    announced_judges_available,
     announced_plugins,
     builtin_graders,
     builtin_names,
@@ -56,8 +57,25 @@ async def list_graders(caller: Caller = Depends(current_caller)):
     present: if the snapshot is missing or Redis is down, the picker is still a
     working picker.
     """
-    graders = [GraderInfo(**g, source="builtin") for g in builtin_graders()]
-    graders.extend(GraderInfo(**g) for g in await announced_plugins(get_redis()))
+    redis = get_redis()
+    judges_ok = await announced_judges_available(redis)
+    unavailable_reason = (
+        "Rebuild worker with WORKER_EXTRAS=[judges,otel] to enable LLM judges."
+        if judges_ok is False
+        else None
+    )
+    graders = [
+        GraderInfo(
+            **g,
+            source="builtin",
+            available=not (judges_ok is False and g.get("kind") == "judge"),
+            unavailable_reason=(
+                unavailable_reason if judges_ok is False and g.get("kind") == "judge" else None
+            ),
+        )
+        for g in builtin_graders()
+    ]
+    graders.extend(GraderInfo(**g) for g in await announced_plugins(redis))
     return graders
 
 

@@ -43,24 +43,35 @@ export function GraderPicker({
           <h3 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">{label}</h3>
           <div className="grid gap-2 md:grid-cols-2">
             {group.map((grader) => {
-              const active = grader.name in selection;
+              const unavailable = grader.available === false;
+              const active = !unavailable && grader.name in selection;
               return (
                 <div
                   key={grader.name}
                   className={clsx(
                     "rounded-lg border p-3 transition-colors duration-150",
-                    active ? "border-ember/60 bg-ember/5" : "border-line bg-iron-900",
+                    unavailable
+                      ? "border-line/60 bg-iron-900/50 opacity-60"
+                      : active
+                        ? "border-ember/60 bg-ember/5"
+                        : "border-line bg-iron-900",
                   )}
                 >
-                  <label className="flex cursor-pointer items-start gap-2.5">
+                  <label
+                    className={clsx(
+                      "flex items-start gap-2.5",
+                      unavailable ? "cursor-not-allowed" : "cursor-pointer",
+                    )}
+                  >
                     <input
                       type="checkbox"
                       checked={active}
+                      disabled={unavailable}
                       onChange={() => toggle(grader.name)}
-                      className="mt-0.5 h-3.5 w-3.5 accent-[#3B76FF]"
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#3B76FF] disabled:cursor-not-allowed"
                     />
                     <span className="min-w-0">
-                      <span className="flex items-center gap-1.5 font-mono text-[13px] font-medium text-ink">
+                      <span className="flex flex-wrap items-center gap-1.5 font-mono text-[13px] font-medium text-ink">
                         {grader.name}
                         {/* Says where an unfamiliar name came from. Someone
                             reviewing a run config should not have to guess
@@ -73,10 +84,20 @@ export function GraderPicker({
                             plugin
                           </span>
                         )}
+                        {unavailable && (
+                          <span className="rounded-full border border-line px-1.5 py-px text-2xs font-normal text-ink-faint">
+                            worker extra required
+                          </span>
+                        )}
                       </span>
                       <span className="mt-0.5 block text-2xs leading-relaxed text-ink-muted">
                         {grader.description}
                       </span>
+                      {unavailable && grader.unavailable_reason && (
+                        <span className="mt-1 block font-mono text-2xs text-ink-faint">
+                          {grader.unavailable_reason}
+                        </span>
+                      )}
                     </span>
                   </label>
 

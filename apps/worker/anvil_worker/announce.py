@@ -17,6 +17,7 @@ than a dependency. Three properties make it safe to be wrong about:
 """
 
 import asyncio
+import importlib.util
 import json
 import logging
 from datetime import UTC, datetime
@@ -33,12 +34,22 @@ REGISTRY_KEY = "anvil:registry:graders"
 REFRESH_S = 300
 TTL_S = 900
 
+_JUDGE_PROVIDER_MODULES = ("langchain_anthropic", "langchain_google_genai", "langchain_groq")
+
+
+def judges_available() -> bool:
+    return any(importlib.util.find_spec(mod) is not None for mod in _JUDGE_PROVIDER_MODULES)
+
 
 async def publish(redis: Redis) -> int:
     """Write the current snapshot. Returns how many plugin graders were announced."""
     entries = plugin_snapshot()
     payload = json.dumps(
-        {"published_at": datetime.now(UTC).isoformat(), "graders": entries}
+        {
+            "published_at": datetime.now(UTC).isoformat(),
+            "judges_available": judges_available(),
+            "graders": entries,
+        }
     )
     await redis.set(REGISTRY_KEY, payload, ex=TTL_S)
     return len(entries)

@@ -154,6 +154,8 @@ class GraderInfo(BaseModel):
     description: str
     config_schema: dict
     source: Literal["builtin", "plugin"] = "builtin"
+    available: bool = True
+    unavailable_reason: str | None = None
 
 
 # ---- comparison (plan/evaluation.md §4, ADR-0008) ---------------------------
