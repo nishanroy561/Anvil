@@ -16,7 +16,7 @@ const ROW_H = 36;
 // pairs, and a trace with both a 👎 and a 👍 is exactly the ambiguous case worth
 // seeing at a glance.
 const GRID =
-  "grid grid-cols-[28px_92px_minmax(150px,1.4fr)_92px_minmax(120px,1fr)_84px_100px_90px_76px] items-center gap-x-3 px-4";
+  "grid min-w-[780px] grid-cols-[28px_108px_minmax(120px,1.4fr)_84px_minmax(100px,1fr)_76px_92px_76px_70px] items-center gap-x-2.5 px-3";
 
 /**
  * Virtualized list — only visible rows hit the DOM, so thousands of loaded
@@ -53,7 +53,7 @@ export function TracesTable({
   const allSelected = traces.length > 0 && selected.size === traces.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
       {/* header */}
       <div
         className={`${GRID} h-8 border-b border-line font-mono text-2xs uppercase tracking-wider text-ink-faint`}
@@ -103,7 +103,7 @@ export function TracesTable({
                   className="contents cursor-pointer text-left"
                 >
                   <span
-                    className="font-mono text-2xs text-ink-muted"
+                    className="whitespace-nowrap font-mono text-2xs text-ink-muted"
                     title={new Date(t.started_at).toISOString()}
                   >
                     {formatTime(t.started_at)}

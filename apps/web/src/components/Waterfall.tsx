@@ -8,7 +8,7 @@ import { buildWaterfall, rulerTicks, type WaterfallRow } from "@/lib/waterfall";
 import { SPAN_COLORS } from "./spanColors";
 
 const ROW_H = 28;
-const TREE_W = 300; // px, the left tree column — long span names truncate, never bleed
+const TREE_W = 220; // px, the left tree column — long span names truncate, never bleed
 
 /**
  * The centerpiece (plan/dashboard.md §3): tree and timeline share rows, like a
@@ -63,7 +63,7 @@ export function Waterfall({
 
   return (
     <div className="min-w-0 flex-1 overflow-auto">
-      <div className="min-w-[720px]">
+      <div className="w-full min-w-0">
         {/* ruler */}
         <div className="sticky top-0 z-10 flex border-b border-line bg-iron-950">
           <div
