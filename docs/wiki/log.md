@@ -23,4 +23,6 @@
   - `20f7149` **Batch P1-2:** Split alert rules, alert events, and webhook routes out of `monitors.py` into `apps/api/anvil_api/routers/alerts.py`.
   - `cd0cbdb` **Batch P1-3:** Propagated `[judges]` provider SDK availability via `announce.py` (ADR-0023) → `graders_catalog.py` → `GraderPicker.tsx` (disables unavailable LLM judges with rebuild hint).
   - `fb015f3` **Batch P1-4:** Fixed responsive overflow in `Waterfall.tsx` and `TracesTable.tsx` (`980px`–`1280px`).
-  - **Batch P2-1:** Updated `Makefile` `test-worker` and `test-demo` to be self-contained via `uv run`.
+  - `64b1f44` **Batch P2-1:** Updated `Makefile` `test-worker` and `test-demo` to be self-contained via `uv run`.
+  - `f689d8e` **Unslop & comment-sicko pass:** Removed section dividers, narrating comments, and prose bloat across 98 files (`-1,949` net lines).
+  - **Batch P2-2:** Decomposed the 5 largest Next.js page files (`monitors`, `alerts`, `evals/[runId]`, `evals/compare`, `app/page.tsx`) into 10 focused subcomponents under `apps/web/src/components/`.

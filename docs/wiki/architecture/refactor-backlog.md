@@ -35,8 +35,6 @@
 
 ## 2. Prioritized Refactor Plan (Small, Safe Batches)
 
-### P0 — Health Baseline Cleanup (Zero Behavior Change)
-
 ### P0 — Health Baseline Cleanup (Completed)
 
 - **Batch P0-1 (`3c8de85`): Python Ruff lint sweep (`188` findings → `0`)** — **DONE.**
@@ -56,7 +54,6 @@
 ### P2 — Targeted Modularity & Packaging Polish (As-Needed)
 
 - **Batch P2-1: Worker test-runner self-contained dev recipe** — **DONE** (updated `Makefile` `test-worker` and `test-demo` to use `uv run` with explicit editable deps).
-- **Batch P2-2: Decompose large Next.js page components (`>400` LOC) when next touched** *(requires user heads-up)*
-  - **Candidates:** `monitors/page.tsx` (464), `alerts/page.tsx` (443), `evals/[runId]/page.tsx` (437), `evals/compare/page.tsx` (407), `app/page.tsx` (404). Extract form/table subcomponents only when actively modifying each page.
+- **Batch P2-2: Decompose large Next.js page components (`>400` LOC)** — **DONE** (extracted `MonitorCard`, `CreateMonitorForm`, `WebhookPanel`, `CreateRuleForm`, `EventRow`, `RunResults`, `CompareAgainst`, `CompareTable`, `ItemDiff`, and `HeroWaterfall`).
 - **Batch P2-3: Post-v1 packaging & product decisions (`STATUS.md`)**
   - Rename `@anvil/sdk` npm scope before publishing; settle hosted showcase demo vs. ADR-0019; add SemVer/release/ops docs if launching publicly.
