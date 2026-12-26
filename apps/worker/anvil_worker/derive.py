@@ -7,6 +7,7 @@ the trace is written.
 """
 
 import json
+import uuid
 from datetime import datetime
 from typing import Any
 
@@ -14,6 +15,15 @@ from .registry import resolve_price
 
 SEARCH_TEXT_MAX = 4096
 TOKENS_PER_MILLION = 1_000_000
+
+
+def parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 
 def parse_ts(value: Any) -> datetime | None:

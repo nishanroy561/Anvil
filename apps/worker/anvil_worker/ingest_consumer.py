@@ -16,31 +16,34 @@ harmless* rather than to prevent them. Three mechanisms carry that weight:
 import asyncio
 import json
 import logging
-import socket
 import time
 import uuid
-from typing import Any
 
 from redis.asyncio import Redis
-from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import RedisError
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from . import tracing
 from .config import get_settings
 from .db import transaction
-from .derive import derive_trace_fields, parse_ts
+from .derive import derive_trace_fields, parse_ts, parse_uuid
 from .metrics import (
     ABANDONED_TRACES,
     CONSUMER_LAG,
     DLQ_MESSAGES,
     PERSIST_BATCH_SECONDS,
-    RECLAIMED_MESSAGES,
     SPANS_PERSISTED,
     TENANT_GUARD_BLOCKS,
     TRACES_PERSISTED,
 )
-from .streams import DLQ_STREAM, PERSISTERS_GROUP, TRACES_STREAM
+from .streams import (
+    DLQ_STREAM,
+    PERSISTERS_GROUP,
+    TRACES_STREAM,
+    StreamGroup,
+    make_consumer_name,
+)
 from .tables import spans as spans_table
 from .tables import traces as traces_table
 
@@ -68,20 +71,11 @@ _TRACE_UPDATE_COLUMNS = (
 )
 
 
-def _as_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, AttributeError, TypeError):
-        return None
-
-
 def _trace_row(trace: dict) -> dict | None:
     """Payload → column dict. Returns None if the message is unusable, which
     routes it to the DLQ rather than failing the batch."""
-    trace_id = _as_uuid(trace.get("id"))
-    project_id = _as_uuid(trace.get("project_id"))
+    trace_id = parse_uuid(trace.get("id"))
+    project_id = parse_uuid(trace.get("project_id"))
     started_at = parse_ts(trace.get("started_at"))
     if trace_id is None or project_id is None or started_at is None:
         return None
@@ -108,14 +102,14 @@ def _trace_row(trace: dict) -> dict | None:
 
 
 def _span_row(span: dict, trace_id: uuid.UUID, project_id: uuid.UUID) -> dict | None:
-    span_id = _as_uuid(span.get("id"))
+    span_id = parse_uuid(span.get("id"))
     started_at = parse_ts(span.get("started_at"))
     if span_id is None or started_at is None:
         return None
     return {
         "id": span_id,
         "trace_id": trace_id,
-        "parent_span_id": _as_uuid(span.get("parent_span_id")),
+        "parent_span_id": parse_uuid(span.get("parent_span_id")),
         "project_id": project_id,
         "name": str(span.get("name") or "")[:512],
         "type": span.get("type") or "custom",
@@ -158,102 +152,40 @@ class IngestConsumer:
         self.settings = get_settings()
         # Consumer name identifies this replica in the group so its pending
         # entries can be reclaimed by name after a crash.
-        self.name = consumer_name or f"{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
+        self.name = consumer_name or make_consumer_name()
+        self._group = StreamGroup(
+            redis,
+            TRACES_STREAM,
+            PERSISTERS_GROUP,
+            self.name,
+            dlq_stream=DLQ_STREAM,
+            on_dead_letter=lambda _reason: DLQ_MESSAGES.inc(),
+            dlq_extra_fields=lambda message_id: {"original_id": message_id},
+        )
         self._running = False
 
     # ── stream plumbing ──────────────────────────────────────────────────
 
     async def ensure_group(self) -> None:
-        try:
-            await self.redis.xgroup_create(
-                TRACES_STREAM, PERSISTERS_GROUP, id="0", mkstream=True
-            )
-        except ResponseError as exc:
-            if "BUSYGROUP" not in str(exc):
-                raise
+        await self._group.ensure_group()
 
     async def read_batch(self) -> list[tuple[str, dict]]:
         """Up to `consumer_batch_size` messages, or whatever arrived within
         `consumer_block_ms` — whichever comes first."""
-        response = await self.redis.xreadgroup(
-            PERSISTERS_GROUP,
-            self.name,
-            {TRACES_STREAM: ">"},
-            count=self.settings.consumer_batch_size,
-            block=self.settings.consumer_block_ms,
+        return await self._group.read_batch(
+            self.settings.consumer_batch_size, self.settings.consumer_block_ms
         )
-        if not response:
-            return []
-        return [(msg_id, fields) for _stream, entries in response for msg_id, fields in entries]
 
     async def reclaim_pending(self) -> list[tuple[str, dict]]:
-        """Take over entries abandoned by a dead consumer, dead-lettering any
-        that have already failed too many times.
-
-        The delivery-count check happens *before* reprocessing: a message that
-        killed five consumers will kill a sixth.
-        """
-        try:
-            pending = await self.redis.xpending_range(
-                TRACES_STREAM,
-                PERSISTERS_GROUP,
-                min="-",
-                max="+",
-                count=self.settings.consumer_batch_size,
-                idle=self.settings.reclaim_idle_ms,
-            )
-        except ResponseError:
-            return []
-
-        if not pending:
-            return []
-
-        poison_ids, retry_ids = [], []
-        for entry in pending:
-            if entry["times_delivered"] >= self.settings.max_deliveries:
-                poison_ids.append(entry["message_id"])
-            else:
-                retry_ids.append(entry["message_id"])
-
-        for message_id in poison_ids:
-            await self._dead_letter(message_id, reason="max_deliveries_exceeded")
-
-        if not retry_ids:
-            return []
-
-        claimed = await self.redis.xclaim(
-            TRACES_STREAM,
-            PERSISTERS_GROUP,
-            self.name,
-            min_idle_time=self.settings.reclaim_idle_ms,
-            message_ids=retry_ids,
+        return await self._group.reclaim_pending(
+            self.settings.consumer_batch_size,
+            self.settings.reclaim_idle_ms,
+            self.settings.max_deliveries,
+            self.settings.dlq_maxlen,
         )
-        if claimed:
-            RECLAIMED_MESSAGES.inc(len(claimed))
-            log.info("reclaimed %d pending entries", len(claimed))
-        return [(msg_id, fields) for msg_id, fields in claimed]
 
     async def _dead_letter(self, message_id: str, reason: str) -> None:
-        """Park a message on the DLQ and ack the original so the group stops
-        redelivering it. Payload is preserved for replay after a fix."""
-        payload = ""
-        try:
-            entries = await self.redis.xrange(TRACES_STREAM, min=message_id, max=message_id)
-            if entries:
-                payload = entries[0][1].get("payload", "")
-        except RedisError:
-            log.warning("could not read poison message %s for DLQ", message_id)
-
-        await self.redis.xadd(
-            DLQ_STREAM,
-            {"payload": payload, "reason": reason, "original_id": message_id},
-            maxlen=self.settings.dlq_maxlen,
-            approximate=True,
-        )
-        await self.redis.xack(TRACES_STREAM, PERSISTERS_GROUP, message_id)
-        await self.redis.xdel(TRACES_STREAM, message_id)
-        DLQ_MESSAGES.inc()
-        log.warning("dead-lettered message %s (%s)", message_id, reason)
+        await self._group.dead_letter_message(message_id, reason, self.settings.dlq_maxlen)
 
     # ── persistence ──────────────────────────────────────────────────────
 

@@ -26,39 +26,36 @@ import asyncio
 import contextlib
 import json
 import logging
-import socket
 import time
 import uuid
 from datetime import UTC, datetime
-from typing import Any
 
 from redis.asyncio import Redis
-from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from .config import get_settings
 from .db import transaction
-from .derive import parse_ts
+from .derive import parse_ts, parse_uuid
 from .metrics import (
     FEEDBACK_DEFERRED,
     FEEDBACK_DEFERRED_DEPTH,
     FEEDBACK_DROPPED,
     FEEDBACK_PERSISTED,
-    RECLAIMED_MESSAGES,
 )
-from .streams import DLQ_STREAM, FEEDBACK_DEFERRED_KEY, FEEDBACK_GROUP, FEEDBACK_STREAM
+from .streams import (
+    DLQ_STREAM,
+    FEEDBACK_DEFERRED_KEY,
+    FEEDBACK_GROUP,
+    FEEDBACK_STREAM,
+    StreamGroup,
+    make_consumer_name,
+)
 from .tables import feedback as feedback_table
 from .tables import traces as traces_table
 
 log = logging.getLogger(__name__)
-
-
-def _as_uuid(value: Any) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, AttributeError, TypeError):
-        return None
 
 
 class FeedbackEvent:
@@ -88,9 +85,9 @@ class FeedbackEvent:
     def parse(cls, payload: dict) -> "FeedbackEvent | None":
         """Returns None for anything unusable, which routes the message to the
         DLQ. No amount of retrying repairs a missing trace id."""
-        event_id = _as_uuid(payload.get("id"))
-        project_id = _as_uuid(payload.get("project_id"))
-        trace_id = _as_uuid(payload.get("trace_id"))
+        event_id = parse_uuid(payload.get("id"))
+        project_id = parse_uuid(payload.get("project_id"))
+        trace_id = parse_uuid(payload.get("trace_id"))
         enqueued_at = parse_ts(payload.get("enqueued_at"))
         rating = payload.get("rating")
         if None in (event_id, project_id, trace_id) or rating not in (-1, 1):
@@ -242,83 +239,35 @@ class FeedbackConsumer:
     def __init__(self, redis: Redis, consumer_name: str | None = None):
         self.redis = redis
         self.settings = get_settings()
-        self.name = consumer_name or f"{socket.gethostname()}-fb-{uuid.uuid4().hex[:8]}"
+        self.name = consumer_name or make_consumer_name()
+        self._group = StreamGroup(
+            redis,
+            FEEDBACK_STREAM,
+            FEEDBACK_GROUP,
+            self.name,
+            dlq_stream=DLQ_STREAM,
+            on_dead_letter=lambda reason: FEEDBACK_DROPPED.labels(cause=reason).inc(),
+            dlq_extra_fields=lambda _message_id: {"stream": FEEDBACK_STREAM},
+        )
         self._running = False
 
     # ── stream plumbing ──────────────────────────────────────────────────
 
     async def ensure_group(self) -> None:
-        try:
-            await self.redis.xgroup_create(
-                FEEDBACK_STREAM, FEEDBACK_GROUP, id="0", mkstream=True
-            )
-        except ResponseError as exc:
-            if "BUSYGROUP" not in str(exc):
-                raise
+        await self._group.ensure_group()
 
     async def read_batch(self) -> list[tuple[str, dict]]:
-        response = await self.redis.xreadgroup(
-            FEEDBACK_GROUP,
-            self.name,
-            {FEEDBACK_STREAM: ">"},
-            count=self.settings.feedback_batch_size,
-            block=self.settings.consumer_block_ms,
+        return await self._group.read_batch(
+            self.settings.feedback_batch_size, self.settings.consumer_block_ms
         )
-        if not response:
-            return []
-        return [(msg_id, fields) for _stream, entries in response for msg_id, fields in entries]
 
     async def reclaim_pending(self) -> list[tuple[str, dict]]:
-        """Take over entries a dead consumer never acked.
-
-        `process_stream` acks only after the writes commit, so a worker killed
-        mid-batch leaves its entries pending — and with no reclaim they would sit
-        there forever with nobody to read them. That is the one loss path this
-        consumer would otherwise still have, since everything else it drops is
-        dropped deliberately.
-
-        The delivery-count check runs *before* reprocessing: a message that killed
-        five consumers will kill a sixth.
-        """
-        try:
-            pending = await self.redis.xpending_range(
-                FEEDBACK_STREAM,
-                FEEDBACK_GROUP,
-                min="-",
-                max="+",
-                count=self.settings.feedback_batch_size,
-                idle=self.settings.reclaim_idle_ms,
-            )
-        except ResponseError:
-            return []
-
-        if not pending:
-            return []
-
-        poison, retry = [], []
-        for entry in pending:
-            if entry["times_delivered"] >= self.settings.max_deliveries:
-                poison.append(entry["message_id"])
-            else:
-                retry.append(entry["message_id"])
-
-        for message_id in poison:
-            await self._dead_letter_message(message_id, "max_deliveries_exceeded")
-
-        if not retry:
-            return []
-
-        claimed = await self.redis.xclaim(
-            FEEDBACK_STREAM,
-            FEEDBACK_GROUP,
-            self.name,
-            min_idle_time=self.settings.reclaim_idle_ms,
-            message_ids=retry,
+        return await self._group.reclaim_pending(
+            self.settings.feedback_batch_size,
+            self.settings.reclaim_idle_ms,
+            self.settings.max_deliveries,
+            self.settings.dlq_maxlen,
         )
-        if claimed:
-            RECLAIMED_MESSAGES.inc(len(claimed))
-            log.info("reclaimed %d pending feedback entries", len(claimed))
-        return [(msg_id, fields) for msg_id, fields in claimed]
 
     async def _dead_letter(self, payload: str, reason: str) -> None:
         await self.redis.xadd(
@@ -330,21 +279,7 @@ class FeedbackConsumer:
         FEEDBACK_DROPPED.labels(cause=reason).inc()
 
     async def _dead_letter_message(self, message_id: str, reason: str) -> None:
-        """Park a stream entry by id, preserving its payload for replay, and ack
-        the original so the group stops redelivering it."""
-        payload = ""
-        try:
-            entries = await self.redis.xrange(
-                FEEDBACK_STREAM, min=message_id, max=message_id
-            )
-            if entries:
-                payload = entries[0][1].get("payload", "")
-        except RedisError:
-            log.warning("could not read poison feedback message %s for DLQ", message_id)
-
-        await self._dead_letter(payload, reason)
-        await self.redis.xack(FEEDBACK_STREAM, FEEDBACK_GROUP, message_id)
-        await self.redis.xdel(FEEDBACK_STREAM, message_id)
+        await self._group.dead_letter_message(message_id, reason, self.settings.dlq_maxlen)
 
     # ── the deferred set ─────────────────────────────────────────────────
 

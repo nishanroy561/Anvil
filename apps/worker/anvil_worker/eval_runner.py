@@ -23,14 +23,13 @@ import asyncio
 import json
 import logging
 import random
-import socket
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from redis.asyncio import Redis
-from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import RedisError
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
@@ -40,7 +39,7 @@ from .graders import GradeContext, compares_expected, load_graders, run_grader
 from .metrics import EVAL_ITEMS, EVAL_RUNS
 from .providers import build_chat_model
 from .registry import resolve_price
-from .streams import EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP
+from .streams import EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, StreamGroup, make_consumer_name
 from .tables import dataset_items, eval_results, eval_runs
 
 log = logging.getLogger(__name__)
@@ -271,18 +270,15 @@ class EvalRunner:
     def __init__(self, redis: Redis, model_factory: Any = None) -> None:
         self.redis = redis
         self.model_factory = model_factory  # tests inject fake LLMs here
-        self.consumer = f"{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
+        self.consumer = make_consumer_name()
+        self._group = StreamGroup(redis, EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, self.consumer)
         self._stop = False
 
     def stop(self) -> None:
         self._stop = True
 
     async def _ensure_group(self) -> None:
-        try:
-            await self.redis.xgroup_create(EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, id="0", mkstream=True)
-        except ResponseError as exc:
-            if "BUSYGROUP" not in str(exc):
-                raise
+        await self._group.ensure_group()
 
     async def run(self) -> None:
         load_graders()
