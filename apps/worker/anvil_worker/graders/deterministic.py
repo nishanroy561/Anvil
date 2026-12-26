@@ -1,13 +1,4 @@
-"""Deterministic graders (plan/evaluation.md §2).
-
-No model calls, no network, no cost — these are the graders you can afford to
-run on every item of every run. Each returns 0.0/1.0 plus a `detail` dict
-explaining *why*, because "score 0" with no reason is not debuggable.
-
-Outputs arrive as whatever the target produced: a string, a dict from a JSON
-mode model, or a list. `_as_text` is the single place that decision is made, so
-every grader treats a given output the same way.
-"""
+"""Deterministic graders (plan/evaluation.md §2). Each returns 0.0/1.0 plus a `detail` dict."""
 
 import json
 import re
@@ -17,11 +8,7 @@ from . import GradeContext, GradeResult
 
 
 def _as_text(value: Any) -> str:
-    """Renders any output as the text a grader should match against.
-
-    Dicts and lists are serialized rather than str()'d so `contains` behaves
-    predictably on structured output (single quotes would break naive matches).
-    """
+    """Serialize dicts/lists as JSON so text graders behave predictably."""
     if value is None:
         return ""
     if isinstance(value, str):
@@ -37,8 +24,6 @@ class ValidJson:
     async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
         required = config.get("required_keys") or []
 
-        # A dict output is already parsed JSON — don't punish a model that was
-        # asked for JSON mode and complied.
         if isinstance(output, (dict, list)):
             parsed = output
         else:
@@ -66,8 +51,6 @@ def _matches(text: str, config: dict) -> tuple[bool, dict]:
         try:
             hit = re.search(value, text, flags) is not None
         except re.error as exc:
-            # A bad pattern is the config's fault; surface it as a grader error
-            # rather than silently scoring 0.
             raise ValueError(f"invalid regex {value!r}: {exc}") from exc
         return hit, {"pattern": value, "regex": True}
 
@@ -131,7 +114,6 @@ class ExactMatch:
         )
 
 
-# `[1]` / `[12]` style markers, or a bare http(s) URL.
 BRACKET_CITATION = re.compile(r"\[\d+\]")
 URL_CITATION = re.compile(r"https?://\S+")
 

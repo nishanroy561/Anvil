@@ -1,13 +1,4 @@
-"""Feedback submission and the failure inbox (plan/evaluation.md §7).
-
-Two audiences, two credentials, and the split is deliberate:
-
-- `POST /v1/feedback` is **API-key** authed. It is called by a customer's own
-  backend on behalf of their end users, which makes it the most abuse-exposed
-  surface after ingest — hence a per-key limit (checklist row 19).
-- The inbox is **session** authed. It is a dashboard read, and nothing in CI or
-  an SDK has any use for it.
-"""
+"""Feedback submission (API-key) and failure inbox (session) (plan/evaluation.md §7)."""
 
 import logging
 import uuid
@@ -43,13 +34,7 @@ async def submit_feedback(
     body: FeedbackCreate,
     context: ApiKeyContext = Depends(current_api_key_context),
 ):
-    """Queue one thumbs up/down. 202, never 201 — the row is not written yet.
-
-    Note what is *not* checked here: whether the trace exists. That lookup is
-    the worker's job precisely because the answer may still be "not yet"
-    (checklist row 12), and answering 404 on a race would teach customers to
-    add a sleep before every thumbs-down.
-    """
+    """Queue feedback (202). Trace existence is checked asynchronously by the worker."""
     settings = get_settings()
     redis = get_redis()
     key_id = str(context.api_key.id)
@@ -102,16 +87,7 @@ async def failure_inbox(
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Thumbs-down traces that are not yet in any dataset.
-
-    The `NOT EXISTS` over `dataset_items.source_trace_id` is what makes this an
-    *inbox* rather than a list: promoting a trace is what clears it, so the queue
-    drains as the failures become test cases. Scoped to negative feedback only —
-    a thumbs-up needs no triage.
-
-    Grouped by trace, because one trace can collect several downvotes and a
-    triage queue that shows the same failure four times is a worse queue.
-    """
+    """Thumbs-down traces not yet promoted to any dataset, grouped by trace."""
     settings = get_settings()
     project = await owned_project(project_id, user, session)
     limit = min(limit, settings.failure_inbox_page_size_max)
@@ -164,16 +140,14 @@ async def failure_inbox(
     ).scalars():
         events.setdefault(entry.trace_id, []).append(entry)
 
-    # Real tallies, including upvotes: a trace that got both a 👍 and a 👎 is
-    # exactly the ambiguous case a human triaging the inbox needs to see.
+    # Include upvotes so ambiguous traces are visible during triage.
     counts = await feedback_counts(session, order)
 
     items = []
     for trace_id in order:
         trace = traces.get(trace_id)
         if trace is None:
-            # A retention sweep between the two queries. Skipping beats 500ing;
-            # the count is one row stale for one request.
+            # Trace deleted by retention between queries; skip rather than 500.
             continue
         tally = counts.get(trace_id)
         items.append(

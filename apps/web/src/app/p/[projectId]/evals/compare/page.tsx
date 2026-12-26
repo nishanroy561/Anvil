@@ -9,7 +9,6 @@ import type { EvalResult, EvalRun, GraderComparison, RunComparison } from "@/lib
 import { JsonView } from "@/components/JsonView";
 import { ErrorNote, Spinner } from "@/components/ui";
 
-/** 0.62 → "62%". Scores are 0..1 across every grader, so this always applies. */
 function pct(value: number | null): string {
   return value === null ? "—" : `${Math.round(value * 100)}%`;
 }
@@ -20,12 +19,6 @@ function signed(value: number | null, digits = 2): string {
   return value > 0 ? `+${s}` : s;
 }
 
-/**
- * The plain-language sentence, which is the whole point of the page: a reader
- * should not have to interpret a confidence interval to know whether they may
- * act on this. Inconclusive verdicts say so in words and never lead with a
- * percentage — ADR-0008 makes that a product requirement, not a style choice.
- */
 function verdictSentence(g: GraderComparison, nameA: string, nameB: string): string {
   if (g.verdict === "inconclusive") {
     switch (g.reason) {
@@ -147,11 +140,6 @@ interface DiffRow {
   changed: string[];
 }
 
-/**
- * Only rows where a score actually moved. A diff of everything is a wall the
- * reader has to search; a diff of what changed is the answer to "what did this
- * do".
- */
 function buildDiff(a: EvalResult[], b: EvalResult[]): DiffRow[] {
   const byItemB = new Map(b.map((r) => [r.item_id, r]));
   const rows: DiffRow[] = [];
@@ -299,7 +287,6 @@ function CompareView({ projectId }: { projectId: string }) {
           </Link>
         </div>
 
-        {/* The verdict banner. One sentence per grader, in words. */}
         <div className="space-y-1.5">
           {comparison.graders.map((g) => (
             <p
@@ -322,9 +309,6 @@ function CompareView({ projectId }: { projectId: string }) {
             {Math.max(comparison.run_a.total_items, comparison.run_b.total_items)} items
           </span>
           {comparison.partial && (
-            // The dataset changed between the runs, so this is a comparison of
-            // the overlap. Saying so is the difference between a partial result
-            // and a wrong one.
             <span className="text-status-warn">
               the dataset changed between these runs — only shared items are comparable
             </span>

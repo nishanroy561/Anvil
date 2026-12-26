@@ -4,8 +4,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-# ---- datasets --------------------------------------------------------------
-
 
 class DatasetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
@@ -35,14 +33,10 @@ class DatasetItemIn(BaseModel):
 
 
 class DatasetItemsCreate(BaseModel):
-    """Manual add and bulk upload are the same call — one item is a list of one."""
-
     items: list[DatasetItemIn] = Field(min_length=1, max_length=1000)
 
 
 class DatasetItemUpdate(BaseModel):
-    """Editable expected outputs are the point of the items table (spec §1)."""
-
     input: Any | None = None
     expected_output: Any | None = None
     metadata: dict | None = None
@@ -73,15 +67,8 @@ class PromoteResult(BaseModel):
     skipped: int  # traces not found in this project, or already promoted here
 
 
-# ---- eval runs -------------------------------------------------------------
-
-
 class TargetConfig(BaseModel):
-    """How to produce the output being graded.
-
-    `mode="rescore"` grades whatever the item already carries (the promoted
-    trace's output), so a run needs no model credentials at all.
-    """
+    """How to produce the output being graded (`rescore` grades existing item output)."""
 
     mode: Literal["generate", "rescore"] = "generate"
     model: str | None = None
@@ -140,14 +127,7 @@ class EvalResultPage(BaseModel):
 
 
 class GraderInfo(BaseModel):
-    """Drives the UI's grader picker — the registry is the source of truth, so
-    an installed plugin appears without a frontend change (plan/plugins.md §2).
-
-    Built-ins come from the shared catalog; plugins arrive via the snapshot the
-    worker announces over Redis and are marked `source="plugin"`, because "this
-    grader came from a package you installed" is worth saying next to a name
-    nobody on the team may recognise (ADR-0023).
-    """
+    """Grader metadata for the UI picker (ADR-0023)."""
 
     name: str
     kind: Literal["deterministic", "judge"]
@@ -158,17 +138,8 @@ class GraderInfo(BaseModel):
     unavailable_reason: str | None = None
 
 
-# ---- comparison (plan/evaluation.md §4, ADR-0008) ---------------------------
-
-
 class GraderComparison(BaseModel):
-    """One grader's paired result across two runs.
-
-    `verdict` is the honest answer and `reason` says why when it is
-    `inconclusive`: `no_paired_scores`, `tautological` (both sides were graded
-    against their own output — ADR-0018), `insufficient_data` (n < 30), or
-    `ci_contains_zero`.
-    """
+    """Paired comparison stats for one grader."""
 
     grader: str
     n: int

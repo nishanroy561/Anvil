@@ -1,8 +1,7 @@
-"""Trace/span objects and their serialization to the Anvil wire format.
+"""Trace/span objects and serialization to `packages/shared/trace-schema.json`.
 
-The wire format is `packages/shared/trace-schema.json` and the ingest endpoint
-validates it with `additionalProperties: false` — an extra key here is a 422 for
-the customer, so `to_wire()` emits exactly the schema's fields and nothing else.
+Ingest validates with `additionalProperties: false`, so `to_wire()` must emit
+only schema-defined fields.
 """
 
 from __future__ import annotations
@@ -16,9 +15,7 @@ from typing import Any
 
 SPAN_TYPES = ("llm", "retrieval", "tool", "embedding", "chain", "custom")
 
-# Mirrors the server policy (plan/ingestion.md §1). Truncating here keeps batches
-# well under the 5 MB body cap, so an app logging huge prompts degrades to
-# previews instead of 413s (checklist row 6, client half).
+# Degrade oversized fields to previews so batches stay under the 5 MB server body cap.
 MAX_FIELD_BYTES = 100_000
 PREVIEW_CHARS = 2048
 
@@ -27,8 +24,7 @@ ORIGINAL_BYTES = "original_bytes"
 
 
 def new_id() -> str:
-    """Client-generated UUIDs make ingestion idempotent — a retried batch
-    upserts the same rows rather than duplicating them."""
+    """Client-generated UUIDs make retried batch ingestion idempotent."""
     return str(uuid.uuid4())
 
 
@@ -45,7 +41,6 @@ def _json_default(value: Any) -> str:
 
 
 def truncate_field(value: Any) -> Any:
-    """Oversized field -> a preview marker matching the server's shape."""
     if value is None:
         return None
     try:
@@ -59,11 +54,7 @@ def truncate_field(value: Any) -> Any:
 
 
 def _coerce(value: Any) -> Any:
-    """Make a value JSON-encodable without ever raising into host code.
-
-    Customers pass whatever their app has — ORM objects, numpy arrays, Pydantic
-    models. Losing fidelity on an exotic type is fine; raising is not.
-    """
+    """Make a value JSON-encodable without ever raising into host code."""
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     try:
@@ -101,8 +92,7 @@ class Span:
     started_at: datetime = field(default_factory=utcnow)
     ended_at: datetime | None = None
 
-    # Set by the manual API (`start_span`) so `.end()` can close the contextvar
-    # scope and submit. Unused by the context managers, which do it themselves.
+    # Used by start_span() to close the contextvar scope on .end().
     _on_end: Any = field(default=None, repr=False, compare=False)
 
     def end(
@@ -128,7 +118,7 @@ class Span:
         if self.ended_at is None:
             self.ended_at = utcnow()
         if self._on_end is not None:
-            hook, self._on_end = self._on_end, None  # idempotent: end() twice is a no-op
+            hook, self._on_end = self._on_end, None
             hook(self)
         return self
 
@@ -198,19 +188,16 @@ class Trace:
             "user_ref": self.user_ref,
             "started_at": _iso(self.started_at),
             "ended_at": _iso(self.ended_at),
-            # Schema caps spans at 1000; drop the overflow rather than have the
-            # whole trace rejected for it.
+            # Schema caps spans at 1000; drop overflow to avoid rejecting the whole trace.
             "spans": [s.to_wire() for s in self.spans[:1000]],
         }
 
 
 def apply_redact(trace: Trace, redact: Callable[[Any], Any] | None) -> bool:
-    """Runs the customer's redact hook over the trace and each span.
+    """Run `redact` over the trace and each span; return False to drop the trace.
 
-    Returns False if the hook asked to drop the trace (returned None). A hook
-    that raises is ignored for that object — a buggy scrubber must not take
-    down the host app, but it also must not silently ship the un-scrubbed data,
-    so we drop the object instead.
+    If `redact` raises, drop the object rather than shipping un-scrubbed data
+    or crashing the host app.
     """
     if redact is None:
         return True

@@ -1,16 +1,6 @@
 """Paired run comparison (plan/evaluation.md §4, ADR-0008).
 
-Lives in the API, not the worker: compare is computed synchronously on request
-and the API must not import from `apps/worker` (ADR-0014).
-
-The whole point of this module is refusing to overclaim. Eval datasets are
-small — 10 to 50 items is normal — and a bare mean delta on n=12 is how prompt
-changes ship on noise. So every comparison carries a confidence interval, and
-anything the data cannot support comes back `inconclusive` with a reason rather
-than a number someone will screenshot.
-
-Pure functions over plain dicts: no ORM, no I/O. The router loads rows and hands
-them here, which is what makes the hand-computed fixtures in the tests possible.
+Pure functions over plain dicts; lives in API per ADR-0014.
 """
 
 from __future__ import annotations
@@ -28,9 +18,7 @@ BOOTSTRAP_RESAMPLES = 10_000
 MIN_N = 30
 CI_PERCENTILES = (2.5, 97.5)
 
-# A fixed seed, so the same comparison returns the same interval every time it
-# is requested. Without it a user refreshing the page watches the CI jitter,
-# which reads as instability in the measurement rather than in the estimator.
+# Fixed seed for reproducible CIs across requests.
 BOOTSTRAP_SEED = 0
 
 Verdict = str  # "improved" | "regressed" | "inconclusive"
@@ -115,10 +103,7 @@ def compare_grader(
         result["reason"] = "no_paired_scores"
         return result
 
-    # Both sides were graded against their own output, so neither number
-    # measured anything and the delta between them is doubly meaningless
-    # (ADR-0018). This is the case a zero delta would otherwise report as
-    # "no regression" — the exact false confidence this module exists to refuse.
+    # Both sides graded against own output; zero delta would be false confidence (ADR-0018).
     if tautological == n:
         result["reason"] = "tautological"
         return result
@@ -127,8 +112,7 @@ def compare_grader(
     lo, hi = _bootstrap_ci(deltas)
     result["ci"] = [lo, hi]
 
-    # Binary is decided from the data, so a plugin grader that happens to emit
-    # 0/1 gets the exact test without having to declare anything.
+    # Infer binary from data so 0/1 plugin graders get exact McNemar automatically.
     if all(s in (0.0, 1.0) for s in scores_a + scores_b):
         only_a = sum(1 for a, b, _ in pairs if a == 1.0 and b == 0.0)
         only_b = sum(1 for a, b, _ in pairs if a == 0.0 and b == 1.0)
@@ -162,7 +146,6 @@ def compare_runs(
     """
     ids_a = {uuid.UUID(str(i)) for i in (run_a.get("item_ids") or [])}
     ids_b = {uuid.UUID(str(i)) for i in (run_b.get("item_ids") or [])}
-    # Sorted, so the bootstrap resamples a stable ordering.
     intersection = sorted(ids_a & ids_b)
 
     by_item_a = {r["item_id"]: r for r in results_a}
@@ -212,8 +195,6 @@ def compare_runs(
         "run_a": {"id": str(run_a["id"]), "name": run_a.get("name"), "total_items": len(ids_a)},
         "run_b": {"id": str(run_b["id"]), "name": run_b.get("name"), "total_items": len(ids_b)},
         "compared_items": len(intersection),
-        # True whenever the pairing lost items — the UI must say "compared on
-        # n of m" rather than presenting a partial comparison as complete.
         "partial": len(intersection) < max(len(ids_a), len(ids_b)),
         "graders": per_grader,
         "latency": {

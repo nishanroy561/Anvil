@@ -24,7 +24,6 @@ import { formatDateTime } from "@/lib/format";
 import type { GraderInfo, Monitor, MonitorSample, MonitorScoreSeries } from "@/lib/types";
 import { ErrorNote, Spinner } from "@/components/ui";
 
-// Same palette as the overview charts, already validated against this surface.
 const CHART = {
   score: "#039855",
   grid: "#ECECEA",
@@ -38,7 +37,6 @@ const CRON_PRESETS = [
   { label: "daily at 03:00 UTC", value: "0 3 * * *" },
 ];
 
-/** Mean across this sample's graders, errored ones excluded rather than zeroed. */
 function scoreOf(sample: MonitorSample): number | null {
   const values = Object.values(sample.scores ?? {})
     .filter((e) => e && !e.error && e.score !== undefined)
@@ -66,9 +64,6 @@ function DriftChart({ series }: { series: MonitorScoreSeries }) {
   }
 
   return (
-    // Width-capped deliberately. Stretched across a full-width card, even a
-    // 1.00 -> 0.00 collapse renders as a shallow near-horizontal line and reads
-    // as flat — which defeats the one thing a drift chart is for.
     <div className="h-40 max-w-2xl">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={points} margin={{ top: 6, right: 6, left: -18, bottom: 0 }}>
@@ -128,8 +123,6 @@ function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChanged: () =
     monitorSamples(monitor.id, 20).then(setSamples).catch(() => setSamples([]));
   }, [monitor.id]);
 
-  // Lowest-scoring first. Sorted by time this is a list of samples; sorted by
-  // score it is a list of things to go and look at.
   const worst = (samples ?? [])
     .map((s) => ({ sample: s, score: scoreOf(s) }))
     .filter((s) => s.score !== null)
@@ -262,12 +255,9 @@ function CreateMonitorForm({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Registry-driven, so an installed plugin appears with no frontend change.
     listGraders().then(setAvailable).catch(() => setAvailable([]));
   }, []);
 
-  // A judge on a monitor is a different commitment from a judge on one eval
-  // run: it spends credits on a schedule, unattended, forever.
   const judges = picked.filter((n) => available.find((g) => g.name === n)?.kind === "judge");
 
   return (

@@ -1,13 +1,3 @@
-/**
- * Typed API client. All calls go through the Next.js `/api` rewrite so the
- * session cookie is same-origin (see next.config.mjs).
- *
- * Errors are `{"error": {"code", "message"}}` on every failure the API can
- * produce (Phase 11 §2) — surfaced here as ApiError. The legacy `detail` shape is
- * still read as a fallback, so a dashboard built from this file keeps working
- * against an older API during a rolling deploy.
- */
-
 import type {
   AlertEvent,
   AlertComparison,
@@ -32,11 +22,6 @@ import type {
   UserOut,
 } from "./types";
 
-/**
- * One entry from a 422's `error.fields`. The API keeps per-field detail rather
- * than flattening a validation failure to a sentence (Phase 11 §2) — `path` is
- * the dotted location (`body.email`) and `message` is already human-readable.
- */
 export interface ApiErrorField {
   path: string;
   message: string;
@@ -46,11 +31,6 @@ export interface ApiErrorField {
 export class ApiError extends Error {
   status: number;
   code: string;
-  /**
-   * Populated on 422s. Dropping these was a real bug: the signup form mapped
-   * every 422 to "password too short", so a rejected *email* told the user to
-   * change their password — advice that can never work.
-   */
   fields: ApiErrorField[];
 
   constructor(status: number, code: string, message: string, fields: ApiErrorField[] = []) {
@@ -60,7 +40,6 @@ export class ApiError extends Error {
     this.fields = fields;
   }
 
-  /** The first field message, when the server named one. */
   get fieldMessage(): string | null {
     return this.fields[0]?.message ?? null;
   }
@@ -81,8 +60,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let fields: ApiErrorField[] = [];
     try {
       const body = await res.json();
-      // `error` first: it is the current shape, and a server that sends both
-      // must not be read as the deprecated one.
       const detail = body?.error ?? body?.detail;
       if (typeof detail === "object" && detail !== null) {
         code = detail.code ?? code;
@@ -100,8 +77,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
-// ---- auth -----------------------------------------------------------------
-
 export const login = (email: string, password: string) =>
   request<UserOut>("/v1/auth/login", {
     method: "POST",
@@ -118,22 +93,13 @@ export const logout = () => request<void>("/v1/auth/logout", { method: "POST" })
 
 export const me = () => request<UserOut>("/v1/auth/me");
 
-// ---- projects -------------------------------------------------------------
-
 export const listProjects = () => request<Project[]>("/v1/projects");
 
 export const listApiKeys = (projectId: string) =>
   request<ApiKey[]>(`/v1/projects/${projectId}/api-keys`);
 
-/**
- * Usage rollups (Phase 10). **Org-scoped, not project-scoped** — there is no
- * project id in the path because usage is a property of the organization, and
- * anything rendering this has to say so.
- */
 export const getUsage = (months = 12) =>
   request<UsageSummary>(`/v1/usage?months=${months}`);
-
-// ---- traces ---------------------------------------------------------------
 
 export interface TraceFilters {
   q?: string;
@@ -172,18 +138,10 @@ export const listTraces = (projectId: string, filters: TraceFilters = {}) => {
 
 export const getTrace = (traceId: string) => request<TraceDetail>(`/v1/traces/${traceId}`);
 
-// ---- feedback (Phase 9) ---------------------------------------------------
-
-/**
- * Thumbs-down traces that are not yet in any dataset. Promotion is what clears
- * an entry, so the queue drains as failures become test cases.
- */
 export const failureInbox = (projectId: string, limit = 50, offset = 0) =>
   request<FailureInboxPage>(
     `/v1/projects/${projectId}/failure-inbox?limit=${limit}&offset=${offset}`,
   );
-
-// ---- datasets (Phase 5) ---------------------------------------------------
 
 export const listDatasets = (projectId: string) =>
   request<Dataset[]>(`/v1/projects/${projectId}/datasets`);
@@ -231,8 +189,6 @@ export const promoteTraces = (datasetId: string, traceIds: string[]) =>
     body: JSON.stringify({ trace_ids: traceIds }),
   });
 
-// ---- eval runs (Phase 5) --------------------------------------------------
-
 export const listGraders = () => request<GraderInfo[]>("/v1/graders");
 
 export const listEvalRuns = (projectId: string, datasetId?: string) =>
@@ -267,8 +223,6 @@ export const metricsOverview = (projectId: string, opts: { since?: string; inter
   const qs = params.toString();
   return request<MetricsOverview>(`/v1/projects/${projectId}/metrics/overview${qs ? `?${qs}` : ""}`);
 };
-
-// ---- monitors & alerts (Phase 8) -------------------------------------------
 
 export const listMonitors = (projectId: string) =>
   request<Monitor[]>(`/v1/projects/${projectId}/monitors`);

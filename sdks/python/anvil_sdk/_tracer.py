@@ -1,9 +1,7 @@
 """Trace/span context managers and the @observe decorator.
 
-Nesting rides on `contextvars`, so it works unchanged across threads, asyncio
-tasks, and the sync/async mix a typical FastAPI app has. Nothing here raises on
-Anvil's behalf: instrumentation failures are swallowed, but exceptions from the
-*host's* own code are always re-raised after being recorded.
+Nesting rides on `contextvars` across threads and asyncio tasks. Instrumentation
+failures are swallowed, while host-code exceptions are recorded and re-raised.
 """
 
 from __future__ import annotations
@@ -86,11 +84,10 @@ def span(
     input: Any = None,
     attributes: dict | None = None,
 ) -> Iterator[Span]:
-    """A step inside a trace. Nests under whatever span is active, if any.
+    """A step inside a trace, nesting under any active span.
 
-    With no active trace the span becomes its own single-span trace rather than
-    being dropped — a decorated helper called outside a request still produces
-    something you can look at.
+    With no active trace, creates a single-span trace so standalone calls are
+    still recorded.
     """
     parent = _current_span.get()
     owner = _current_trace.get()
@@ -138,8 +135,7 @@ def start_trace(name: str, **kwargs: Any) -> Trace:
             _current_trace.reset(token)
             _current_span.reset(span_token)
         except ValueError:
-            # Ended from a different context than it started in — the contextvar
-            # will fall out of scope on its own; submitting still matters.
+            # Ended in a different context; contextvar will go out of scope, still submit.
             pass
         target = get_client()
         if target is not None:
@@ -170,8 +166,7 @@ def start_span(name: str, type: str = "custom", **kwargs: Any) -> Span | None:
 
 
 def _capture_args(func: Callable, args: tuple, kwargs: dict) -> Any:
-    """Bind call arguments by name for the span input. `self` is dropped — it is
-    noise in a waterfall and often unserializable."""
+    """Bind call arguments for span input, dropping `self`/`cls` (noise and often unserializable)."""
     try:
         bound = inspect.signature(func).bind_partial(*args, **kwargs)
         bound.apply_defaults()
@@ -191,9 +186,7 @@ def observe(
     capture_input: bool = True,
     capture_output: bool = True,
 ):
-    """Decorator sugar: `@observe(type="llm")`. Works on sync and async
-    functions; args become the span input, the return value its output, and an
-    exception marks the span errored before propagating."""
+    """Decorator that wraps sync or async functions in a span."""
 
     def decorate(func: Callable) -> Callable:
         span_name = name or getattr(func, "__name__", "anonymous")

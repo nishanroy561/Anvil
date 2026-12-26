@@ -1,25 +1,8 @@
-"""`ingest:feedback` → Postgres (plan/evaluation.md §7, checklist rows 12–13).
+"""`ingest:feedback` -> Postgres (plan/evaluation.md §7).
 
-This consumer exists because of one race. A thumbs-down is submitted milliseconds
-after the answer is rendered, while the trace it points at is still sitting in the
-`ingest:traces` buffer waiting for the persister. A synchronous insert would hit
-a foreign-key violation and throw away the single most valuable signal a customer
-can send us. So:
-
-1. **Defer, don't fail.** A row whose trace hasn't landed goes into a Redis sorted
-   set keyed by its next attempt time and is retried with a widening delay. After
-   `feedback_retry_window_s` it is dead-lettered — the trace is never coming.
-2. **Upsert, don't append.** Repeat feedback from one `user_ref` updates in place,
-   so toggling 👎 → 👍 leaves one row rather than two contradictory ones.
-3. **Tenant check at persist.** The trace must belong to the project the
-   submitting key granted; otherwise the row is dropped and counted. Feedback
-   carries a client-supplied trace id, so this is the same guessing attack the
-   ingest consumer's tenant guard closes.
-
-Why a sorted set rather than leaving entries pending on the stream: a stream has
-no notion of "not before time T". Redelivery timing would be `reclaim_idle_ms`,
-the delivery counter would dead-letter a perfectly healthy row after
-`max_deliveries` attempts, and every undue entry would be re-read on every pass.
+Defers rows whose trace has not landed yet into a Redis sorted set (scored by
+next-attempt timestamp), upserts by `(trace_id, user_ref)`, and enforces tenant
+ownership before persisting.
 """
 
 import asyncio
@@ -83,8 +66,7 @@ class FeedbackEvent:
 
     @classmethod
     def parse(cls, payload: dict) -> "FeedbackEvent | None":
-        """Returns None for anything unusable, which routes the message to the
-        DLQ. No amount of retrying repairs a missing trace id."""
+        """Parse feedback payload, or return None if invalid (routed to DLQ)."""
         event_id = parse_uuid(payload.get("id"))
         project_id = parse_uuid(payload.get("project_id"))
         trace_id = parse_uuid(payload.get("trace_id"))
@@ -93,8 +75,7 @@ class FeedbackEvent:
         if None in (event_id, project_id, trace_id) or rating not in (-1, 1):
             return None
         if enqueued_at is not None and enqueued_at.tzinfo is None:
-            # A naive timestamp would make every age subtraction raise. UTC
-            # everywhere is the convention (plan.md), so assume it.
+            # Assume UTC for naive timestamps.
             enqueued_at = enqueued_at.replace(tzinfo=UTC)
         return cls(
             id=event_id,
@@ -103,9 +84,7 @@ class FeedbackEvent:
             rating=int(rating),
             comment=payload.get("comment"),
             user_ref=payload.get("user_ref"),
-            # A payload with no usable timestamp is treated as brand new. The
-            # alternative — treating it as expired — would silently discard
-            # feedback over a clock-format bug.
+            # Treat missing timestamp as now so clock-format bugs don't expire feedback.
             enqueued_at=enqueued_at or datetime.now(UTC),
         )
 
@@ -121,9 +100,7 @@ class FeedbackEvent:
         }
 
     def member(self) -> str:
-        """Deferred-set member. Deterministic (`sort_keys`) so re-deferring the
-        same event updates its score instead of adding a second copy — that is
-        what keeps the retry set from growing one entry per attempt."""
+        """Deterministic JSON so ZADD updates score instead of duplicating members."""
         return json.dumps(self.to_payload(), sort_keys=True)
 
     def age_s(self, now: datetime) -> float:
@@ -141,17 +118,9 @@ class FeedbackEvent:
 
 
 def _dedupe(events: list[FeedbackEvent]) -> list[FeedbackEvent]:
-    """Collapse repeats within one batch.
-
-    Postgres refuses to let a single `INSERT … ON CONFLICT DO UPDATE` touch the
-    same row twice, and a batch legitimately carries a user's 👎 followed by
-    their 👍. Last write wins, matching what two separate batches would have
-    produced.
-    """
+    """Collapse batch duplicates because Postgres rejects two updates to the same row in one INSERT."""
     by_key: dict[tuple, FeedbackEvent] = {}
     for event in events:
-        # Identified feedback collides on (trace, user); anonymous feedback only
-        # on its own id, mirroring the partial unique index.
         key = (
             (event.trace_id, event.user_ref)
             if event.user_ref is not None
@@ -162,11 +131,9 @@ def _dedupe(events: list[FeedbackEvent]) -> list[FeedbackEvent]:
 
 
 async def persist_feedback(events: list[FeedbackEvent]) -> tuple[int, list[FeedbackEvent]]:
-    """Write what can be written. Returns (persisted, needs_retry).
+    """Persist writable feedback rows; return (persisted_count, needs_retry).
 
-    Rows whose trace exists under another project are dropped here and counted —
-    never returned for retry, because waiting changes nothing about who owns the
-    trace.
+    Rows whose trace belongs to another project are dropped and counted.
     """
     if not events:
         return 0, []
@@ -202,12 +169,7 @@ async def persist_feedback(events: list[FeedbackEvent]) -> tuple[int, list[Feedb
                 continue
             writable.append(event)
 
-        # Two statements because a single INSERT takes one ON CONFLICT clause and
-        # these two conflict targets are genuinely different. The partial unique
-        # index only covers `user_ref IS NOT NULL`, so anonymous rows fall back to
-        # the primary key — which is why the API mints the id rather than the
-        # worker: without it, a redelivered anonymous submission would insert a
-        # second row.
+        # Separate INSERTs for distinct conflict targets: partial unique index vs PK.
         identified = [e.row() for e in writable if e.user_ref is not None]
         anonymous = [e.row() for e in writable if e.user_ref is None]
 
@@ -225,7 +187,6 @@ async def persist_feedback(events: list[FeedbackEvent]) -> tuple[int, list[Feedb
             )
         if anonymous:
             stmt = pg_insert(feedback_table).values(anonymous)
-            # A redelivery is a no-op: the row is already there, identically.
             await conn.execute(
                 stmt.on_conflict_do_nothing(index_elements=[feedback_table.c.id])
             )
@@ -250,8 +211,6 @@ class FeedbackConsumer:
             dlq_extra_fields=lambda _message_id: {"stream": FEEDBACK_STREAM},
         )
         self._running = False
-
-    # ── stream plumbing ──────────────────────────────────────────────────
 
     async def ensure_group(self) -> None:
         await self._group.ensure_group()
@@ -281,26 +240,12 @@ class FeedbackConsumer:
     async def _dead_letter_message(self, message_id: str, reason: str) -> None:
         await self._group.dead_letter_message(message_id, reason, self.settings.dlq_maxlen)
 
-    # ── the deferred set ─────────────────────────────────────────────────
-
     def _next_delay_s(self, age_s: float) -> float:
-        """Backoff derived from the row's own age rather than an attempt counter.
-
-        Each retry happens roughly `age` seconds after the last one, so delays
-        widen 1 → 2 → 4 → … up to the cap. Deriving it means the member stays
-        byte-identical across attempts, which is what lets ZADD dedupe it.
-        """
+        """Age-based backoff keeps member JSON byte-identical across retries for ZADD dedup."""
         return min(self.settings.feedback_retry_max_delay_s, max(1.0, age_s))
 
     async def defer(self, events: list[FeedbackEvent]) -> set[str]:
-        """Schedule a retry for each event. Returns the members actually written.
-
-        The return value is load-bearing for `process_deferred`: a row that has
-        now outlived the window is dead-lettered here rather than rescheduled, and
-        the caller must know that so it can clear the old entry. Without it, an
-        expired member keeps its stale past-due score, gets pulled every cycle,
-        and is dead-lettered on each one — forever.
-        """
+        """Schedule retries; return rescheduled members so process_deferred can clear expired ones."""
         if not events:
             return set()
         now = datetime.now(UTC)
@@ -310,8 +255,6 @@ class FeedbackConsumer:
         for event in events:
             age = event.age_s(now)
             if age > self.settings.feedback_retry_window_s:
-                # The trace was never coming. Dead-letter rather than retry
-                # forever; the payload is preserved for replay after a fix.
                 await self._dead_letter(
                     json.dumps(event.to_payload()), "retry_window_expired"
                 )
@@ -352,8 +295,6 @@ class FeedbackConsumer:
                 int(await self.redis.zcard(FEEDBACK_DEFERRED_KEY) or 0)
             )
 
-    # ── batch processing ─────────────────────────────────────────────────
-
     async def process_stream(self, entries: list[tuple[str, dict]]) -> int:
         """Handle a batch of fresh submissions. Returns rows persisted."""
         if not entries:
@@ -382,9 +323,7 @@ class FeedbackConsumer:
             return 0
 
         persisted, retry = await persist_feedback(events)
-        # Defer *before* acking: a crash between the two replays the batch from
-        # the stream, which is harmless (the writes are idempotent). Acking first
-        # and crashing would lose the deferred rows outright.
+        # Defer before acking so a crash replays idempotently instead of losing rows.
         await self.defer(retry)
         await self.redis.xack(FEEDBACK_STREAM, FEEDBACK_GROUP, *message_ids)
         await self.redis.xdel(FEEDBACK_STREAM, *message_ids)
@@ -415,11 +354,7 @@ class FeedbackConsumer:
             return 0
 
         persisted, retry = await persist_feedback(events)
-        # ZADD first, ZREM second. Re-deferred rows are rewritten with a later
-        # score before the sweep below removes anything, so nothing can be
-        # stranded — and a crash between the two costs a duplicate retry, not a
-        # lost row. Everything else leaves the set: persisted, tenant-dropped,
-        # dead-lettered, and collapsed duplicates alike.
+        # ZADD before ZREM so a crash retries instead of stranding or losing rows.
         rescheduled = await self.defer(retry)
         settled = [m for m in members if m not in rescheduled]
         if settled:
@@ -430,11 +365,7 @@ class FeedbackConsumer:
 
     async def run(self) -> None:
         await self.ensure_group()
-        # Startup reclaim: entries a previous incarnation of this worker left
-        # pending are the ones most likely to be lost otherwise — and so the
-        # likeliest place to meet a poison message. Non-fatal for the same reason
-        # as the ingest consumer: raising here exits the whole worker before the
-        # loop that drives the DLQ ever runs, and the next start repeats it.
+        # Non-fatal: pending entries stay in the stream for periodic reclaim and DLQ.
         try:
             await self.process_stream(await self.reclaim_pending())
         except asyncio.CancelledError:
@@ -464,8 +395,6 @@ class FeedbackConsumer:
                 log.exception("redis error in feedback loop; backing off")
                 await asyncio.sleep(1)
             except Exception:
-                # Entries stay pending and the deferred set keeps its rows, so a
-                # bad batch costs a cycle rather than the data.
                 log.exception("unexpected error in feedback loop")
                 await asyncio.sleep(1)
 

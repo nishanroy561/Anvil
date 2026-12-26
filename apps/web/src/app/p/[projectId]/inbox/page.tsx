@@ -13,22 +13,6 @@ import { ErrorNote, Spinner } from "@/components/ui";
 
 const PAGE = 50;
 
-/**
- * Failure inbox (plan/evaluation.md §7): thumbs-down traces that are not yet in
- * any dataset.
- *
- * The design decision worth defending is that **the quote leads the row**. Every
- * other list in this product is a grid of machine facts, because that is what
- * traces are. An inbox entry is different: someone typed a sentence explaining
- * what went wrong, and that sentence is the entire reason the row deserves
- * attention. So it is set in the body face at reading size, and the model,
- * latency and cost are demoted to mono microcopy underneath. A truncated cell in
- * a grid would bury the only thing here a human wrote.
- *
- * It is an inbox rather than a list because promoting an entry is what removes
- * it. The count going down is the product working.
- */
-
 function InboxRow({
   item,
   selected,
@@ -41,8 +25,6 @@ function InboxRow({
   const { trace } = item;
   const downvotes = item.feedback.length;
   const [expanded, setExpanded] = useState(false);
-  // The first vote is the headline; the rest are behind a disclosure so one
-  // much-complained-about trace can't push everything else off the screen.
   const [lead, ...rest] = item.feedback;
 
   return (
@@ -62,7 +44,6 @@ function InboxRow({
         />
 
         <div className="min-w-0 flex-1">
-          {/* The quote — the reason this row exists. */}
           <ul className="flex flex-col gap-2.5">
             <FeedbackQuote event={lead} />
             {expanded && rest.map((e) => <FeedbackQuote key={e.id} event={e} />)}
@@ -81,7 +62,6 @@ function InboxRow({
             </button>
           )}
 
-          {/* Machine facts, demoted. */}
           <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 font-mono text-2xs text-ink-faint">
             <span className="inline-flex items-center gap-1 text-status-warn" title="Downvotes">
               <ThumbIcon down />
@@ -92,9 +72,6 @@ function InboxRow({
             {trace.model && <span>{trace.model}</span>}
             <span>{formatDuration(trace.latency_ms)}</span>
             <span>{formatCost(trace.total_cost_usd)}</span>
-            {/* "ran" is load-bearing: the quote above carries its own "2m ago"
-                (when the vote arrived) and a bare second "9d ago" down here reads
-                as a contradiction rather than as the trace's own age. */}
             <span title={formatDateTime(trace.started_at)}>ran {formatAgo(trace.started_at)}</span>
             <Link
               href={`/traces/${trace.id}`}
@@ -174,8 +151,6 @@ export default function InboxPage({ params }: { params: { projectId: string } })
             traceIds={selectedIds}
             onDone={() => {
               setSelected(new Set());
-              // Promotion is exactly what removes these rows, so re-read rather
-              // than filtering locally — the server owns which entries survive.
               load();
             }}
           />

@@ -1,9 +1,8 @@
 /**
- * Trace/span objects and their serialization to the Anvil wire format.
+ * Trace/span objects and serialization to `packages/shared/trace-schema.json`.
  *
- * The wire format is `packages/shared/trace-schema.json` and the ingest
- * endpoint validates it with `additionalProperties: false` — an extra key here
- * is a 422 for the customer, so `toWire()` emits exactly the schema's fields.
+ * Ingest validates with `additionalProperties: false`, so `toWire()` must emit
+ * only schema-defined fields.
  */
 
 import { randomUUID } from "node:crypto";
@@ -13,18 +12,13 @@ export type Status = "ok" | "error" | "in_progress";
 
 const SPAN_TYPES: SpanType[] = ["llm", "retrieval", "tool", "embedding", "chain", "custom"];
 
-/**
- * Mirrors the server policy (plan/ingestion.md §1). Truncating here keeps
- * batches well under the 5 MB body cap, so an app logging huge prompts degrades
- * to previews instead of 413s (checklist row 6, client half).
- */
+/** Degrade oversized fields to previews so batches stay under the 5 MB server body cap. */
 export const MAX_FIELD_BYTES = 100_000;
 const PREVIEW_CHARS = 2048;
 const TRUNCATED_FLAG = "anvil_truncated";
 
 function newId(): string {
-  // Client-generated UUIDs make ingestion idempotent — a retried batch upserts
-  // the same rows rather than duplicating them.
+  // Client-generated UUIDs make retried batch ingestion idempotent.
   return randomUUID();
 }
 
@@ -126,7 +120,7 @@ export class Span {
     if (this.endedAt === null) this.endedAt = new Date();
     if (this.onEnd) {
       const hook = this.onEnd;
-      this.onEnd = null; // idempotent: end() twice is a no-op
+      this.onEnd = null;
       hook(this);
     }
     return this;
@@ -217,8 +211,7 @@ export class Trace {
       user_ref: this.userRef,
       started_at: iso(this.startedAt),
       ended_at: iso(this.endedAt),
-      // Schema caps spans at 1000; drop the overflow rather than have the whole
-      // trace rejected for it.
+      // Schema caps spans at 1000; drop overflow to avoid rejecting the whole trace.
       spans: this.spans.slice(0, 1000).map((s) => s.toWire()),
     };
   }
@@ -227,10 +220,9 @@ export class Trace {
 export type RedactHook = (obj: Trace | Span) => Trace | Span | null | undefined;
 
 /**
- * Runs the customer's redact hook over the trace and each span. Returns false
- * if the trace should be dropped. A hook that throws drops the object rather
- * than shipping it un-scrubbed — a buggy scrubber must not leak, and must not
- * crash the host either.
+ * Run `redact` over the trace and each span; return false to drop the trace.
+ * If `redact` throws, drop the object rather than shipping un-scrubbed data or
+ * crashing the host.
  */
 export function applyRedact(trace: Trace, redact: RedactHook | undefined): boolean {
   if (!redact) return true;
@@ -247,7 +239,6 @@ export function applyRedact(trace: Trace, redact: RedactHook | undefined): boole
       const scrubbed = redact(span);
       if (scrubbed) kept.push(scrubbed as Span);
     } catch {
-      /* drop this span */
     }
   }
   (result as Trace).spans = kept;

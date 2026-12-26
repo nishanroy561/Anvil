@@ -5,12 +5,6 @@ import type { GraderInfo } from "@/lib/types";
 
 export type GraderSelection = Record<string, Record<string, unknown>>;
 
-/**
- * Registry-driven picker (plan/plugins.md §2): the cards and their config
- * forms are generated from `GET /v1/graders` — an installed grader plugin
- * appears here with zero frontend changes. The form renderer covers the JSON
- * Schema subset the catalog uses: string, number, boolean, enum, string[].
- */
 export function GraderPicker({
   graders,
   selection,
@@ -73,9 +67,6 @@ export function GraderPicker({
                     <span className="min-w-0">
                       <span className="flex flex-wrap items-center gap-1.5 font-mono text-[13px] font-medium text-ink">
                         {grader.name}
-                        {/* Says where an unfamiliar name came from. Someone
-                            reviewing a run config should not have to guess
-                            whether a grader is Anvil's or a local install. */}
                         {grader.source === "plugin" && (
                           <span
                             className="rounded-full border border-line px-1.5 py-px text-2xs font-normal text-ink-faint"

@@ -15,14 +15,12 @@
     background: rgba(59, 118, 255, 0.18);
   }
 
-  /* Keyboard focus is always visible; pointer focus stays quiet. */
   :focus-visible {
     outline: 2px solid #3b76ff;
     outline-offset: 1px;
     border-radius: 2px;
   }
 
-  /* Thin scrollbars that match the surface, not the OS chrome. */
   * {
     scrollbar-width: thin;
     scrollbar-color: #d6d6d5 transparent;
@@ -51,7 +49,6 @@
 }
 
 @layer components {
-  /* Scroll reveal: hidden until Reveal flips is-visible, then rises 14px. */
   .reveal {
     opacity: 0;
     transform: translateY(14px);
@@ -64,7 +61,6 @@
     transform: translateY(0);
   }
 
-  /* Hero load-in: same rise, keyframe-driven so it plays without JS. */
   .rise {
     animation: rise-in 0.55s cubic-bezier(0.2, 0.8, 0.3, 1) backwards;
   }
@@ -93,7 +89,6 @@
       hover:border-line-strong focus:border-ember focus:outline-none;
   }
 
-  /* Primary action: near-black, the way the rest of the page stays neutral. */
   .btn-ember {
     @apply inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md
       bg-ink px-3.5 text-[13px] font-medium text-white transition-colors

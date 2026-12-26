@@ -1,19 +1,7 @@
-"""Publishes the worker's live grader registry for the API to read (ADR-0023).
+"""Publishes the worker's live grader registry to Redis for the API picker (ADR-0023).
 
-Graders are discovered by entry point in the *worker*, but the picker is served by
-the *API*, which cannot import `apps/worker` (ADR-0014). Without this, installing a
-plugin gave an operator a grader the worker could run and the UI would not offer.
-
-Redis is already the bus between these two services, so this adds a message rather
-than a dependency. Three properties make it safe to be wrong about:
-
-- **TTL'd.** Remove a plugin and restart, and the stale entry expires by itself.
-  Stop the worker and the picker falls back to built-ins rather than advertising
-  graders nothing can run.
-- **Advisory.** The API uses the snapshot to *offer* graders, never to reject a
-  request. A buggy plugin cannot lock its own users out of a form.
-- **Fail-soft.** Every failure here is logged and swallowed. A worker that cannot
-  announce itself still grades; it just isn't listed.
+TTL'd, advisory, and fail-soft so stale plugins expire and announcement failures
+never disrupt grading.
 """
 
 import asyncio
@@ -30,7 +18,7 @@ log = logging.getLogger(__name__)
 
 REGISTRY_KEY = "anvil:registry:graders"
 
-# Refresh well inside the TTL so a single missed cycle never blanks the picker.
+# Refresh well inside TTL so a single missed cycle never blanks the picker.
 REFRESH_S = 300
 TTL_S = 900
 

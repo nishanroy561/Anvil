@@ -1,21 +1,7 @@
 """LLM-as-judge graders (plan/evaluation.md §2).
 
-Judges are LangChain chat calls with structured output, so a judge returns
-`{score: 0..1, reasoning: str}` rather than prose we'd have to parse. The
-provider comes from the configured model name (ADR-0016): `claude-sonnet-5` is
-the documented default, `gemini-*` also works.
-
-Three rules shape everything here:
-
-- **No key configured is a graceful outcome, not a crash.** The suite must run
-  keyless (CLAUDE.md), so a missing key yields the item-level error
-  "no judge key configured" and the run continues.
-- **Provider 429s are retried with jittered backoff** (checklist row 10); after
-  the last attempt the item records an error and the run continues.
-
-- **Judge calls are themselves traced** into a designated internal project
-  (evaluation.md §2's dogfooding), off unless `ANVIL_INTERNAL_API_KEY` is set.
-  See `dogfood.py`; tracing never affects a score.
+Uses LangChain structured output (`Verdict`), retries retryable provider errors
+with jittered backoff, and optionally traces calls via `dogfood.trace_judge`.
 """
 
 import asyncio
@@ -65,33 +51,20 @@ def _is_retryable(exc: Exception) -> bool:
 
 
 def _build_model(config: dict, model_factory: Any):
-    """Returns a structured-output model handle, or raises RuntimeError if no key.
+    """Return a structured-output model handle, or raise RuntimeError if no key.
 
-    `model_factory` lets the caller (and tests) inject a fake LLM; when absent
-    the provider is resolved from the configured model name, falling back to
-    whichever key is present (ADR-0016).
-
-    `include_raw=True` is load-bearing: the plain structured-output wrapper
-    returns only the parsed object and discards the response message, taking
-    token usage with it — and a judge whose spend is invisible defeats the
-    point of an observability tool reporting run cost.
+    `include_raw=True` preserves response token usage alongside the parsed Verdict.
     """
     model_name = config.get("model")
 
     if model_factory is not None:
         return model_factory(model_name)
 
-    # Structured output is what makes a judge a judge: the reply is a Verdict,
-    # not prose we'd have to parse and guess at.
     return build_chat_model(model_name).with_structured_output(Verdict, include_raw=True)
 
 
 def _unpack(reply: Any) -> tuple[Any, int | None, int | None]:
-    """Splits a judge reply into (verdict, tokens_in, tokens_out).
-
-    Handles all three shapes we see: the `include_raw` envelope from a real
-    provider, and the bare Verdict or dict a fake model returns in tests.
-    """
+    """Split judge reply (`include_raw` envelope or bare Verdict/dict) into (verdict, tokens_in, tokens_out)."""
     if isinstance(reply, dict) and "parsed" in reply:
         raw = reply.get("raw")
         usage = getattr(raw, "usage_metadata", None) or {}
@@ -104,16 +77,10 @@ def _unpack(reply: Any) -> tuple[Any, int | None, int | None]:
 
 
 async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) -> GradeResult:
-    """One judged call with retry. Raises RuntimeError for unrecoverable states.
-
-    `grader` names the trace when judge tracing is on (dogfood.py); it has no
-    effect on scoring.
-    """
+    """Run one judged call with retry; raises RuntimeError on unrecoverable failure."""
     model = _build_model(config, context.model_factory)
     model_name = config.get("model") or (default_provider() or (None, None))[1]
 
-    # The whole call including retries is one trace: a judge that succeeded on
-    # its third attempt is exactly the thing worth being able to see.
     with trace_judge(grader, model_name, prompt) as recorder:
         last_exc: Exception | None = None
         for attempt in range(MAX_ATTEMPTS):
@@ -124,7 +91,6 @@ async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) 
                 last_exc = exc
                 if not _is_retryable(exc) or attempt == MAX_ATTEMPTS - 1:
                     raise
-                # Jittered, capped exponential backoff (checklist row 10).
                 delay = min(BASE_BACKOFF_S * (2**attempt), MAX_BACKOFF_S)
                 await asyncio.sleep(delay * (0.5 + random.random() / 2))
         else:  # pragma: no cover - loop always breaks or raises
@@ -132,8 +98,7 @@ async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) 
 
         verdict, tokens_in, tokens_out = _unpack(verdict)
 
-        # Structured output may arrive as a Verdict or a plain dict depending on
-        # the LangChain version and whether a fake model was injected.
+        # Structured output may be Verdict or dict depending on LangChain/mock.
         if isinstance(verdict, Verdict):
             score, reasoning = verdict.score, verdict.reasoning
         elif isinstance(verdict, dict):

@@ -1,10 +1,4 @@
-"""Dataset CRUD, items, and trace promotion (plan/evaluation.md §1). Session auth.
-
-Promotion copies a trace's root input/output into an item rather than
-referencing it: `dataset_items.source_trace_id` is ON DELETE SET NULL, so
-retention deleting the source trace leaves the dataset intact (checklist
-row 24).
-"""
+"""Dataset CRUD, items, and trace promotion (plan/evaluation.md §1)."""
 
 import uuid
 
@@ -32,7 +26,6 @@ router = APIRouter(prefix="/v1", tags=["datasets"])
 
 
 async def owned_dataset(dataset_id: uuid.UUID, caller: Caller, session: AsyncSession) -> Dataset:
-    """A dataset in another org 404s exactly like one that doesn't exist."""
     dataset = await session.get(Dataset, dataset_id)
     if dataset is None:
         raise NOT_FOUND
@@ -146,9 +139,6 @@ async def delete_dataset(
     await session.execute(delete(DatasetItem).where(DatasetItem.dataset_id == dataset.id))
     await session.delete(dataset)
     await session.commit()
-
-
-# ---- items -----------------------------------------------------------------
 
 
 @router.get("/datasets/{dataset_id}/items", response_model=DatasetItemPage)
@@ -270,9 +260,6 @@ async def delete_item(
     await session.commit()
 
 
-# ---- promotion -------------------------------------------------------------
-
-
 @router.post("/datasets/{dataset_id}/promote", response_model=PromoteResult)
 async def promote_traces(
     dataset_id: uuid.UUID,
@@ -280,13 +267,7 @@ async def promote_traces(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    """Copies each trace's root input/output into an item.
-
-    Traces outside the dataset's project are silently skipped rather than
-    404ing the whole batch — a bulk select in the UI shouldn't fail wholesale
-    because one row was stale. Re-promoting a trace already in this dataset is
-    a no-op, so the button is safe to double-click.
-    """
+    """Copy trace root input/output into dataset items; skips unknown or already-promoted traces."""
     dataset = await owned_dataset(dataset_id, caller, session)
 
     rows = await session.execute(
@@ -320,10 +301,7 @@ async def promote_traces(
                     **(trace.meta or {}),
                     "promoted_from_trace": str(trace.id),
                     "trace_name": trace.name,
-                    # What the app actually produced, kept apart from the
-                    # reference it will be graded against (ADR-0018). Both start
-                    # equal; editing `expected_output` is what makes the pair
-                    # meaningful, and `expected_output_edited` records that.
+                    # Separate recorded_output from expected_output until edited (ADR-0018).
                     "recorded_output": trace.output,
                     "expected_output_edited": False,
                 },

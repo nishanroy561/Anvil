@@ -1,29 +1,22 @@
-/**
- * Span-tree assembly for the waterfall. Dirty data is normal, not exceptional
- * (plan/dashboard.md §3, checklist row 7): orphans become roots, cycles are
- * broken, open-ended spans get a clock-relative extent.
- */
-
 import type { Span, TraceDetail } from "./types";
 
 export interface WaterfallRow {
   span: Span;
   depth: number;
   children: WaterfallRow[];
-  orphan: boolean; // had a parent we never received — rendered at root level
-  startMs: number; // offset from trace t0
-  endMs: number; // offset from t0; open-ended spans run to the trace edge
+  orphan: boolean;
+  startMs: number;
+  endMs: number;
   openEnded: boolean;
 }
 
 export interface WaterfallModel {
   roots: WaterfallRow[];
-  rows: WaterfallRow[]; // depth-first flattening, render order
-  totalMs: number; // trace extent, ≥ 1 to keep division safe
-  hottestSpanId: string | null; // longest closed span — the ember highlight
+  rows: WaterfallRow[];
+  totalMs: number;
+  hottestSpanId: string | null;
 }
 
-/** Ingest sets this when it nulls a dangling, self- or cyclic parent link. */
 const ORPHANED_FLAG = "anvil_orphaned";
 
 function markedOrphan(span: Span): boolean {
@@ -35,8 +28,6 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
   const spans = trace.spans;
   const byId = new Map(spans.map((s) => [s.id, s]));
 
-  // t0/t1: the trace's own bounds widened by any span that pokes outside them
-  // (clock skew survives normalization as clamps, not rejections).
   let t0 = Date.parse(trace.started_at);
   let t1 = trace.ended_at ? Date.parse(trace.ended_at) : Date.now();
   for (const s of spans) {
@@ -57,28 +48,20 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
       children: [],
       orphan: false,
       startMs,
-      // negative-duration data renders as a zero-width tick, never a reversed bar
       endMs: Math.max(rawEnd, startMs),
       openEnded: s.ended_at === null,
     });
   }
 
-  // Parent linkage. Self-parents and dangling ids are orphaned; cycles are
-  // broken by refusing any link that would create an ancestor loop.
   const roots: WaterfallRow[] = [];
   for (const node of Array.from(nodes.values())) {
     const pid = node.span.parent_span_id;
     if (pid === null || pid === node.span.id || !byId.has(pid)) {
-      // Ingest normalization nulls a bad parent *before* we ever see it, so a
-      // dangling id only survives to the client for payloads that bypassed it.
-      // The `anvil_orphaned` flag it leaves behind is what catches the normal
-      // case; checking both means neither path silently loses the badge.
       node.orphan =
         markedOrphan(node.span) || (pid !== null && pid !== node.span.id && !byId.has(pid));
       roots.push(node);
       continue;
     }
-    // walk up from the would-be parent looking for ourselves
     let cursor: string | null = pid;
     let cyclic = false;
     const seen = new Set<string>([node.span.id]);
@@ -98,7 +81,6 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
     }
   }
 
-  // Stable order: by start time, id as tiebreak (matches the API's ordering).
   const byStart = (a: WaterfallRow, b: WaterfallRow) =>
     a.startMs - b.startMs || a.span.id.localeCompare(b.span.id);
   roots.sort(byStart);
@@ -112,7 +94,6 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
   };
   for (const r of roots) walk(r, 0);
 
-  // Hot span: longest *closed* span. Open-ended bars aren't "slow", they're unfinished.
   let hottestSpanId: string | null = null;
   let hottest = -1;
   for (const r of rows) {
@@ -127,7 +108,6 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
   return { roots, rows, totalMs, hottestSpanId };
 }
 
-/** Ruler ticks: 5 even divisions, values rounded for reading, not precision. */
 export function rulerTicks(totalMs: number): { atPct: number; label: string }[] {
   const ticks = [];
   for (let i = 0; i <= 5; i++) {

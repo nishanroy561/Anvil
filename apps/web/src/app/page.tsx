@@ -2,16 +2,6 @@ import Link from "next/link";
 import { Wordmark } from "@/components/Brand";
 import { Reveal } from "@/components/Reveal";
 
-/**
- * Public landing: light neutral surfaces, near-black ink, one blue accent.
- * Centered hero → product frame → feature grid → snippet → CTA band → footer.
- * The "screenshot" is a live-rendered waterfall drawn with the real span
- * palette — the product demonstrating itself. Static output — no client JS
- * beyond Next's runtime.
- */
-
-// One believable request: retrieval fans out, one tool call fails and
-// retries, the LLM call dominates. Offsets/widths are % of the trace extent.
 const HERO_SPANS: {
   name: string;
   type: "chain" | "retrieval" | "llm" | "tool" | "embedding";
@@ -51,13 +41,11 @@ def answer(q: str) -> str:
     docs = retriever.search(q)      # retrieval span
     return llm.invoke(prompt(docs)) # llm span, tokens + cost`;
 
-/** Fixed label column; the timeline always starts at the same x. */
 const LABEL_W = 190;
 
 function HeroWaterfall() {
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-iron-900 shadow-panel">
-      {/* browser chrome — the product frame */}
       <div className="flex items-center gap-2 border-b border-line bg-iron-950 px-3.5 py-2.5">
         <span className="flex gap-1.5" aria-hidden="true">
           <span className="h-2.5 w-2.5 rounded-full bg-line-strong" />
@@ -69,7 +57,6 @@ function HeroWaterfall() {
         </span>
       </div>
 
-      {/* trace header, like the real detail page */}
       <div className="flex flex-wrap items-center gap-2.5 border-b border-line px-3.5 py-2.5">
         <span className="font-display text-[13px] font-semibold">answer_question</span>
         <span className="inline-flex items-center gap-1.5 font-mono text-2xs font-medium text-status-ok">
@@ -81,7 +68,6 @@ function HeroWaterfall() {
 
       <div className="overflow-x-auto">
         <div className="min-w-[640px]">
-          {/* ruler — offset past the label column so ticks align with bars */}
           <div className="flex border-b border-line" aria-hidden="true">
             <div
               className="shrink-0 border-r border-line px-3 py-1 font-mono text-2xs uppercase tracking-wider text-ink-faint"
@@ -107,11 +93,9 @@ function HeroWaterfall() {
             </div>
           </div>
 
-          {/* rows: fixed label cell | timeline cell */}
           <div aria-label="Example trace waterfall" role="img" className="py-1">
             {HERO_SPANS.map((s, i) => (
               <div key={i} className="flex h-7 items-center">
-                {/* label column — truncates, never bleeds into the timeline */}
                 <div
                   className="flex h-full shrink-0 items-center gap-1.5 overflow-hidden border-r border-line pr-2"
                   style={{ width: LABEL_W, paddingLeft: 12 + s.depth * 14 }}
@@ -129,7 +113,6 @@ function HeroWaterfall() {
                   </span>
                 </div>
 
-                {/* timeline cell — fixed start x, grid + bar + duration */}
                 <div className="relative h-full flex-1">
                   {[20, 40, 60, 80].map((pct) => (
                     <span
@@ -214,7 +197,6 @@ export default function Landing() {
         @keyframes draw-in { from { transform: scaleX(0); } to { transform: scaleX(1); } }
       `}</style>
 
-      {/* one quiet accent wash behind the hero */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-[70vh]"
@@ -225,7 +207,6 @@ export default function Landing() {
       />
 
       <div className="relative mx-auto max-w-5xl px-5">
-        {/* nav */}
         <nav className="flex h-16 items-center justify-between" aria-label="Main">
           <Wordmark />
           <div className="flex items-center gap-2">
@@ -255,7 +236,6 @@ export default function Landing() {
           </div>
         </nav>
 
-        {/* hosted-version notice */}
         <div className="flex items-center gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 px-3.5 py-2 text-[13px] text-ink-muted">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true">
             <circle cx="8" cy="8" r="6.5" /><path d="M8 7v4M8 5.5v.5" />
@@ -271,7 +251,6 @@ export default function Landing() {
         </div>
 
 
-        {/* hero — centered, elements rise in sequence on load */}
         <section className="flex flex-col items-center pb-16 pt-16 text-center lg:pt-24">
           <p className="rise inline-flex items-center gap-2 rounded-full border border-line bg-iron-900 px-3 py-1 text-2xs font-medium text-ink-muted">
             <span className="h-1.5 w-1.5 rounded-full bg-ember" aria-hidden="true" />
@@ -309,13 +288,11 @@ export default function Landing() {
             docker compose up · no caps, no nags, no data leaving your network
           </p>
 
-          {/* the product frame — arrives last, then its bars draw in */}
           <div className="rise mt-14 w-full max-w-4xl text-left" style={{ animationDelay: "400ms" }}>
             <HeroWaterfall />
           </div>
         </section>
 
-        {/* feature grid — compact, six up, cards stagger in */}
         <section className="border-t border-line py-16" aria-label="What Anvil does">
           <Reveal>
             <h2 className="max-w-xl font-display text-2xl font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
@@ -348,7 +325,6 @@ export default function Landing() {
           </div>
         </section>
 
-        {/* integration snippet — dark code card anchors the light page */}
         <section className="grid items-center gap-10 border-t border-line py-16 lg:grid-cols-2">
           <Reveal>
             <h2 className="font-display text-2xl font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
@@ -373,7 +349,6 @@ export default function Landing() {
           </Reveal>
         </section>
 
-        {/* CTA band */}
         <section className="border-t border-line py-20 text-center" aria-label="Get started">
           <Reveal>
             <h2 className="mx-auto max-w-2xl font-display text-3xl font-semibold tracking-[-0.03em] text-ink sm:text-4xl">
@@ -391,7 +366,6 @@ export default function Landing() {
           </Reveal>
         </section>
 
-        {/* footer */}
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-8">
           <Wordmark />
           <p className="font-mono text-2xs text-ink-faint">

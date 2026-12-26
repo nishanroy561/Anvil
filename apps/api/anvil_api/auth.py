@@ -70,26 +70,18 @@ async def current_user(
     if user is None:
         raise HTTPException(401, detail={"code": "unauthenticated", "message": "Unknown user"})
 
-    # Per-session backstop on dashboard reads (Phase 11 §2). Every other surface
-    # already has a limiter of its own; this one covers the dozens of session
-    # routes that had none — a runaway poll or a page stuck in a refresh loop is
-    # a self-inflicted denial of service that no per-key limit would catch. The
-    # ceiling is deliberately far above human use: at 240/min a person clicking
-    # around never sees it, and the 10 s auto-refresh on two open tabs doesn't
-    # either. Fails open like every other limiter (ADR-0007).
+    # Backstop against runaway dashboard polling; fails open (ADR-0007).
     await enforce_session_read_limit(request, str(user.id))
     return user
 
 
 async def enforce_session_read_limit(request: Request, user_id: str) -> None:
-    """Counts reads only. Writes are individually cheap and already guarded, and
-    metering them here would make a limiter the reason a form submission failed.
-    """
+    """Counts GET/HEAD reads only; writes are already rate-limited."""
     if request.method not in ("GET", "HEAD"):
         return
 
     settings = get_settings()
-    if settings.session_read_limit_pm <= 0:  # 0 disables it outright
+    if settings.session_read_limit_pm <= 0:
         return
 
     # Imported here rather than at module scope: `services.rate_limit` imports
@@ -101,8 +93,6 @@ async def enforce_session_read_limit(request: Request, user_id: str) -> None:
         get_redis(), "session:reads", user_id, settings.session_read_limit_pm
     )
 
-
-# ── API keys ────────────────────────────────────────────────────────────
 
 def generate_api_key() -> tuple[str, str, str]:
     """Returns (full_key, key_prefix, key_hash). Full key is shown exactly once."""
@@ -145,19 +135,10 @@ async def current_project_from_api_key(
     return context.project
 
 
-# ── Either credential ───────────────────────────────────────────────────
-
 class Caller(NamedTuple):
-    """Who is asking, however they authenticated (ADR-0021).
+    """Resolved caller credential (ADR-0021).
 
-    The dashboard sends a session cookie and may reach every project in its
-    org; CI sends an API key and may reach exactly the one project that key
-    grants. Routes that both need — creating and polling eval runs — resolve
-    through this rather than picking one credential and locking the other out.
-
-    Exactly one field is set. `project` being set is itself the authorization:
-    an API-key caller is confined to that project by construction, with no
-    org-wide reach to get wrong.
+    Exactly one field is set; `project` confines API-key callers to that project.
     """
 
     user: User | None = None

@@ -26,20 +26,14 @@ class SpanOut(BaseModel):
 
 
 class FeedbackCounts(BaseModel):
-    """Per-trace thumbs tally for a list row (Phase 9).
-
-    Counts only — comments live on the detail response. A list of 200 rows each
-    carrying free-text comments would put unbounded user input in the hot path
-    for a column that renders as a badge.
-    """
+    """Per-trace thumbs tally for list rows (comments live on TraceDetail)."""
 
     negative: int = 0
     positive: int = 0
 
 
 class TraceSummary(BaseModel):
-    """List-row shape: no payloads. Trace input/output are unbounded JSONB and
-    would dominate the response; the detail endpoint serves them."""
+    """List-row shape omitting unbounded input/output JSONB."""
 
     id: uuid.UUID
     project_id: uuid.UUID
@@ -62,20 +56,15 @@ class TraceSummary(BaseModel):
 
 class TraceListPage(BaseModel):
     items: list[TraceSummary]
-    next_cursor: str | None  # null means the last page
+    next_cursor: str | None
 
 
 class TraceDetail(TraceSummary):
     input: Any | None
     output: Any | None
-    # Flat and ordered by start time. Nesting is expressed by parent_span_id and
-    # assembled client-side: the waterfall must tolerate orphans anyway
-    # (checklist row 7), so the server never fabricates a root to hang them on.
+    # Flat list ordered by start time; client assembles tree (tolerates orphans).
     spans: list[SpanOut]
-    # The entries behind `feedback`'s counts, comments included — the trace
-    # header shows what the user actually said, not just that they voted.
-    # Typed loosely to keep this module free of a schemas/feedback.py import,
-    # which would close a cycle (that module needs TraceSummary from here).
+    # Untyped dict to avoid circular import with schemas/feedback.py.
     feedback_events: list[dict] = []
 
 
@@ -86,9 +75,7 @@ class TimeBucket(BaseModel):
     cost_usd: float
     tokens_in: int
     tokens_out: int
-    # Bucketed by the *trace's* start time, not the vote's, so this series lines
-    # up with `traces` above: "of the traffic in this hour, N drew a complaint".
-    # Bucketing by vote time would put a backfill of old votes in today's bar.
+    # Bucketed by trace start time to align with trace counts.
     feedback_negative: int = 0
     feedback_positive: int = 0
 

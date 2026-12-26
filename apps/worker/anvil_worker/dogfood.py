@@ -1,28 +1,8 @@
 """Judge-call tracing into a designated internal project (plan/evaluation.md §2).
 
-Anvil watching Anvil. Every LLM judge call is emitted as a trace through the
-Anvil Python SDK, so a judged eval run becomes a waterfall in a dashboard like
-any other instrumented app — the prompt that was sent, the verdict that came
-back, tokens, latency, and errors. When a judge scores something strangely, the
-prompt that produced it is a click away instead of a log grep.
-
-Three rules, in the order they matter:
-
-- **Off unless `ANVIL_INTERNAL_API_KEY` is set.** A self-hosted operator has no
-  obligation to point their judge traffic anywhere, and the test suite must run
-  keyless (CLAUDE.md). Unconfigured is the default and costs nothing.
-- **Tracing can never affect a run.** Setup failures, a missing SDK, a dead API
-  — every path here degrades to a no-op recorder. The SDK already refuses to
-  raise into caller code (ADR-0013); this module holds that line for the setup
-  it doesn't cover.
-- **A dedicated client, not `anvil.init()`.** The global singleton would make
-  any incidental `anvil.span()` anywhere in the worker ship to the internal
-  project. The client is passed explicitly to the trace instead, so the only
-  thing dogfooding captures is what this module wraps.
-
-Point it at a **project created for this purpose**. Judge traces land through
-the normal ingest path, so aiming it at a project under evaluation mixes
-Anvil's own traffic into the customer data being measured.
+Off unless `ANVIL_INTERNAL_API_KEY` is set; uses a dedicated `AnvilClient`
+(never the global `anvil.init()` singleton) and degrades to a no-op on any
+failure so tracing never affects a run.
 """
 
 import contextlib
@@ -45,19 +25,12 @@ _resolved = False
 
 
 def get_client() -> Any | None:
-    """The internal-project client, or None when dogfooding is off.
-
-    Memoised: resolution reads the environment and opens a background flusher
-    thread, and a judged run calls this once per item.
-    """
+    """Memoised internal-project client, or None when dogfooding is off."""
     global _client, _resolved
     if _resolved:
         return _client
     _resolved = True
 
-    # Same reasoning as providers.py: credentials come from the process
-    # environment after an explicit repo-root load, never from settings
-    # resolved against a working directory that differs between dev and image.
     load_env()
     api_key = os.getenv(API_KEY_ENV)
     if not api_key:
@@ -66,9 +39,6 @@ def get_client() -> Any | None:
     try:
         from anvil_sdk import AnvilClient
     except ImportError:
-        # Deliberately a warning, not silence: the operator asked for this by
-        # setting the key, so failing quietly would look like the feature is
-        # broken rather than uninstalled.
         log.warning(
             "%s is set but anvil-sdk is not installed; judge tracing disabled "
             "(pip install -e sdks/python)",
@@ -99,8 +69,7 @@ def reset() -> None:
 
 
 class Recorder:
-    """Carries the judge's result onto the trace. A no-op when tracing is off,
-    so callers never branch on whether dogfooding is enabled."""
+    """No-op-safe handle for recording a judge verdict onto a trace."""
 
     __slots__ = ("trace", "span")
 
@@ -137,15 +106,7 @@ _DISABLED = Recorder()
 
 @contextmanager
 def trace_judge(grader: str, model: str | None, prompt: str) -> Iterator[Recorder]:
-    """Wraps one judge call as a trace: `judge:<grader>` with one `llm` span.
-
-    The two-level shape is deliberate — tokens live on spans in the wire format,
-    and it makes a judge trace look like any other instrumented LLM call rather
-    than a special case in the waterfall.
-
-    An exception from the wrapped block marks the trace errored and propagates:
-    the judge's own retry/error handling stays in charge of what it means.
-    """
+    """Wrap one judge call as a `judge:<grader>` trace with one `llm` span."""
     client = get_client()
     if client is None:
         yield _DISABLED
@@ -176,8 +137,7 @@ def trace_judge(grader: str, model: str | None, prompt: str) -> Iterator[Recorde
     try:
         yield recorder
     except BaseException as exc:
-        # Hand the exception to the SDK so the trace is marked errored, then let
-        # it propagate untouched. ExitStack returns False here, never suppressing.
+        # Mark the trace errored via SDK without suppressing the exception.
         try:
             stack.__exit__(type(exc), exc, exc.__traceback__)
         except Exception:  # noqa: BLE001

@@ -1,9 +1,4 @@
-"""Eval run APIs and the job-queue producer (plan/evaluation.md §3).
-
-Spend guards live here, on the write path, because judge calls burn real
-credits: a mistyped loop that creates runs must hit a wall at the API, not
-after the worker has already spent the money.
-"""
+"""Eval run APIs and job-queue producer (plan/evaluation.md §3)."""
 
 import logging
 import uuid
@@ -42,21 +37,13 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1", tags=["evals"])
 
-# A run in one of these is occupying a concurrency slot.
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = ("completed", "failed", "cancelled")
 
 
 @router.get("/graders", response_model=list[GraderInfo])
 async def list_graders(caller: Caller = Depends(current_caller)):
-    """Registry-driven picker data (plan/plugins.md §2).
-
-    Built-ins from the shared catalog, then whatever plugin graders the worker has
-    announced (ADR-0023) — the API cannot import the worker, so it learns about
-    installed plugins from a TTL'd Redis snapshot. Built-ins first and always
-    present: if the snapshot is missing or Redis is down, the picker is still a
-    working picker.
-    """
+    """Return built-in graders plus worker-announced plugins from Redis (ADR-0023)."""
     redis = get_redis()
     judges_ok = await announced_judges_available(redis)
     unavailable_reason = (
@@ -108,7 +95,6 @@ async def create_eval_run(
             400,
             detail={"code": "empty_dataset", "message": "This dataset has no items to score."},
         )
-    # Spend guard 1: bound the size of any single run.
     if item_count > settings.max_eval_items:
         raise HTTPException(
             400,
@@ -121,7 +107,6 @@ async def create_eval_run(
             },
         )
 
-    # Spend guard 2: bound how many runs a project can have in flight.
     active = await session.scalar(
         select(func.count())
         .select_from(EvalRun)
@@ -144,10 +129,7 @@ async def create_eval_run(
         # Not an error: the worker may have plugins the API can't see.
         log.info("eval run requests non-builtin graders %s (plugin?)", unknown)
 
-    # Rejected here rather than at grading time, because several graders treat a
-    # missing key as a vacuous default: `contains` with no `value` looks for the
-    # empty string and scores 1.0 on every item. That run completes, reports a
-    # perfect mean, and measured nothing — a silent pass is worse than a failure.
+    # Validate built-in grader configs upfront so missing keys (e.g. empty contains) don't silently pass.
     for grader in body.graders:
         problem = validate_grader_config(grader.name, grader.config)
         if problem:
@@ -219,9 +201,7 @@ async def compare_eval_runs(
 ):
     """Paired comparison of two runs over the same dataset (ADR-0008).
 
-    Declared **before** `/eval-runs/{run_id}`: FastAPI matches routes in
-    declaration order, and the other way round "compare" is parsed as a run id
-    and 422s.
+    Declared before `/eval-runs/{run_id}` so FastAPI does not match "compare" as a run_id.
     """
     run_a = await owned_run(a, caller, session)
     run_b = await owned_run(b, caller, session)

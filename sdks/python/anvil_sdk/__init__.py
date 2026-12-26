@@ -1,25 +1,10 @@
 """Anvil Python SDK — trace instrumentation for LLM apps.
 
-Instrument an app in under ten lines:
+Prime directive (ADR-0013): never blocks or crashes the host app. Traces are
+queued in memory and shipped by a background thread; when full, the queue sheds
+its oldest entries and counts them (`anvil.stats()`).
 
-    import anvil_sdk as anvil
-
-    anvil.init(api_key="ak_...", base_url="http://localhost:8000")
-
-    with anvil.trace("answer_question", input=question) as t:
-        with anvil.span("retrieve", type="retrieval") as s:
-            s.output = search(question)
-        with anvil.span("generate", type="llm") as s:
-            s.output = llm(question)
-        t.output = s.output
-
-**Prime directive (ADR-0013): this SDK never blocks or crashes the host app.**
-Traces are queued in memory and shipped by a background thread; if Anvil is
-slow, down, or misconfigured, the queue sheds its oldest entries and counts
-them (`anvil.stats()`). Nothing in this package raises into caller code except
-exceptions the caller's own function raised.
-
-Spec: plan/sdk.md. Wire format: packages/shared/trace-schema.json.
+Wire format: packages/shared/trace-schema.json.
 """
 
 from __future__ import annotations
@@ -78,10 +63,9 @@ def init(
 ) -> AnvilClient | None:
     """Configure the global client.
 
-    `redact` runs over every trace and span before anything leaves the process —
-    scrub PII there. Return the object (mutated is fine) to keep it, or None to
-    drop it entirely. A redact hook that raises causes the object to be dropped,
-    never shipped un-scrubbed (checklist row 15).
+    `redact` runs over every trace and span before shipping; return the object
+    to keep it or `None` to drop it. If `redact` raises, the object is dropped
+    rather than shipped un-scrubbed.
     """
     global _client
     try:
@@ -121,16 +105,8 @@ def feedback(
 ) -> None:
     """Attach an end-user thumbs up/down to a trace (-1 down, +1 up).
 
-    Round-trip `trace.id` to your frontend and send it back with the vote:
-
-        result = chain.invoke(question, config={"callbacks": [handler]})
-        return {"answer": result, "trace_id": handler.trace.id}
-
-        # later, when the user clicks 👎
-        anvil.feedback(trace_id, -1, comment="wrong date", user_ref=user.id)
-
-    Safe to call before the trace has reached Anvil — the server queues feedback
-    and waits for the trace rather than rejecting the race.
+    Safe to call before the trace reaches Anvil; the server queues feedback
+    until the trace arrives.
     """
     if _client is not None:
         _client.feedback(trace_id, rating, comment=comment, user_ref=user_ref)
@@ -150,6 +126,5 @@ def shutdown() -> None:
 
 
 def stats() -> dict:
-    """Queue/send/drop counters. `dropped` > 0 means Anvil couldn't keep up and
-    the SDK shed data to protect your app — raise `max_queue` or check Anvil."""
+    """Queue/send/drop counters. `dropped` > 0 means the queue shed oldest entries."""
     return _client.stats.as_dict() if _client is not None else {}

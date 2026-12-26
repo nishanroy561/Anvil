@@ -16,7 +16,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-/** `{variable}` placeholders lit up inside a prompt template string. */
 function PromptTemplate({ template }: { template: string }) {
   const parts = template.split(/(\{[a-zA-Z0-9_]+\})/g);
   return (
@@ -38,7 +37,6 @@ function isChunk(v: unknown): v is { text: string; metadata?: Record<string, unk
   return typeof v === "object" && v !== null && typeof (v as Record<string, unknown>).text === "string";
 }
 
-/** Retrieval output as a readable chunk list instead of raw JSON. */
 function Chunks({ output }: { output: unknown }) {
   if (!Array.isArray(output) || !output.every(isChunk)) return <JsonView value={output} />;
   return (
@@ -68,7 +66,6 @@ export function SpanDetail({ span }: { span: Span }) {
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
-      {/* identity */}
       <div className="border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
           <span
@@ -87,7 +84,6 @@ export function SpanDetail({ span }: { span: Span }) {
         </div>
       </div>
 
-      {/* the numbers */}
       <Section title="Timing & usage">
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-2xs">
           <div className="flex justify-between">

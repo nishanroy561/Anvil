@@ -44,7 +44,6 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-/** Error strip used across pages — explains what happened, offers retry. */
 export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="flex items-center gap-3 rounded-md border border-status-error/30 bg-status-error/5 px-3 py-2 text-[13px] text-status-error">

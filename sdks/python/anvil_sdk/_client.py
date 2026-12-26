@@ -1,10 +1,8 @@
 """Bounded queue + background flusher (ADR-0013).
 
-The prime directive is that nothing in here can block or crash the host app.
-Concretely that means: `submit()` never blocks and never raises, the queue is
-bounded and sheds its *oldest* entries when full, all transport errors are
-swallowed after being counted, and the flusher runs on a daemon thread so a
-wedged Anvil can never hold up interpreter exit.
+`submit()` never blocks or raises; the queue sheds oldest entries when full,
+transport errors are counted and swallowed, and the flusher runs on a daemon
+thread so a wedged server never blocks interpreter exit.
 """
 
 from __future__ import annotations
@@ -26,21 +24,15 @@ from ._wire import Trace, apply_redact
 log = logging.getLogger("anvil_sdk")
 
 DEFAULT_BASE_URL = "http://localhost:8000"
-# The wire schema caps a batch at 500 traces.
+# Wire schema caps batches at 500 traces.
 MAX_BATCH = 500
 BACKOFF_BASE = 0.5
 BACKOFF_MAX = 30.0
 
 
 class Stats:
-    """Counters a customer can read to see what the SDK is doing. Dropped
-    traces are *counted*, not silent — ADR-0013 trades delivery for safety, so
-    the trade has to be visible.
-
-    Feedback keeps its own counters rather than sharing the trace ones. The two
-    have wildly different volumes — thousands of traces to a handful of
-    thumbs-downs — so a single `dropped` number would let trace loss hide
-    feedback loss completely.
+    """Delivery/drop counters. Feedback uses separate counters so high-volume
+    traces cannot mask feedback loss.
     """
 
     __slots__ = (
@@ -80,22 +72,15 @@ class AnvilClient:
         self.redact = redact
         self.stats = Stats()
 
-        # maxlen makes drop-oldest the deque's own behaviour: a full deque
-        # discards from the left on append, which is exactly the policy.
         self._queue: deque = deque(maxlen=max_queue)
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stopping = threading.Event()
         self._backoff = 0.0
-        # Traces handed to an in-flight request. Counted as still queued: during
-        # an outage a customer polling stats() must never see "0 queued" while
-        # their data is actually buffered and retrying.
+        # Keep in-flight count in stats.queued so outages don't report 0 queued while retrying.
         self._inflight = 0
 
-        # Feedback rides the same flusher thread but its own queue and its own
-        # backoff. Sharing the backoff would let a per-key *ingest* 429 — which
-        # says nothing about the feedback endpoint's own limit — stall a user's
-        # thumbs-down for thirty seconds.
+        # Separate queue and backoff so an ingest 429 doesn't stall feedback.
         self._feedback: deque = deque(maxlen=max_queue)
         self._feedback_backoff = 0.0
         self._feedback_next_attempt = 0.0
@@ -117,8 +102,6 @@ class AnvilClient:
             )
             self._thread.start()
             atexit.register(self.shutdown)
-
-    # ---- producer side -------------------------------------------------
 
     def submit(self, trace: Trace) -> None:
         """Queue a finished trace. Never blocks, never raises."""
@@ -143,23 +126,10 @@ class AnvilClient:
         comment: str | None = None,
         user_ref: str | None = None,
     ) -> None:
-        """Attach an end-user thumbs up/down to a trace. Never blocks, never raises.
+        """Attach an end-user thumbs up/down to a trace (-1 or +1). Never blocks, never raises.
 
-        `trace_id` is the id the SDK generated for the trace — round-trip it to
-        your frontend (it is on `trace.id`, and on the callback handler's
-        `handler.trace.id`) and send it back with the vote.
-
-        `rating` is -1 for thumbs-down, +1 for thumbs-up. Anything else is
-        dropped and logged: a `0` would file feedback that no filter surfaces
-        and no failure inbox shows.
-
-        Pass `user_ref` to make repeat votes an upsert — the same user toggling
-        👎 → 👍 replaces their row rather than adding a contradictory second one.
-        Without it, every call is its own anonymous row.
-
-        Fire-and-forget, like `submit()`: the server answers 202 and persists
-        asynchronously anyway, so there is nothing here worth blocking a user's
-        request path for.
+        Pass `user_ref` to make repeat votes from the same user upsert instead
+        of appending duplicate rows.
         """
         try:
             if rating not in (-1, 1):
@@ -181,12 +151,9 @@ class AnvilClient:
         except Exception:  # noqa: BLE001 - ADR-0013 applies here too
             log.debug("anvil: dropped feedback during submit", exc_info=True)
 
-    # ---- consumer side -------------------------------------------------
-
     def _run(self) -> None:
         while not self._stopping.is_set():
-            # Backoff extends the idle wait rather than sleeping separately, so
-            # shutdown() can still interrupt it promptly.
+            # Backoff extends idle wait so shutdown() can interrupt it via _wake.
             self._wake.wait(self.flush_interval + self._backoff)
             self._wake.clear()
             self._flush_once()
@@ -209,10 +176,7 @@ class AnvilClient:
             self._sync_queued()
 
     def _requeue(self, batch: list) -> None:
-        """Put a failed batch back at the front — it is the oldest data. If the
-        queue filled while we were away there may not be room for all of it;
-        drop-oldest still applies, so we keep the newest that fit and count the
-        rest."""
+        """Requeue a failed batch at the front; drop newest overflow if full."""
         with self._lock:
             self._inflight = 0
             room = (self._queue.maxlen or len(batch)) - len(self._queue)
@@ -244,14 +208,12 @@ class AnvilClient:
             return
 
         if response.status_code == 429 or response.status_code >= 500:
-            # Retryable: rate limited, backpressured, or Anvil is unwell.
             self.stats.failed_batches += 1
             self._requeue(batch)
             self._bump_backoff(response.headers.get("Retry-After"))
             return
 
-        # 400/401/413/422: retrying sends the same bad batch forever. Drop it,
-        # loudly enough that a misconfigured key is findable in the host's logs.
+        # Non-retryable 4xx: drop rather than retry forever.
         self.stats.rejected += len(batch)
         self._settle()
         self._backoff = 0.0
@@ -262,10 +224,7 @@ class AnvilClient:
             response.text[:500],
         )
 
-    # ---- feedback transport --------------------------------------------
-
-    # Per flush cycle. The endpoint takes one submission per request, so this
-    # caps how long a backlog can hold the flusher thread away from traces.
+    # Cap per-cycle feedback requests so a backlog doesn't starve trace flushing.
     FEEDBACK_PER_CYCLE = 20
 
     def _flush_feedback(self, max_items: int = FEEDBACK_PER_CYCLE) -> None:
@@ -302,7 +261,7 @@ class AnvilClient:
             self._bump_feedback_backoff(response.headers.get("Retry-After"))
             return False
 
-        # 400/401/404/422: the same submission will be refused forever.
+        # Non-retryable 4xx: drop rather than retry forever.
         self.stats.feedback_dropped += 1
         log.warning(
             "anvil: feedback rejected with %s: %s",
@@ -314,9 +273,7 @@ class AnvilClient:
     def _requeue_feedback(self, item: dict) -> None:
         with self._lock:
             if len(self._feedback) == self._feedback.maxlen:
-                # The queue filled behind us. Drop-oldest still applies, but the
-                # item in hand is the *oldest* of all, so it is the one to keep:
-                # append it and let the deque shed its left end.
+                # Queue filled while sending: shed oldest queued item to keep this older one.
                 self.stats.feedback_dropped += 1
             self._feedback.appendleft(item)
             self.stats.feedback_queued = len(self._feedback)
@@ -341,11 +298,8 @@ class AnvilClient:
             except (TypeError, ValueError):
                 pass
         nxt = BACKOFF_BASE if self._backoff <= 0 else self._backoff * 2
-        # Full jitter: without it, every SDK instance that failed during an
-        # outage retries in lockstep and re-DDoSes the API on recovery.
+        # Full jitter prevents synchronized retry storms across SDK instances.
         self._backoff = min(BACKOFF_MAX, nxt) * (0.5 + random.random() * 0.5)
-
-    # ---- lifecycle -----------------------------------------------------
 
     def flush(self, max_batches: int = 10) -> None:
         """Best-effort synchronous drain of traces *and* feedback."""
@@ -366,8 +320,7 @@ class AnvilClient:
             self._feedback_next_attempt = 0.0
 
     def shutdown(self) -> None:
-        """Flush what we can on the way out. Best-effort by design: a hung
-        Anvil must not add seconds to the host process's exit."""
+        """Best-effort flush on exit without delaying process termination."""
         if self._stopping.is_set():
             return
         self._stopping.set()

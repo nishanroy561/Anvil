@@ -37,8 +37,6 @@ function SummaryCards({ run }: { run: EvalRun }) {
             )}
           </p>
           {(g.tautological_items ?? 0) > 0 && (
-            // A mean built mostly from self-comparisons is not a measurement.
-            // Saying so next to the number is the whole point.
             <p
               className="mt-1.5 font-mono text-2xs leading-snug text-status-warn"
               title="These items were graded against their own output, so the grader could only return a perfect score. Edit the expected outputs, or run in generate mode, to measure anything."
@@ -69,16 +67,9 @@ function SummaryCards({ run }: { run: EvalRun }) {
 function ResultRow({ result, graderNames }: { result: EvalResult; graderNames: string[] }) {
   const [open, setOpen] = useState(false);
   const reasoning = result.judge_reasoning ?? {};
-  // A *grader* failing is not the same as the *item* failing, and it is the
-  // more common case: a provider 429 errors one grader while the item's other
-  // graders score fine. Both have to open the row, or the provider's own
-  // message is reachable only as a tooltip.
   const graderErrors = Object.entries(result.scores ?? {}).flatMap(([name, entry]) =>
     entry?.error ? [[name, entry.error] as const] : [],
   );
-  // Scores that could only ever have come back perfect (ADR-0018). Surfaced on
-  // the row as well as the summary, so a reader scanning the table sees which
-  // individual 1.00s to discount.
   const tautological = Object.entries(result.scores ?? {}).flatMap(([name, entry]) =>
     entry?.tautological ? [name] : [],
   );
@@ -97,8 +88,6 @@ function ResultRow({ result, graderNames }: { result: EvalResult; graderNames: s
           hasDetail && "cursor-pointer hover:bg-iron-850",
         )}
         onClick={hasDetail ? toggle : undefined}
-        // Expanding is the only way to read a judge's reasoning or a grader
-        // error, so it cannot be mouse-only.
         role={hasDetail ? "button" : undefined}
         tabIndex={hasDetail ? 0 : undefined}
         aria-expanded={hasDetail ? open : undefined}
@@ -215,11 +204,6 @@ function ResultRow({ result, graderNames }: { result: EvalResult; graderNames: s
   );
 }
 
-/**
- * "Compare against…" — only offers runs over the same dataset, because a
- * comparison pairs on item ids and runs over different datasets share none.
- * Loads the candidate list lazily: most visits to this page never open it.
- */
 function CompareAgainst({ projectId, run }: { projectId: string; run: EvalRun }) {
   const [open, setOpen] = useState(false);
   const [candidates, setCandidates] = useState<EvalRun[] | null>(null);
@@ -232,8 +216,6 @@ function CompareAgainst({ projectId, run }: { projectId: string; run: EvalRun })
       .catch(() => setCandidates([]));
   }, [open, candidates, projectId, run.dataset_id, run.id]);
 
-  // Escape and click-outside: a popover whose only exit is the button that
-  // opened it traps anyone who opened it by accident.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -280,7 +262,6 @@ function CompareAgainst({ projectId, run }: { projectId: string; run: EvalRun })
               <Link
                 key={c.id}
                 role="menuitem"
-                // This run is the baseline, the one picked is the change.
                 href={`/p/${projectId}/evals/compare?a=${run.id}&b=${c.id}`}
                 className="block truncate rounded px-2 py-1.5 text-2xs text-ink transition-colors duration-150 hover:bg-iron-850"
               >
@@ -317,7 +298,6 @@ export default function EvalRunPage({
 
   useEffect(load, [runId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Live progress: 2 s poll while the run is queued/running (plan §3 UI spec).
   useEffect(() => {
     if (!run || !LIVE.includes(run.status)) return;
     const t = setInterval(load, 2000);

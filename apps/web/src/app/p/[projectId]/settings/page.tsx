@@ -80,7 +80,6 @@ export default function SettingsPage({ params }: { params: { projectId: string }
       <div className="flex max-w-2xl flex-col gap-6 p-4">
         {error && <ErrorNote message={error} onRetry={load} />}
 
-        {/* project identity */}
         <section>
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Project</h2>
           <div className="rounded-lg border border-line bg-iron-900 p-4">
@@ -102,7 +101,6 @@ export default function SettingsPage({ params }: { params: { projectId: string }
           </div>
         </section>
 
-        {/* api keys */}
         <section>
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">API keys</h2>
 
@@ -168,13 +166,9 @@ export default function SettingsPage({ params }: { params: { projectId: string }
           </form>
         </section>
 
-        {/* usage */}
         <section>
           <div className="mb-2 flex items-baseline gap-2">
             <h2 className="font-mono text-2xs uppercase tracking-wider text-ink-faint">Usage</h2>
-            {/* Everything else on this page is about one project; this is not.
-                Saying so is the difference between a number and a wrong number
-                for anyone whose org has more than one project. */}
             <span className="font-mono text-2xs text-ink-faint">
               · every project in this organization
             </span>

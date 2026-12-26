@@ -1,17 +1,15 @@
 /**
  * Bounded queue + background flusher (ADR-0013).
  *
- * The prime directive is that nothing in here can block or crash the host app.
- * Concretely: `submit()` never throws, the queue is bounded and sheds its
- * *oldest* entries when full, all transport errors are swallowed after being
- * counted, and the flush timer is `unref()`d so a wedged Anvil can never hold
- * the Node event loop open.
+ * `submit()` never throws; the queue sheds oldest entries when full, transport
+ * errors are counted and swallowed, and the flush timer is `unref()`d so a
+ * wedged server never holds the Node event loop open.
  */
 
 import { Trace, applyRedact, type RedactHook } from "./wire.js";
 
 const DEFAULT_BASE_URL = "http://localhost:8000";
-/** The wire schema caps a batch at 500 traces. */
+/** Wire schema caps batches at 500 traces. */
 const MAX_BATCH = 500;
 const BACKOFF_BASE_MS = 500;
 export const BACKOFF_MAX_MS = 30_000;
@@ -23,11 +21,7 @@ export interface Stats {
   dropped: number;
   failedBatches: number;
   rejected: number;
-  /**
-   * Feedback keeps its own counters. The two have wildly different volumes —
-   * thousands of traces to a handful of thumbs-downs — so one shared `dropped`
-   * would let trace loss hide feedback loss completely.
-   */
+  /** Separate counters so high-volume traces cannot mask feedback loss. */
   feedbackQueued: number;
   feedbackSent: number;
   feedbackDropped: number;
@@ -79,19 +73,11 @@ export class AnvilClient {
   };
 
   private queue: Record<string, unknown>[] = [];
-  /**
-   * Feedback rides the same flush timer but keeps its own queue and backoff.
-   * Sharing the backoff would let a per-key *ingest* 429 — which says nothing
-   * about the feedback endpoint's own limit — stall a user's thumbs-down.
-   */
+  /** Separate queue and backoff so an ingest 429 doesn't stall feedback. */
   private feedbackQueue: FeedbackPayload[] = [];
   private feedbackBackoffMs = 0;
   private feedbackNextAttemptAt = 0;
-  /**
-   * Traces handed to an in-flight request. Counted as still queued: during an
-   * outage a customer polling stats() must never see "0 queued" while their
-   * data is actually buffered and retrying.
-   */
+  /** Keep in-flight count in stats.queued so outages don't report 0 queued while retrying. */
   private inflightCount = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private backoffMs = 0;
@@ -124,41 +110,30 @@ export class AnvilClient {
     }
   }
 
-  // ---- producer side ---------------------------------------------------
-
   /** Queue a finished trace. Never blocks, never throws. */
   submit(trace: Trace): void {
     try {
       if (!applyRedact(trace, this.redact)) return;
       this.queue.push(trace.toWire());
       while (this.queue.length > this.maxQueue) {
-        // Drop oldest: recent traces are the ones you need when you are
-        // debugging the incident that caused the backlog.
+        // Shed oldest so recent traces survive during backlogs.
         this.queue.shift();
         this.stats.dropped += 1;
       }
       this.syncQueued();
     } catch {
-      /* ADR-0013: losing a trace beats breaking the caller */
     }
   }
 
   /**
-   * Attach an end-user thumbs up/down to a trace. Never throws.
+   * Attach an end-user thumbs up/down to a trace (-1 or +1). Never throws.
    *
-   * `traceId` is the id the SDK generated — round-trip it to your frontend
-   * (`trace.id`) and send it back with the vote. Pass `userRef` to make repeat
-   * votes an upsert, so one user toggling 👎 → 👍 replaces their row rather than
-   * adding a contradictory second one.
-   *
-   * Safe to call before the trace has reached Anvil: the server queues feedback
-   * and waits for the trace rather than rejecting the race.
+   * Pass `userRef` to make repeat votes from the same user upsert instead of
+   * appending duplicate rows. Safe to call before the trace reaches Anvil.
    */
   feedback(input: FeedbackInput): void {
     try {
       if (input.rating !== -1 && input.rating !== 1) {
-        // A `0` would file feedback that no filter surfaces and no failure inbox
-        // shows, so it is refused rather than stored as "neutral".
         console.warn(`anvil: feedback rating must be -1 or 1, got ${String(input.rating)}`);
         this.stats.feedbackDropped += 1;
         return;
@@ -173,11 +148,8 @@ export class AnvilClient {
       }
       this.stats.feedbackQueued = this.feedbackQueue.length;
     } catch {
-      /* ADR-0013: losing feedback beats breaking the caller */
     }
   }
-
-  // ---- consumer side ---------------------------------------------------
 
   async flushOnce(): Promise<void> {
     if (this.inFlight) return this.inFlight;
@@ -212,7 +184,6 @@ export class AnvilClient {
         signal: controller.signal,
       });
     } catch {
-      // Network down, DNS gone, timed out.
       this.stats.failedBatches += 1;
       this.requeue(batch);
       this.bumpBackoff();
@@ -231,15 +202,13 @@ export class AnvilClient {
     }
 
     if (response.status === 429 || response.status >= 500) {
-      // Retryable: rate limited, backpressured, or Anvil is unwell.
       this.stats.failedBatches += 1;
       this.requeue(batch);
       this.bumpBackoff(response.headers?.get?.("retry-after") ?? null);
       return;
     }
 
-    // 400/401/413/422: retrying sends the same bad batch forever. Drop it,
-    // loudly enough that a misconfigured key is findable in the host's logs.
+    // Non-retryable 4xx: drop rather than retry forever.
     this.stats.rejected += batch.length;
     this.inflightCount = 0;
     this.syncQueued();
@@ -248,16 +217,11 @@ export class AnvilClient {
     try {
       detail = (await response.text()).slice(0, 500);
     } catch {
-      /* body already consumed or unreadable */
     }
     console.warn(`anvil: ingest rejected ${batch.length} traces with ${response.status}: ${detail}`);
   }
 
-  /**
-   * Drain up to `maxItems` feedback submissions. The endpoint takes one per
-   * request, so the cap is what keeps a feedback backlog from monopolising the
-   * flush timer that traces also depend on.
-   */
+  /** Cap per-cycle feedback requests so a backlog doesn't starve trace flushing. */
   async flushFeedbackOnce(maxItems = 20): Promise<void> {
     if (Date.now() < this.feedbackNextAttemptAt) return;
     for (let i = 0; i < maxItems; i += 1) {
@@ -308,20 +272,19 @@ export class AnvilClient {
       return false;
     }
 
-    // 400/401/404/422: the same submission will be refused forever.
+    // Non-retryable 4xx: drop rather than retry forever.
     this.stats.feedbackDropped += 1;
     let detail = "";
     try {
       detail = (await response.text()).slice(0, 500);
     } catch {
-      /* body already consumed or unreadable */
     }
     console.warn(`anvil: feedback rejected with ${response.status}: ${detail}`);
     return true;
   }
 
   private requeueFeedback(item: FeedbackPayload): void {
-    // Back to the front: it is the oldest submission we hold.
+    // Prepend so the oldest submission stays at the front.
     this.feedbackQueue.unshift(item);
     while (this.feedbackQueue.length > this.maxQueue) {
       this.feedbackQueue.pop();
@@ -345,10 +308,7 @@ export class AnvilClient {
     this.stats.queued = this.queue.length + this.inflightCount;
   }
 
-  /**
-   * Put a failed batch back at the front (it is the oldest data). If the queue
-   * filled while we were away, the newest entries are dropped and counted.
-   */
+  /** Requeue a failed batch at the front; drop newest overflow if full. */
   private requeue(batch: Record<string, unknown>[]): void {
     this.inflightCount = 0;
     this.queue = batch.concat(this.queue);
@@ -365,14 +325,12 @@ export class AnvilClient {
       this.backoffMs = Math.min(parsed * 1000, BACKOFF_MAX_MS);
     } else {
       const next = this.backoffMs <= 0 ? BACKOFF_BASE_MS : this.backoffMs * 2;
-      // Full jitter: without it, every SDK instance that failed during an
-      // outage retries in lockstep and re-DDoSes the API on recovery.
+      // Full jitter prevents synchronized retry storms across SDK instances.
       this.backoffMs = Math.min(BACKOFF_MAX_MS, next) * (0.5 + Math.random() * 0.5);
     }
     this.nextAttemptAt = Date.now() + this.backoffMs;
   }
 
-  /** Test/introspection helpers. */
   get pending(): Record<string, unknown>[] {
     return this.queue;
   }
@@ -385,8 +343,6 @@ export class AnvilClient {
   get feedbackBackoff(): number {
     return this.feedbackBackoffMs;
   }
-
-  // ---- lifecycle -------------------------------------------------------
 
   /** Best-effort drain of traces *and* feedback. */
   async flush(maxBatches = 10): Promise<void> {
@@ -402,10 +358,7 @@ export class AnvilClient {
     }
   }
 
-  /**
-   * Flush what we can on the way out. Best-effort by design: a hung Anvil must
-   * not add seconds to the host process's exit.
-   */
+  /** Best-effort flush on exit without delaying process termination. */
   async shutdown(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
@@ -417,7 +370,6 @@ export class AnvilClient {
       this.feedbackBackoffMs = 0;
       await this.flush(3);
     } catch {
-      /* nothing useful to do on the way out */
     }
   }
 }

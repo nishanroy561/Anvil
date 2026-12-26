@@ -4,10 +4,6 @@ import { useEffect, useState } from "react";
 import { listApiKeys } from "@/lib/api";
 import { CopyButton } from "./ui";
 
-/**
- * The empty state is onboarding: a copy-pasteable SDK snippet carrying the
- * project's real key prefix (plan/dashboard.md ground rules).
- */
 export function EmptyTraces({ projectId }: { projectId: string }) {
   const [prefix, setPrefix] = useState<string>("ak_yourkey");
   const [baseUrl, setBaseUrl] = useState<string>("");
@@ -22,23 +18,9 @@ export function EmptyTraces({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   useEffect(() => {
-    // `init()` defaults `base_url` to http://localhost:8000. Omitting it here
-    // was silently fatal on any deployment that is not the reader's own laptop:
-    // the SDK never raises (ADR-0013), so a hosted-demo visitor who copied this
-    // sent their traces into their own machine, saw no error anywhere, and
-    // watched an empty dashboard forever.
-    //
-    // Derived from the page rather than configured, so it is right on Vercel, on
-    // a self-hoster's box and in local dev with no extra build variable to get
-    // wrong. `/api` is the same-origin proxy the dashboard itself uses
-    // (next.config.mjs), so it reaches the API wherever that happens to live.
     setBaseUrl(`${window.location.origin}/api`);
   }, []);
 
-  // This is the first code a new account ever runs, so it has to be the real
-  // API. It previously advertised `from anvil_sdk import Anvil, observe` and a
-  // client argument to the decorator — neither exists, so copying it raised
-  // ImportError on the first line. Matches the README and `anvil_sdk.__all__`.
   const snippet = `import anvil_sdk as anvil
 
 anvil.init(
@@ -67,12 +49,6 @@ def answer(question: str) -> str:
             {snippet}
           </pre>
         </div>
-        {/*
-          anvil-sdk is on PyPI as of 0.1.0 (2026-11-08). The TypeScript SDK is
-          not published, and `@anvil` on npm belongs to someone else, so naming
-          a package here would send people to an install that fails — say so
-          instead, and name the real package once it exists.
-        */}
         <p className="mt-3 text-2xs leading-relaxed text-ink-faint">
           <code className="font-mono">pip install anvil-sdk</code> · traces
           appear within seconds of your first request

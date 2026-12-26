@@ -83,16 +83,12 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
     <main className="flex h-screen flex-col">
       <TopBar projectId={trace.project_id} />
 
-      {/* trace header */}
       <header className="border-b border-line px-4 py-3">
         <div className="flex items-center gap-3">
           <h1 className="min-w-0 truncate font-display text-base font-semibold tracking-tight">
             {trace.name}
           </h1>
           <StatusBadge status={trace.status} />
-          {/* Beside the status on purpose: "the request succeeded" and "the user
-              hated the answer" are both facts about this trace, and the pair
-              side by side is the whole argument for grading output. */}
           <FeedbackBadge counts={trace.feedback} />
           <span className="font-mono text-2xs text-ink-faint" title={trace.id}>
             {shortId(trace.id)}
@@ -147,11 +143,8 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
         )}
       </header>
 
-      {/* What the users said, above the waterfall: the complaint is why anyone
-          opened this trace, so it should not be below 100 spans of timing. */}
       <FeedbackPanel events={trace.feedback_events} />
 
-      {/* waterfall + span panel */}
       <div className="flex min-h-0 flex-1">
         <Waterfall trace={trace} selectedId={selectedId} onSelect={setSelectedId} />
 

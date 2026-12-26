@@ -21,7 +21,6 @@ export function RunStatus({ status, className }: { status: EvalRunStatus; classN
   );
 }
 
-/** Progress toward `total`, ember-filled. Indeterminate while queued. */
 export function RunProgress({
   progress,
   total,

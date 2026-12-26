@@ -6,21 +6,6 @@ import { formatCount } from "@/lib/format";
 import type { UsageSummary } from "@/lib/types";
 import { ErrorNote, Spinner } from "@/components/ui";
 
-/**
- * Settings → Usage (plan/retention.md §2).
- *
- * What is *absent* here is the design: no quota bar, no percentage-of-limit, no
- * "upgrade for more". Anvil has no tiers ([ADR-0019]), so a bar would imply a
- * ceiling and a ceiling implies an upgrade that does not exist. These are two
- * plain counts an operator can act on — how much the app is producing, and how
- * much judging is costing them.
- *
- * A table rather than a chart. Twelve rows of two numbers in a 672px settings
- * column is a reading task, not a seeing one; the bar behind each traces cell
- * carries the trend without needing an axis, a legend or a chart library.
- */
-
-/** Shared by the header and the rows so the columns cannot drift apart. */
 const ROW =
   "grid grid-cols-[minmax(64px,auto)_1fr_76px_76px] items-center gap-x-3";
 
@@ -47,7 +32,6 @@ function monthLabel(iso: string): string {
   });
 }
 
-/** Plain language, because "30" alone doesn't say what happens to anything. */
 function retentionSentence(days: number | null): string {
   if (days === null) {
     return "Traces are kept forever — no retention window is configured.";
@@ -78,8 +62,6 @@ export function UsagePanel() {
   }
 
   const { months, current_month: current } = usage;
-  // Each bar is relative to the busiest month shown, so the column is readable
-  // whether the operator sends a hundred traces a month or a hundred million.
   const peak = months.reduce((m, r) => Math.max(m, r.traces_ingested), 0);
 
   return (
@@ -106,13 +88,6 @@ export function UsagePanel() {
           </div>
         ) : (
           <>
-            {/* The bar track gets a grid column to itself and the numbers get
-                fixed ones. Sharing a flex row with the number, the bar's
-                percentage resolved against whatever space the number left over,
-                so any month near the peak saturated to the same width — 64,200
-                and 72,300 drew identical bars. A fixed track also means every
-                row's bar is measured against the same baseline, which is the
-                only way lengths across rows mean anything. */}
             <div className={`${ROW} border-b border-line px-4 py-2 font-mono text-2xs uppercase tracking-wider text-ink-faint`}>
               <span>Month</span>
               <span />
@@ -122,7 +97,7 @@ export function UsagePanel() {
             <ul>
               {months
                 .slice()
-                .reverse() /* newest first: the number people came to read */
+                .reverse()
                 .map((m) => (
                   <li
                     key={m.month}
@@ -131,9 +106,6 @@ export function UsagePanel() {
                     <span className="font-mono text-2xs text-ink-muted">
                       {monthLabel(m.month)}
                     </span>
-                    {/* Decoration for the number beside it, never a substitute:
-                        no axis, no absolute value, so it is hidden from the
-                        accessibility tree. */}
                     <span className="h-1.5 w-full overflow-hidden rounded-sm bg-line" aria-hidden="true">
                       <span
                         className="block h-full rounded-sm bg-ember/50"

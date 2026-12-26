@@ -5,11 +5,6 @@ import { createDataset, listDatasets, promoteTraces } from "@/lib/api";
 import type { Dataset } from "@/lib/types";
 import { Spinner } from "@/components/ui";
 
-/**
- * The promote flow (plan/evaluation.md §1): pick a dataset (or create one
- * inline), copy the selected traces in. Promotion is idempotent server-side,
- * so double-clicks and re-promotes are safe.
- */
 export function AddToDataset({
   projectId,
   traceIds,
@@ -22,7 +17,7 @@ export function AddToDataset({
   const [open, setOpen] = useState(false);
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [newName, setNewName] = useState("");
-  const [busy, setBusy] = useState<string | null>(null); // dataset id being promoted into
+  const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 

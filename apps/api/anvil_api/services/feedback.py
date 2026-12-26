@@ -1,12 +1,4 @@
-"""Feedback write path: validate → XADD (plan/evaluation.md §7).
-
-Same shape as the trace write path and for the same reason — no DB write on the
-request path — but here the asynchrony buys something extra. **A thumbs-down can
-overtake the trace it points at**: the trace is still sitting in the Redis buffer
-when the user clicks, so a synchronous insert would hit a foreign-key violation
-and the customer would lose the single most valuable signal they can send us
-(checklist row 12). Queueing it lets the worker wait for the trace to land.
-"""
+"""Feedback write path: validate -> XADD (plan/evaluation.md §7, checklist row 12)."""
 
 import json
 import logging
@@ -33,10 +25,7 @@ async def publish_feedback(
 ) -> None:
     """Append one feedback event to the stream.
 
-    `enqueued_at` is stamped here, not in the worker: it starts the retry window
-    that eventually dead-letters feedback whose trace never arrives. Stamping it
-    on first *consumption* instead would restart the clock on every redelivery,
-    and a row that can never persist would retry forever.
+    `enqueued_at` is stamped here (not in the worker) so redeliveries don't reset the retry window.
     """
     event = {
         "id": str(feedback_id),

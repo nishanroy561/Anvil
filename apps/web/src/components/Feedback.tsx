@@ -4,21 +4,6 @@ import clsx from "clsx";
 import type { FeedbackCounts, FeedbackEvent } from "@/lib/types";
 import { formatAgo, formatDateTime } from "@/lib/format";
 
-/**
- * End-user feedback, shown two ways: a count badge for list rows and headers,
- * and a quoted panel for the trace detail.
- *
- * Both obey the same rule — **never colour alone**. A downvote is amber *and* a
- * downward thumb *and* a number, so the signal survives colour blindness, a
- * greyscale print, and a glance at 11px.
- *
- * Downvotes deliberately do not wear the error red. "The request failed" and
- * "the answer was wrong" are different problems with different fixes, and Anvil
- * spends a lot of effort keeping them apart — a drifted trace still returns
- * `ok`. Amber is the same token the tautology warnings use: *this number is not
- * what it looks like*.
- */
-
 export function ThumbIcon({ down, className }: { down: boolean; className?: string }) {
   return (
     <svg
@@ -31,19 +16,12 @@ export function ThumbIcon({ down, className }: { down: boolean; className?: stri
       className={clsx("h-3.5 w-3.5", down && "rotate-180", className)}
       aria-hidden="true"
     >
-      {/* One path, flipped for the down case: the two states must be mirror
-          images or the pair reads as two unrelated glyphs. */}
       <path d="M5 14V7l3.2-4.6c.2-.3.6-.4.9-.2l.5.3c.4.3.6.8.5 1.3L9.4 7h3.1c.9 0 1.6.8 1.4 1.7l-.9 4c-.1.7-.8 1.3-1.5 1.3H5Z" />
       <path d="M5 7H3.2c-.4 0-.7.3-.7.7v5.6c0 .4.3.7.7.7H5" />
     </svg>
   );
 }
 
-/**
- * Compact tally for a table cell or a page header. Renders nothing when there is
- * no feedback — an em dash in every row would make the column look like a broken
- * field rather than an empty one.
- */
 export function FeedbackBadge({
   counts,
   className,
@@ -87,14 +65,6 @@ export function FeedbackBadge({
   );
 }
 
-/**
- * One vote, quote first.
- *
- * The comment is the only text in this product a real end user wrote, so it is
- * set in the body face at reading size with the machine facts demoted to mono
- * microcopy beneath it. A truncated cell in a grid would bury the one thing
- * worth reading.
- */
 export function FeedbackQuote({ event }: { event: FeedbackEvent }) {
   const down = event.rating < 0;
   return (
@@ -133,7 +103,6 @@ export function FeedbackQuote({ event }: { event: FeedbackEvent }) {
   );
 }
 
-/** The trace header's feedback section: what the users actually said. */
 export function FeedbackPanel({ events }: { events: FeedbackEvent[] }) {
   if (events.length === 0) return null;
   return (

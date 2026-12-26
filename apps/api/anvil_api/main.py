@@ -29,8 +29,6 @@ from .streams import DLQ_STREAM, TRACES_STREAM
 
 logging.basicConfig(
     level=logging.INFO,
-    # The request id is threaded through error responses and log lines alike, so
-    # a report of "it failed" can be joined to the server's own record of it.
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 log = logging.getLogger(__name__)
@@ -69,7 +67,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Anvil API", version="0.1.0", lifespan=lifespan)
 
-# One error envelope and one request id for everything below (Phase 11 §2).
 errors.install(app)
 
 app.add_middleware(
@@ -80,11 +77,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# /metrics for Prometheus (plan/observability.md §1).
 Instrumentator().instrument(app).expose(app)
 
-# OTLP traces for Tempo (plan/observability.md §4). Inert unless
-# OTEL_EXPORTER_OTLP_ENDPOINT is set, so this costs nothing by default.
+# No-op unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
 tracing.setup(app)
 
 app.include_router(health.router)

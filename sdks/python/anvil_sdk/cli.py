@@ -1,25 +1,12 @@
-"""`anvil` — the CI gate (plan/evaluation.md §5).
+"""`anvil` — CI evaluation gate.
 
-    anvil eval run --dataset <id> --config eval.yaml --wait \
-        --min-score accuracy=0.8 --baseline-run <id>
+Exit codes:
+    0  every threshold met, no significant regression against baseline
+    1  threshold failed or grader significantly regressed
+    2  run did not finish (failed, cancelled, or timed out)
+    3  invocation/config/credential/API error (`EXIT_USAGE`)
 
-Hosted in the SDK because CI already installs the SDK, and one dependency for
-"instrument the app" and "gate the pipeline" is better than two.
-
-**Exit codes are the product here.** A CI gate that cannot fail is decoration,
-so the failure paths are the load-bearing ones:
-
-    0  every threshold met, and no significant regression against the baseline
-    1  a threshold failed, or a grader significantly regressed
-    2  the run itself did not finish — failed, cancelled, or timed out
-    3  the tool could not do its job: bad config, bad credentials, API down
-
-1 and 2 are kept apart deliberately. "Quality dropped" is a verdict about the
-change and should block the merge; "the eval never ran" is an infrastructure
-problem and should be read differently by whoever looks at the red check.
-
-Authentication is `ANVIL_API_KEY` — a project-scoped key (ADR-0021), not a
-user's password.
+Auth uses `ANVIL_API_KEY` (project-scoped key, ADR-0021).
 """
 
 from __future__ import annotations
@@ -47,16 +34,8 @@ class CliError(Exception):
     """A problem with the invocation or environment — exits `EXIT_USAGE`."""
 
 
-# ---- config -----------------------------------------------------------------
-
-
 def load_config(path: str) -> dict:
-    """Reads `eval.yaml`. YAML if PyYAML is installed, JSON otherwise.
-
-    JSON is a subset of YAML, so a `.yaml` file containing JSON parses either
-    way — which keeps the CLI usable with no extra dependency while letting
-    anyone who wants comments and block strings `pip install anvil-sdk[cli]`.
-    """
+    """Read `eval.yaml` using PyYAML if installed, falling back to JSON."""
     try:
         with open(path, encoding="utf-8") as fh:
             raw = fh.read()
@@ -75,7 +54,7 @@ def load_config(path: str) -> dict:
                 f"{path} isn't valid JSON and PyYAML isn't installed, so YAML can't be "
                 f"parsed. Install it with: pip install 'anvil-sdk[cli]'  ({exc})"
             ) from exc
-    except Exception as exc:  # yaml.YAMLError
+    except Exception as exc:
         raise CliError(f"{path} is not valid YAML: {exc}") from exc
 
     if not isinstance(parsed, dict):
@@ -84,12 +63,7 @@ def load_config(path: str) -> dict:
 
 
 def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
-    """Turns `eval.yaml` into a `POST /v1/eval-runs` body.
-
-    A prompt may be inline (`prompt:`) or a file (`prompt_file:`) — CI usually
-    wants the file, so the prompt lives in the repo and the diff that triggers
-    the gate is the same diff being evaluated.
-    """
+    """Turn `eval.yaml` into a `POST /v1/eval-runs` body."""
     target = dict(config.get("target") or {})
     prompt_file = target.pop("prompt_file", None)
     if prompt_file:
@@ -138,9 +112,6 @@ def parse_thresholds(pairs: list[str]) -> dict[str, float]:
     return out
 
 
-# ---- API --------------------------------------------------------------------
-
-
 class Api:
     def __init__(self, base_url: str, api_key: str, timeout: float = 30.0):
         import httpx
@@ -153,10 +124,7 @@ class Api:
 
     def _check(self, res: Any) -> Any:
         if res.status_code >= 400:
-            # `{"error": {"code", "message"}}` is the current shape; `detail` is
-            # read too so the CLI keeps working against an older API, which
-            # matters here more than anywhere else — CI pins SDK versions and
-            # upgrades the server on its own schedule.
+            # Support both {"error": {"message"}} and legacy {"detail"} for older servers in CI.
             try:
                 body = res.json()
                 detail = body.get("error") or body.get("detail") or body
@@ -185,7 +153,6 @@ class Api:
 
 
 def wait_for(api: Api, run_id: str, timeout_s: float, out) -> dict:
-    """Polls to a terminal status, printing progress as it moves."""
     deadline = time.time() + timeout_s
     last = -1
     while time.time() < deadline:
@@ -197,9 +164,6 @@ def wait_for(api: Api, run_id: str, timeout_s: float, out) -> dict:
             return run
         time.sleep(POLL_INTERVAL_S)
     raise TimeoutError(f"run {run_id} did not finish within {timeout_s:.0f}s")
-
-
-# ---- reporting --------------------------------------------------------------
 
 
 def _fmt(value: float | None, digits: int = 3) -> str:
@@ -222,8 +186,6 @@ def print_results(run: dict, out) -> None:
             f"{g.get('errored_items', 0):>7}"
         )
         if g.get("tautological_items"):
-            # A mean built from self-comparisons is not a measurement, and a
-            # gate that passes on one is worse than no gate (ADR-0018).
             line += f"   [{g['tautological_items']} graded against itself]"
         print(line, file=out)
     cost = summary.get("total_cost_usd")
@@ -241,8 +203,6 @@ def check_thresholds(run: dict, thresholds: dict[str, float], out) -> list[str]:
             continue
         mean = entry.get("mean")
         if mean is None:
-            # Every item errored. Passing the gate because nothing was measured
-            # is exactly the silent-pass failure this tool exists to prevent.
             failures.append(f"{grader}: no score (all {entry.get('errored_items', 0)} items errored)")
             continue
         if entry.get("tautological_items") and entry["tautological_items"] == entry.get("scored_items"):
@@ -254,12 +214,7 @@ def check_thresholds(run: dict, thresholds: dict[str, float], out) -> list[str]:
 
 
 def check_regressions(comparison: dict, out) -> list[str]:
-    """Fails only on a *significant* regression.
-
-    An inconclusive verdict does not block the merge. That is the honest
-    reading — the data could not establish a change — and a gate that blocked
-    on noise would be turned off within a week (ADR-0008).
-    """
+    """Fail only on a significant regression; inconclusive verdicts do not block."""
     failures = []
     print(f"\n  compared on {comparison['compared_items']} items"
           + (" (partial - the dataset changed between runs)" if comparison.get("partial") else ""),
@@ -282,9 +237,6 @@ def check_regressions(comparison: dict, out) -> list[str]:
     return failures
 
 
-# ---- command ----------------------------------------------------------------
-
-
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
     api_key = args.api_key or os.getenv("ANVIL_API_KEY")
     if not api_key:
@@ -303,7 +255,6 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
         run = api.create_run(body)
         print(f"run {run['id']} created ({run['total']} items)", file=out)
         if not args.wait:
-            # Nothing has been measured yet, so there is nothing to gate on.
             print("not waiting (--wait not given); no gate applied", file=out)
             return EXIT_OK
 
@@ -373,8 +324,7 @@ def main(argv: list[str] | None = None, out=None) -> int:
         print(f"error: {exc}", file=out)
         return EXIT_USAGE
     except Exception as exc:  # noqa: BLE001
-        # Anything unexpected is an infrastructure problem, not a verdict about
-        # the change under test — never exit 1 for it.
+        # Unexpected errors are infrastructure failures (exit 3), not gate verdicts (exit 1).
         print(f"error: {type(exc).__name__}: {exc}", file=out)
         return EXIT_USAGE
 

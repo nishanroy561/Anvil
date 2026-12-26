@@ -1,8 +1,4 @@
-"""Prometheus series owned by the API (plan/observability.md §1).
-
-The backlog gauges (stream/DLQ depth) live HERE, not in the worker: a dead
-worker can't report the backlog it isn't draining (ADR-0009). They're
-refreshed by a background task started in main.py's lifespan."""
+"""Prometheus series owned by the API (backlog gauges live here per ADR-0009)."""
 
 from prometheus_client import Counter, Gauge
 
@@ -21,9 +17,7 @@ RATELIMIT_REJECTIONS = Counter(
 STREAM_DEPTH = Gauge("anvil_stream_depth", "XLEN of ingest:traces")
 DLQ_DEPTH = Gauge("anvil_dlq_depth", "XLEN of ingest:dlq")
 
-# Feedback (Phase 9). Accepted here means "queued", not "persisted" — the worker
-# owns the second half and counts it separately, because feedback can arrive
-# before the trace it points at (checklist row 12).
+# Queued counts only; worker owns persistence counts.
 FEEDBACK_ACCEPTED = Counter(
     "anvil_feedback_accepted_total", "Feedback submissions queued", ["project"]
 )

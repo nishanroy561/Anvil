@@ -60,10 +60,9 @@ export default function TracesPage({ params }: { params: { projectId: string } }
 
   useEffect(() => {
     fetchFirstPage(filters);
-    setSelected(new Set()); // a new filter set invalidates the old selection
+    setSelected(new Set());
   }, [filters, fetchFirstPage]);
 
-  // 10 s auto-refresh: re-pulls the first page quietly; deeper pages reload on demand.
   useEffect(() => {
     if (!autoRefresh) return;
     const t = setInterval(() => fetchFirstPage(filters, true), 10_000);
@@ -109,7 +108,6 @@ export default function TracesPage({ params }: { params: { projectId: string } }
         />
       </header>
 
-      {/* bulk action bar — appears only when something is selected */}
       {selected.size > 0 && (
         <div className="flex items-center gap-3 border-b border-ember/30 bg-ember/5 px-4 py-2">
           <span className="font-mono text-2xs text-ember">

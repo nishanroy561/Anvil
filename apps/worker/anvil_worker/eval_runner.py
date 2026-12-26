@@ -1,22 +1,8 @@
-"""Eval run consumer — the job queue for long-running eval batches
-(plan/evaluation.md §3).
+"""Eval run consumer (plan/evaluation.md §3).
 
-Design notes worth keeping in mind before changing anything here:
-
-- **The item snapshot is the ground.** At run start the dataset's current item
-  IDs are frozen into `eval_runs.item_ids`; the run iterates that list, so
-  editing the dataset mid-run cannot shift what a run measured (checklist
-  row 9). Comparison in Phase 6 depends on this.
-- **Resume is idempotent, not clever.** The unique `(run_id, item_id)` index
-  makes per-item work replayable: on resume we skip items that already have a
-  result row. A killed runner therefore costs at most one item's work.
-- **`updated_at` is the heartbeat.** A run whose heartbeat has gone stale is
-  presumed orphaned and reclaimed by another worker. That is the only liveness
-  signal — there is no separate lease table.
-- **A grader error is an item-level outcome.** It never fails the run, and the
-  item is excluded from *that grader's* mean rather than scored zero
-  (plan/evaluation.md §3's aggregation rule) — otherwise a broken grader would
-  silently look like a quality regression.
+Freezes dataset `item_ids` at run start, resumes idempotently via the unique
+`(run_id, item_id)` index, heartbeats `updated_at` for orphan reclamation, and
+excludes grader errors from grader means.
 """
 
 import asyncio
@@ -51,15 +37,8 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-# ---- target generation ------------------------------------------------------
-
-
 def _fill_template(prompt: str, item_input: Any) -> str:
-    """`{{var}}` placeholders filled from the item's input.
-
-    A missing variable is left as-is rather than raising: a half-filled prompt
-    is visible in the results table, while a crashed run explains nothing.
-    """
+    """Fill `{{var}}` placeholders from `item_input`; leave missing keys as-is."""
     if not isinstance(item_input, dict):
         return prompt.replace("{{input}}", _as_text(item_input))
     out = prompt
@@ -77,20 +56,13 @@ def _as_text(value: Any) -> str:
 
 
 async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, int | None, int | None]:
-    """Produces the output to grade. Returns (output, tokens_in, tokens_out).
-
-    Retries provider 429/overload with jittered backoff (checklist row 10);
-    after the last attempt the exception propagates and the item records an
-    error while the run continues.
-    """
+    """Produce output to grade. Returns (output, tokens_in, tokens_out)."""
     model_name = target.get("model")
     prompt = _fill_template(target.get("prompt") or "{{input}}", item["input"])
 
     if model_factory is not None:
         model = model_factory(model_name)
     else:
-        # Provider resolves from the model name (ADR-0016); a missing key
-        # raises and becomes this item's error, not the run's.
         model = build_chat_model(model_name, max_tokens=target.get("max_tokens") or 2048)
 
     last: Exception | None = None
@@ -115,21 +87,14 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
     return output, usage.get("input_tokens"), usage.get("output_tokens")
 
 
-# ---- one item ---------------------------------------------------------------
-
-
 async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
-    """Scores one item. Never raises — failures become the row's `error`."""
+    """Score one item. Never raises — failures become the row's `error`."""
     started = time.perf_counter()
     target = run["target_config"] or {}
     graders = (run["grader_config"] or {}).get("graders", [])
 
     item_meta = item.get("metadata") or {}
-    # Rescore grades what the app actually produced, which promotion keeps in
-    # `recorded_output` — *not* `expected_output`, which is the reference it is
-    # scored against and which a human may have edited (ADR-0018). Items
-    # promoted before that key existed fall back to the old behaviour; the
-    # tautology check below is what stops those scoring silently wrong.
+    # Prefer recorded_output over expected_output on rescore (ADR-0018).
     output: Any = item_meta.get("recorded_output", item["expected_output"])
     tokens_in = tokens_out = None
     error: str | None = None
@@ -148,12 +113,7 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
 
     if error is None:
         meta = item_meta
-        # Rescore only: the graded output came out of the item itself, so if it
-        # equals the reference, any grader comparing the two is comparing a
-        # value with itself and returns a perfect score however bad the output
-        # is. Detected by value rather than by flag, so items promoted before
-        # ADR-0018 are caught too. A *generated* output that matches the
-        # reference is a genuine match and must never be flagged.
+        # Flag rescore matches where recorded_output == expected_output (ADR-0018).
         self_referential = not generating and _as_text(output) == _as_text(item["expected_output"])
         context = GradeContext(
             input=item["input"],
@@ -166,17 +126,13 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
             name = spec.get("name", "")
             result, grader_error = await run_grader(name, output, context, spec.get("config") or {})
             if grader_error is not None:
-                # Item-level error: excluded from this grader's mean, never 0.
                 scores[name] = {"error": grader_error}
                 continue
             scores[name] = {"score": result.score, "detail": result.detail}
             if self_referential and compares_expected(name):
-                # Recorded on the score itself so every consumer — summary, UI,
-                # Phase 6 comparison — sees it without re-deriving the rule.
                 scores[name]["tautological"] = True
             if result.reasoning:
                 reasoning[name] = result.reasoning
-            # Judging is billable work; a run that hides it under-reports spend.
             if result.tokens_in is not None and result.tokens_out is not None:
                 judge_price = resolve_price(result.model)
                 if judge_price:
@@ -184,10 +140,8 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
                         result.tokens_out / 1_000_000
                     ) * judge_price[1]
                     judge_cost += this_grader
-                    # Per-grader, so an expensive judge is identifiable.
                     scores[name]["cost_usd"] = round(this_grader, 8)
 
-    # Item cost = target generation + every judge that scored it.
     price = resolve_price(target.get("model"))
     cost = None
     if price and tokens_in is not None and tokens_out is not None:
@@ -209,20 +163,11 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     }
 
 
-# ---- summary ----------------------------------------------------------------
-
-
 def summarize(rows: list[dict], graders: list[dict]) -> dict:
-    """Per-grader mean and pass-rate, plus run totals.
+    """Compute per-grader means/pass-rates and run totals.
 
-    The aggregation rule lives here: an item whose grader errored is excluded
-    from that grader's mean and counted in `errored_items`, so degraded
-    coverage is visible rather than disguised as a low score.
-
-    Tautological scores (ADR-0018) are counted but *not* excluded — unlike a
-    grader error they are real scores, they are simply uninformative. Dropping
-    them would silently shrink the run; counting them lets the reader discount
-    the mean themselves.
+    Errored items are excluded from grader means; tautological scores (ADR-0018)
+    are included in means and counted in `tautological_items`.
     """
     per_grader: dict[str, Any] = {}
     for spec in graders:
@@ -261,15 +206,12 @@ def summarize(rows: list[dict], graders: list[dict]) -> dict:
     }
 
 
-# ---- the runner -------------------------------------------------------------
-
-
 class EvalRunner:
     """Consumes `eval:jobs` and executes runs, resuming orphans on the way."""
 
     def __init__(self, redis: Redis, model_factory: Any = None) -> None:
         self.redis = redis
-        self.model_factory = model_factory  # tests inject fake LLMs here
+        self.model_factory = model_factory
         self.consumer = make_consumer_name()
         self._group = StreamGroup(redis, EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, self.consumer)
         self._stop = False
@@ -309,8 +251,7 @@ class EvalRunner:
                     except Exception:
                         log.exception("eval run %s failed", fields.get("run_id"))
                     finally:
-                        # Ack regardless: a failed run is recorded as failed in
-                        # Postgres, and redelivering it would re-run the work.
+                        # Ack regardless: failed runs are recorded in Postgres and must not redeliver.
                         await self.redis.xack(EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, message_id)
 
     async def _resume_orphans(self) -> None:
@@ -366,11 +307,7 @@ class EvalRunner:
         await self._complete(run_id, run)
 
     async def _claim(self, run_id: uuid.UUID) -> dict | None:
-        """Marks the run running and freezes its item snapshot.
-
-        Returns None when another worker already owns it or it is no longer
-        runnable — both are normal, not errors.
-        """
+        """Mark the run running and freeze its item snapshot, or return None."""
         async with transaction() as conn:
             row = (
                 await conn.execute(select(eval_runs).where(eval_runs.c.id == run_id))
@@ -404,7 +341,7 @@ class EvalRunner:
             return run
 
     async def _load_items(self, run: dict) -> list[dict]:
-        """Loads the snapshot's items, in snapshot order."""
+        """Load snapshot items in snapshot order."""
         ids = [uuid.UUID(i) for i in (run["item_ids"] or [])]
         if not ids:
             return []
@@ -424,15 +361,12 @@ class EvalRunner:
         if not rows:
             return
         async with transaction() as conn:
-            # The unique (run_id, item_id) index makes a redelivered chunk a
-            # no-op rather than a duplicate.
             await conn.execute(
                 insert(eval_results).values(rows).on_conflict_do_nothing(
                     index_elements=["run_id", "item_id"]
                 )
             )
-            # Progress is recounted rather than incremented: a resumed run must
-            # report what actually landed, not what this process persisted.
+            # Recount rather than increment so resumed runs reflect actual persisted rows.
             count = await conn.scalar(
                 select(func.count())
                 .select_from(eval_results)
@@ -450,7 +384,6 @@ class EvalRunner:
         return status == "cancelled"
 
     async def _heartbeat(self, run_id: uuid.UUID) -> None:
-        """Keeps `updated_at` fresh so other workers don't reclaim this run."""
         interval = get_settings().eval_heartbeat_s
         try:
             while True:

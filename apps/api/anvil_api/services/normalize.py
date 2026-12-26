@@ -1,14 +1,4 @@
-"""Input hygiene for ingested traces (plan/ingestion.md §1).
-
-Client data is untrusted: payloads can be huge, clocks can be wrong, and span
-trees can be malformed. Every problem here is *repaired and flagged*, never
-rejected — a batch dropped for one oversized field loses observability data
-precisely when something is going wrong. Rejection is reserved for payloads
-that fail the wire schema outright.
-
-Covers edge-case checklist rows 6 (oversized payloads) and 7 (clock skew,
-negative durations, dangling parents).
-"""
+"""Input hygiene for ingested traces: repair and flag oversized payloads, clock skew, and orphan spans."""
 
 import json
 from datetime import datetime
@@ -17,14 +7,9 @@ from typing import Any
 TRUNCATED_FLAG = "anvil_truncated"
 ORIGINAL_BYTES = "original_bytes"
 CLOCK_ADJUSTED_FLAG = "anvil_clock_adjusted"
-# Set when a span's parent link was nulled below. Without it the repair is
-# lossy in a way that matters: a span whose parent never arrived becomes
-# indistinguishable from a genuine root, and the dashboard cannot tell the
-# operator that part of their trace is missing.
+# Distinguishes repaired orphan spans from genuine roots.
 ORPHANED_FLAG = "anvil_orphaned"
 
-# How much of an oversized field we keep. Enough to recognize the payload in the
-# waterfall without storing the multi-MB blob that tripped the limit.
 PREVIEW_CHARS = 2048
 
 
@@ -108,7 +93,6 @@ def _null_bad_parents(spans: list[dict]) -> int:
             _orphan(span)
             repaired += 1
             continue
-        # Walk to a root; if we revisit a node, this span sits in a cycle.
         seen = {span.get("id")}
         cursor = parent
         while cursor is not None:
@@ -136,14 +120,12 @@ def normalize_trace(trace: dict, max_field_bytes: int) -> dict:
             span, ("input", "output"), "attributes", max_field_bytes
         )
 
-    # Clocks: a trace can't end before it starts, and a span can't fall outside
-    # its trace's window. Clamp rather than reject; flag what we touched.
     trace_start = _parse_ts(trace.get("started_at"))
     trace_end = _parse_ts(trace.get("ended_at"))
     adjusted = 0
 
     if trace_start and trace_end and trace_end < trace_start:
-        trace["ended_at"] = trace["started_at"]  # zero duration
+        trace["ended_at"] = trace["started_at"]
         trace_end = trace_start
         metadata = trace.get("metadata") or {}
         if isinstance(metadata, dict):
@@ -160,8 +142,7 @@ def normalize_trace(trace: dict, max_field_bytes: int) -> dict:
             span["started_at"] = trace["started_at"]
             span_start = trace_start
             touched = True
-        # Only clamp to the trace end when the trace actually has one; an
-        # in-progress trace has no upper bound to clamp against.
+        # In-progress traces have no ended_at upper bound.
         if span_start and trace_end and span_start > trace_end:
             span["started_at"] = trace["ended_at"]
             span_start = trace_end

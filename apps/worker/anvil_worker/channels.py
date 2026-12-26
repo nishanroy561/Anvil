@@ -1,18 +1,7 @@
 """Alert channels (plan/plugins.md §1, plan/evaluation.md §6).
 
-Third registry alongside graders and pricing, on the same contract: built-ins
-register through the mechanism external packages use, which is what keeps the
-contract honest. The webhook below is the built-in reference implementation.
-
-Two invariants (plugins.md §3):
-
-- **A failing channel never blocks the others.** Each `send` is wrapped in its
-  own try/except and timeout; one channel raising or hanging must not stop an
-  alert reaching a second channel, and must not stop the *next* alert either.
-- **Delivery failure is recorded, not raised.** `alert_events.notified` stays
-  false, which is a visible degraded state rather than a lost alert. The event
-  itself is already persisted before any channel is called — an alert that
-  fired but could not be delivered is still an alert that fired.
+Built-in webhook plus entry-point plugins. Each channel runs under a timeout
+and exception guard; delivery failures leave `alert_events.notified` false.
 """
 
 import asyncio
@@ -25,8 +14,6 @@ log = logging.getLogger(__name__)
 
 CHANNELS_ENTRY_POINT = "anvil.alert_channels"
 
-# Channels talk to the network, so the budget is tighter than a grader's; a
-# webhook that hangs must not hold the alerter's cycle open (plugins.md §3).
 DEFAULT_TIMEOUT_S = 10.0
 
 
@@ -37,20 +24,13 @@ class AlertChannel(Protocol):
 
 
 class WebhookChannel:
-    """POSTs the event as JSON to `projects.alert_webhook_url`.
-
-    Deliberately unopinionated about the payload shape — a flat JSON object any
-    receiver can read, rather than a vendor format. A Slack-shaped channel is
-    the example plugin in Phase 11, which is the point of the registry.
-    """
+    """POSTs the event as flat JSON to `projects.alert_webhook_url`."""
 
     name = "webhook"
 
     async def send(self, event: dict, rule: dict, config: dict) -> None:
         url = (config or {}).get("url")
         if not url:
-            # Not an error: a project with no webhook configured is the common
-            # case, and the dashboard bell is always there.
             log.debug("webhook channel: no url configured for rule %s", rule.get("id"))
             return
 
@@ -118,20 +98,13 @@ def registered_names() -> list[str]:
 
 
 def get_channel(name: str) -> AlertChannel | None:
-    """Mirrors `graders.get_grader`. Both registries lazily load on first access,
-    so a caller never has to know whether startup has run yet."""
     if not _channels:
         load_channels()
     return _channels.get(name)
 
 
 async def deliver(event: dict, rule: dict, configs: dict[str, dict]) -> bool:
-    """Sends one event to every configured channel. Never raises.
-
-    Returns True only if **every** attempted channel succeeded — that is what
-    `alert_events.notified` records, so a partial delivery reads as degraded
-    rather than complete.
-    """
+    """Send event to every configured channel. Returns True only if all succeed."""
     if not _channels:
         load_channels()
 
@@ -148,7 +121,6 @@ async def deliver(event: dict, rule: dict, configs: dict[str, dict]) -> bool:
             log.warning("alert channel %r timed out after %ss", name, DEFAULT_TIMEOUT_S)
             delivered = False
         except Exception:
-            # One broken channel must not cost the alert its other deliveries.
             log.exception("alert channel %r failed", name)
             delivered = False
     return delivered

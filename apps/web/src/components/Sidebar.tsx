@@ -8,12 +8,9 @@ import { listProjects, logout, me } from "@/lib/api";
 import type { Project, UserOut } from "@/lib/types";
 import { Wordmark } from "./Brand";
 
-/** Nav is the phase map: live sections first, future subsystems greyed in. */
 const NAV = [
   { label: "Overview", path: "" },
   { label: "Traces", path: "/traces" },
-  // Sits directly under Traces: it is a filtered view of them, and the whole
-  // point is that it is the first place to look when users are complaining.
   { label: "Inbox", path: "/inbox" },
   { label: "Datasets", path: "/datasets" },
   { label: "Evals", path: "/evals" },
@@ -23,7 +20,6 @@ const NAV = [
 ];
 
 function NavIcon({ label }: { label: string }) {
-  // One 16px stroke icon per section, drawn inline — no icon dependency.
   const paths: Record<string, React.ReactNode> = {
     Overview: <path d="M2 13.5 6.5 8l3 3L14 4.5M10 4h4v4" />,
     Traces: (
@@ -31,9 +27,6 @@ function NavIcon({ label }: { label: string }) {
         <path d="M2 4h9M5 8h9M3.5 12h7" />
       </>
     ),
-    // A tray with something in it — the "things waiting for you" shape, not a
-    // thumb: the thumb is the data, and reusing it here would imply this section
-    // is about votes rather than the queue they produce.
     Inbox: (
       <>
         <path d="M2 9.5 3.6 3.2c.1-.4.5-.7.9-.7h7c.4 0 .8.3.9.7L14 9.5v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3Z" />
@@ -95,7 +88,6 @@ function ProjectSwitcher({ projectId, projects }: { projectId: string; projects:
 
   function switchTo(id: string) {
     setOpen(false);
-    // Keep the section, swap the project: /p/<old>/traces → /p/<new>/traces
     const section = pathname.replace(/^\/p\/[^/]+/, "");
     router.push(`/p/${id}${section}`);
   }

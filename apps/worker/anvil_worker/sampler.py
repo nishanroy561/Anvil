@@ -1,22 +1,8 @@
 """Live-traffic sampling and scoring (plan/evaluation.md §6).
 
-Every 30 s, each enabled monitor whose cron is due samples recent unscored
-traces and grades their root input/output through the same grader machinery
-eval runs use. Results land in `monitor_scores`, which is what the drift chart
-and the `eval_score` alert metric read.
-
-Three things here are load-bearing:
-
-- **A trace is scored at most once per monitor.** The candidate query
-  anti-joins `monitor_scores`, so a monitor that runs every 10 minutes over a
-  2-hour lookback does not re-grade — and re-charge for — the same traffic each
-  cycle. Sampling live traffic is the one part of the product that spends judge
-  credits without a human asking it to.
-- **`last_run_at` is claimed before any grading.** Two workers must not both
-  decide the same monitor is due; the claim is a conditional UPDATE, so the
-  loser matches zero rows and skips.
-- **Cron is evaluated in UTC** (checklist row 14). A monitor drifting by an
-  hour twice a year is the kind of bug nobody finds for months.
+Polls every 30s for due monitors (UTC cron), claims `last_run_at`
+conditionally, anti-joins `monitor_scores` so traces are graded at most once per
+monitor, and writes results to `monitor_scores`.
 """
 
 import asyncio
@@ -34,18 +20,12 @@ from .tables import monitor_configs, monitor_scores, traces
 
 log = logging.getLogger(__name__)
 
-# How often the loop wakes to look for due monitors. Not the sampling cadence —
-# that is each monitor's own cron.
 TICK_S = 30
 
-# Ceiling on traces graded per monitor per cycle, whatever the sample rate says.
-# A traffic spike must not turn into a judge bill — the same instinct as the
-# eval spend guards, applied to the one path a human did not explicitly trigger.
+# Per-monitor cap per cycle to bound judge spend on traffic spikes.
 MAX_PER_RUN = 50
 
-# How far back a cycle looks for candidates. Wider than any reasonable cron so a
-# monitor that was disabled, or a worker that was down, still catches up — but
-# bounded, so the anti-join stays cheap.
+# Lookback window for catch-up while keeping the anti-join bounded.
 LOOKBACK_MINUTES = 120
 
 
@@ -54,11 +34,7 @@ def _now() -> datetime:
 
 
 def is_due(cron: str, last_run_at: datetime | None, now: datetime | None = None) -> bool:
-    """Whether `cron` has come due since `last_run_at`, evaluated in UTC.
-
-    A monitor that has never run is due immediately — otherwise enabling one
-    means waiting a full cron interval to find out whether it works.
-    """
+    """Whether `cron` is due since `last_run_at` (UTC); never-run monitors are due immediately."""
     now = now or _now()
     if last_run_at is None:
         return True
@@ -68,9 +44,7 @@ def is_due(cron: str, last_run_at: datetime | None, now: datetime | None = None)
     try:
         from croniter import croniter
     except ImportError:
-        # Without croniter the schedule cannot be honoured. Defaulting to
-        # "always due" would silently turn a daily monitor into a 30-second one
-        # and spend real money, so the safe default is the other way.
+        # Fail closed without croniter so monitors don't run every 30s.
         log.warning("croniter not installed; monitor schedules cannot be evaluated")
         return False
 
@@ -92,12 +66,7 @@ async def due_monitors(now: datetime | None = None) -> list[dict]:
 
 
 async def claim(monitor_id: uuid.UUID, previous: datetime | None) -> bool:
-    """Marks the monitor run, conditional on `last_run_at` not having moved.
-
-    This is the whole concurrency story: two workers ticking in the same second
-    both see the monitor as due, both try to claim, and exactly one UPDATE
-    matches. The loser grades nothing rather than double-charging.
-    """
+    """Conditionally claim `last_run_at` so only one worker runs a due monitor."""
     async with transaction() as conn:
         condition = (
             monitor_configs.c.last_run_at.is_(None)
@@ -124,8 +93,6 @@ async def candidates(monitor: dict, limit: int = MAX_PER_RUN * 4) -> list[dict]:
             .where(
                 traces.c.project_id == monitor["project_id"],
                 traces.c.started_at >= since,
-                # Finished traces only: an in-progress one has no output yet,
-                # and grading it would score an empty string as a failure.
                 traces.c.status.in_(("ok", "error")),
                 traces.c.id.notin_(already),
             )
@@ -136,12 +103,7 @@ async def candidates(monitor: dict, limit: int = MAX_PER_RUN * 4) -> list[dict]:
 
 
 def sample(rows: list[dict], rate: float, cap: int = MAX_PER_RUN) -> list[dict]:
-    """Bernoulli selection at `rate`, capped.
-
-    Per-trace rather than "take the first N": taking the head of a
-    time-ordered list would systematically sample one slice of the hour and
-    then call it representative.
-    """
+    """Bernoulli sample at `rate`, capped at `cap` (avoids head-of-window bias)."""
     rate = max(0.0, min(1.0, float(rate)))
     picked = list(rows) if rate >= 1.0 else [r for r in rows if random.random() < rate]
     return picked[:cap]
@@ -152,9 +114,7 @@ async def score_trace(monitor: dict, trace: dict, model_factory=None) -> dict:
     graders = (monitor.get("grader_config") or {}).get("graders", [])
     context = GradeContext(
         input=trace.get("input"),
-        # Live traffic has no reference answer — nothing was curated. Graders
-        # that score against `expected_output` therefore cannot work here and
-        # record their own error rather than a misleading zero.
+        # Live traffic has no expected_output; reference-comparing graders error.
         expected_output=None,
         metadata=trace.get("metadata"),
         model_factory=model_factory,
@@ -198,7 +158,7 @@ class Sampler:
     """The 30-second loop. Owns no state beyond a stop flag."""
 
     def __init__(self, model_factory=None) -> None:
-        self.model_factory = model_factory  # tests inject fake LLMs here
+        self.model_factory = model_factory
         self._stop = False
 
     def stop(self) -> None:
@@ -208,11 +168,10 @@ class Sampler:
         total = 0
         for monitor in await due_monitors():
             if not await claim(monitor["id"], monitor["last_run_at"]):
-                continue  # another worker got it
+                continue
             try:
                 total += await run_monitor(monitor, self.model_factory)
             except Exception:
-                # One bad monitor must not stop the others, or the next cycle.
                 log.exception("monitor %s failed", monitor.get("name"))
         return total
 

@@ -1,27 +1,11 @@
 /**
- * Anvil TypeScript SDK — trace instrumentation for LLM apps.
+ * Anvil TypeScript SDK — trace instrumentation for LLM apps (Node 18+).
  *
- * Instrument an app in under ten lines:
+ * Prime directive (ADR-0013): never blocks or crashes the host app. Traces are
+ * queued in memory and shipped in the background; when full, the queue sheds
+ * its oldest entries and counts them (`anvil.stats()`).
  *
- *   import * as anvil from "@anvil/sdk";
- *
- *   anvil.init({ apiKey: "ak_…", baseUrl: "http://localhost:8000" });
- *
- *   await anvil.trace("answer", { input: question }, async (t) => {
- *     const docs = await anvil.span("retrieve", { type: "retrieval" }, () => search(question));
- *     const answer = await anvil.span("generate", { type: "llm" }, () => llm(docs));
- *     t.output = answer;
- *     return answer;
- *   });
- *
- * **Prime directive (ADR-0013): this SDK never blocks or crashes the host app.**
- * Traces are queued in memory and shipped in the background; if Anvil is slow,
- * down, or misconfigured, the queue sheds its oldest entries and counts them
- * (`anvil.stats()`). Nothing here throws into caller code except errors the
- * caller's own function threw.
- *
- * Spec: plan/sdk.md. Wire format: packages/shared/trace-schema.json.
- * Node 18+; browser is out of scope for v1.
+ * Wire format: packages/shared/trace-schema.json.
  */
 
 import { AnvilClient, type ClientOptions, type FeedbackInput } from "./client.js";
@@ -47,10 +31,9 @@ let client: AnvilClient | null = null;
 /**
  * Configure the global client.
  *
- * `redact` runs over every trace and span before anything leaves the process —
- * scrub PII there. Return the object (mutated is fine) to keep it, or null to
- * drop it. A hook that throws causes the object to be dropped, never shipped
- * un-scrubbed (checklist row 15).
+ * `redact` runs over every trace and span before shipping; return the object
+ * to keep it or null to drop it. If `redact` throws, the object is dropped
+ * rather than shipped un-scrubbed.
  */
 export function init(options: ClientOptions): AnvilClient | null {
   try {
@@ -58,7 +41,6 @@ export function init(options: ClientOptions): AnvilClient | null {
     client = new AnvilClient(options);
     return client;
   } catch (error) {
-    // A broken init must not break the app.
     console.warn("anvil: init failed; tracing disabled", error);
     client = null;
     return null;
@@ -77,16 +59,8 @@ export function setClient(next: AnvilClient | null): void {
 /**
  * Attach an end-user thumbs up/down to a trace (-1 down, +1 up).
  *
- * Round-trip `trace.id` to your frontend and send it back with the vote:
- *
- *   const answer = await anvil.trace("ask", { input: q }, async (t) => { … });
- *   res.json({ answer, traceId: t.id });
- *
- *   // later, when the user clicks 👎
- *   anvil.feedback({ traceId, rating: -1, comment: "wrong date", userRef: user.id });
- *
- * Safe to call before the trace has reached Anvil — the server queues feedback
- * and waits for the trace rather than rejecting the race.
+ * Safe to call before the trace reaches Anvil; the server queues feedback
+ * until the trace arrives.
  */
 export function feedback(input: FeedbackInput): void {
   client?.feedback(input);
@@ -102,10 +76,7 @@ export async function shutdown(): Promise<void> {
   client = null;
 }
 
-/**
- * Queue/send/drop counters. `dropped` > 0 means Anvil could not keep up and the
- * SDK shed data to protect your app — raise `maxQueue` or check Anvil.
- */
+/** Queue/send/drop counters. `dropped` > 0 means the queue shed oldest entries. */
 export function stats(): Record<string, number> {
   return client ? { ...client.stats } : {};
 }

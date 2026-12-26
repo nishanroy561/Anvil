@@ -36,9 +36,6 @@ export function rangeToSince(range: string): string | undefined {
 const RANGES = ["1h", "24h", "7d", "30d"];
 const STATUSES = ["", "ok", "error", "in_progress", "abandoned"];
 
-// Deliberately not offering "any": a user who wants everything clears the filter,
-// and a fourth button would make the group harder to read for a case the cleared
-// state already covers.
 const FEEDBACK_OPTIONS = [
   {
     value: "negative",
@@ -60,10 +57,6 @@ const FEEDBACK_OPTIONS = [
   },
 ];
 
-/**
- * Controlled filter bar. Text inputs debounce 400 ms so typing doesn't spray
- * requests; selects apply immediately.
- */
 export function FilterBar({
   value,
   onChange,
@@ -79,7 +72,6 @@ export function FilterBar({
 
   useEffect(() => setDraft(value), [value]);
 
-  // Debounced commit for the typed fields.
   useEffect(() => {
     const t = setTimeout(() => {
       if (JSON.stringify(draft) !== JSON.stringify(value)) onChange(draft);
@@ -94,7 +86,6 @@ export function FilterBar({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {/* free text */}
       <div className="relative">
         <svg
           viewBox="0 0 16 16"
@@ -115,7 +106,6 @@ export function FilterBar({
         />
       </div>
 
-      {/* time range */}
       <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
         {RANGES.map((r) => (
           <button
@@ -135,7 +125,6 @@ export function FilterBar({
         ))}
       </div>
 
-      {/* status */}
       <select
         value={draft.status}
         onChange={(e) => commit({ status: e.target.value })}
@@ -164,10 +153,6 @@ export function FilterBar({
         className="field w-36"
       />
 
-      {/* Feedback: a segmented toggle rather than another select, because
-          "show me what users complained about" is the one filter here people
-          reach for repeatedly and it deserves to be one click. Each button is
-          also a toggle — clicking the active one clears it. */}
       <div
         className="flex overflow-hidden rounded-md border border-line"
         role="group"
@@ -181,8 +166,6 @@ export function FilterBar({
               type="button"
               onClick={() => commit({ feedback: active ? "" : o.value })}
               aria-pressed={active}
-              // The thumb buttons carry no visible text, so the name has to come
-              // from here — a title alone is not reliably announced.
               aria-label={o.title}
               title={o.title}
               className={clsx(
@@ -199,7 +182,6 @@ export function FilterBar({
         })}
       </div>
 
-      {/* metadata k=v */}
       <div className="flex items-center overflow-hidden rounded-md border border-line bg-iron-900 transition-colors duration-150 focus-within:border-ember">
         <input
           value={draft.metadataKey}
@@ -219,7 +201,6 @@ export function FilterBar({
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        {/* auto refresh */}
         <button
           type="button"
           onClick={() => onAutoRefresh(!autoRefresh)}

@@ -1,8 +1,6 @@
 """Stream names, group identity, and shared consumer-group plumbing.
 
-Stream/group names are mirrored from `anvil_api/streams.py` (ADR-0014). These
-names are wire protocol between the two services — change them in both places,
-in the same commit.
+Mirrors `anvil_api/streams.py` (ADR-0014); keep names in sync across both services.
 """
 
 from __future__ import annotations
@@ -28,10 +26,7 @@ PERSISTERS_GROUP = "persisters"
 EVAL_RUNNERS_GROUP = "eval-runners"
 FEEDBACK_GROUP = "feedback-persisters"
 
-# Sorted set of feedback rows waiting for their trace to land, scored by the
-# time of their next attempt (Phase 9, checklist row 12). A Redis key rather
-# than a stream because a stream has no way to say "not before time T" — the
-# consumer would have to spin through undue entries on every read.
+# Sorted set (not a stream) so deferred feedback can be queried by next-attempt time.
 FEEDBACK_DEFERRED_KEY = "feedback:deferred"
 
 

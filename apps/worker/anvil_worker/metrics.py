@@ -1,9 +1,7 @@
-"""Prometheus series owned by the worker (plan/observability.md §1).
+"""Prometheus metrics owned by the worker (plan/observability.md §1).
 
-Queue *depth* is deliberately absent: the API exports it, because a dead worker
-cannot report the backlog it is failing to drain (ADR-0009). What lives here is
-what only a running worker knows — throughput, batch latency, and how often the
-safety guards actually fire.
+Queue depth is exported by the API, not the worker, so a dead worker cannot
+hide backlog (ADR-0009).
 """
 
 from prometheus_client import Counter, Gauge, Histogram
@@ -33,12 +31,8 @@ ABANDONED_TRACES = Counter(
     "anvil_abandoned_traces_total", "Stale in_progress traces marked abandoned"
 )
 
-# Eval runner (Phase 5). Item throughput is the useful signal — a run that
-# stalls mid-batch shows up as a flat counter with the run still `running`.
 EVAL_ITEMS = Counter("anvil_eval_items_total", "Dataset items scored")
 EVAL_RUNS = Counter("anvil_eval_runs_total", "Eval runs reaching a terminal state", ["status"])
-
-# ---- Phase 10: retention & usage rollups -------------------------------------
 
 RETENTION_DELETED = Counter(
     "anvil_retention_traces_deleted_total", "Traces removed by the retention sweep"
@@ -49,8 +43,6 @@ RETENTION_SWEEP_SECONDS = Histogram(
 USAGE_ROLLUPS = Counter(
     "anvil_usage_rollups_total", "Org-month rows upserted into org_usage"
 )
-
-# ---- Phase 9: feedback loop --------------------------------------------------
 
 FEEDBACK_PERSISTED = Counter(
     "anvil_feedback_persisted_total", "Feedback rows written to Postgres"
@@ -65,8 +57,6 @@ FEEDBACK_DROPPED = Counter(
 FEEDBACK_DEFERRED_DEPTH = Gauge(
     "anvil_feedback_deferred_depth", "Feedback rows currently waiting for a trace"
 )
-
-# ---- Phase 8: monitors & alerts ---------------------------------------------
 
 MONITOR_SAMPLES = Counter(
     "anvil_monitor_samples_total", "Live traces sampled and scored by monitors"

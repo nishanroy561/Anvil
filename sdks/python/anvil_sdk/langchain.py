@@ -1,15 +1,8 @@
-"""LangChain integration — instrument a chain in one line.
+"""LangChain callback handler for Anvil tracing.
 
-    from anvil_sdk.langchain import AnvilCallbackHandler
-    chain.invoke(question, config={"callbacks": [AnvilCallbackHandler()]})
-
-LangChain hands us a run tree keyed by `run_id`/`parent_run_id`, so this handler
-keeps its own id->span map rather than using the contextvar stack: callbacks for
-concurrent branches interleave, and the explicit ids are the only reliable
-parentage. The top-level run (no parent) becomes the trace.
-
-Every callback is wrapped: a bug in here must not break the customer's chain,
-so a failed callback loses a span, not the request (ADR-0013).
+Uses an explicit `run_id` -> `Span` map rather than `contextvars` because
+concurrent LangChain branches interleave callbacks. Callback errors are
+swallowed per ADR-0013 so instrumentation never breaks the chain.
 """
 
 from __future__ import annotations
@@ -23,16 +16,14 @@ from ._wire import Span, Trace
 
 log = logging.getLogger("anvil_sdk")
 
-try:  # langchain is an optional extra: `pip install anvil-sdk[langchain]`
+try:  # Optional extra: pip install anvil-sdk[langchain]
     from langchain_core.callbacks import BaseCallbackHandler
-except ImportError:  # pragma: no cover - exercised only without langchain
+except ImportError:  # pragma: no cover
     class BaseCallbackHandler:  # type: ignore[no-redef]
         """Stand-in so importing this module without langchain fails only at use."""
 
 
 def _safe(method):
-    """Swallow anything a callback raises — including our own bugs."""
-
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         try:
@@ -45,8 +36,7 @@ def _safe(method):
 
 
 def _text(value: Any) -> Any:
-    """LangChain passes Documents, BaseMessages, and raw strings; keep them
-    readable in the waterfall without dragging in langchain types."""
+    """Normalize LangChain Documents/BaseMessages without importing langchain types."""
     if isinstance(value, list):
         return [_text(v) for v in value]
     if isinstance(value, dict):
@@ -78,8 +68,7 @@ def _model_name(serialized: dict | None, kwargs: dict) -> str | None:
 
 
 def _usage(response: Any) -> tuple[int | None, int | None]:
-    """Token counts moved between LLMResult.llm_output and per-generation
-    usage_metadata across langchain versions; check both."""
+    """Check both llm_output and per-generation usage_metadata across langchain versions."""
     llm_output = getattr(response, "llm_output", None) or {}
     usage = llm_output.get("token_usage") or llm_output.get("usage") or {}
     tokens_in = usage.get("prompt_tokens") or usage.get("input_tokens")
@@ -116,12 +105,9 @@ class AnvilCallbackHandler(BaseCallbackHandler):
         self._trace: Trace | None = None
         self._root_run: UUID | None = None
 
-    # ---- plumbing ------------------------------------------------------
-
     @property
     def trace(self) -> Trace | None:
-        """The trace built by the last (or in-flight) run — `handler.trace.id`
-        is how a caller round-trips the id to their frontend for feedback."""
+        """Trace built by the last or in-flight run (used to round-trip trace.id for feedback)."""
         return self._trace
 
     def _open(
@@ -165,12 +151,9 @@ class AnvilCallbackHandler(BaseCallbackHandler):
             self._finish(output=output, error=error)
 
     def _finish(self, output: Any = None, error: str | None = None) -> None:
-        """Root run finished: close and ship the trace."""
         from . import get_client
 
-        # `self._trace` is deliberately kept so `handler.trace.id` still reads
-        # after the run; clearing `_root_run` is what makes the next run start
-        # a fresh trace.
+        # Keep _trace for post-run handler.trace.id reads; clearing _root_run starts the next run fresh.
         trace = self._trace
         self._root_run = None
         self._spans.clear()
@@ -182,8 +165,6 @@ class AnvilCallbackHandler(BaseCallbackHandler):
         target = self._client or get_client()
         if target is not None:
             target.submit(trace)
-
-    # ---- chains --------------------------------------------------------
 
     @_safe
     def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, **kwargs):
@@ -198,8 +179,6 @@ class AnvilCallbackHandler(BaseCallbackHandler):
     def on_chain_error(self, error, *, run_id, **kwargs):
         self._close(run_id, error=str(error)[:2000])
 
-    # ---- LLMs ----------------------------------------------------------
-
     @_safe
     def on_llm_start(self, serialized, prompts, *, run_id, parent_run_id=None, **kwargs):
         model = _model_name(serialized, kwargs)
@@ -207,8 +186,7 @@ class AnvilCallbackHandler(BaseCallbackHandler):
             run_id, parent_run_id, model or "llm", "llm", _text(prompts),
             attributes={"model": model, **(kwargs.get("invocation_params") or {})},
         )
-        # The trace's model column drives cost roll-ups and the model filter;
-        # first LLM in the trace wins.
+        # First LLM in the trace sets trace.model for cost roll-ups and filtering.
         if self._trace is not None and self._trace.model is None:
             self._trace.model = model
         span.attributes.setdefault("model", model)
@@ -231,8 +209,6 @@ class AnvilCallbackHandler(BaseCallbackHandler):
     def on_llm_error(self, error, *, run_id, **kwargs):
         self._close(run_id, error=str(error)[:2000])
 
-    # ---- retrievers ----------------------------------------------------
-
     @_safe
     def on_retriever_start(self, serialized, query, *, run_id, parent_run_id=None, **kwargs):
         name = (serialized or {}).get("name") or "retriever"
@@ -245,8 +221,6 @@ class AnvilCallbackHandler(BaseCallbackHandler):
     @_safe
     def on_retriever_error(self, error, *, run_id, **kwargs):
         self._close(run_id, error=str(error)[:2000])
-
-    # ---- tools ---------------------------------------------------------
 
     @_safe
     def on_tool_start(self, serialized, input_str, *, run_id, parent_run_id=None, **kwargs):

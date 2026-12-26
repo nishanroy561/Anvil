@@ -1,13 +1,4 @@
-"""Monitor and alert-rule APIs (plan/evaluation.md §6).
-
-The worker owns evaluation; this owns configuration and reading back what
-happened. Both credentials work (ADR-0021) — a deploy pipeline may well want to
-disable a monitor before a load test.
-
-Cron strings are validated here rather than discovered to be broken by a worker
-at 3am: a monitor with an unparseable schedule silently never runs, which is
-indistinguishable from one that runs and finds nothing wrong.
-"""
+"""Monitor configuration and score series APIs (plan/evaluation.md §6)."""
 
 import logging
 import uuid
@@ -36,19 +27,7 @@ log = logging.getLogger(__name__)
 
 
 def validate_cron(expression: str) -> None:
-    """Refuse a schedule the sampler could never act on.
-
-    The import failure used to `return`, silently accepting anything. croniter was
-    a *worker* dependency, so in dev — where both services' requirements share an
-    environment — validation ran and the test below passed, while in the API image
-    it was skipped entirely. That is the worst possible split: the check appears
-    to work everywhere it is tested and is absent everywhere it is deployed.
-
-    croniter is now a declared dependency of this service, so the fallback should
-    be unreachable. It refuses rather than accepts, because the harm being
-    prevented is a monitor that never runs and looks healthy doing it — and
-    creating one we could not validate is exactly that harm.
-    """
+    """Validate cron expression; fail closed if croniter is unavailable."""
     try:
         from croniter import croniter
     except ImportError as exc:
@@ -97,9 +76,6 @@ async def owned_monitor(monitor_id: uuid.UUID, caller: Caller, session: AsyncSes
         raise NOT_FOUND
     await owned_project(monitor.project_id, caller, session)
     return monitor
-
-
-# ---- monitors ---------------------------------------------------------------
 
 
 @router.post("/projects/{project_id}/monitors", response_model=MonitorOut, status_code=201)
@@ -199,13 +175,7 @@ async def monitor_score_series(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    """Daily mean score for the drift chart.
-
-    Averaged over every grader on every sample in the bucket, with grader
-    errors excluded rather than counted as zero — the same aggregation rule the
-    eval summary and the `eval_score` alert metric use. A broken judge must not
-    look like a quality collapse.
-    """
+    """Daily mean score for the drift chart, excluding grader errors."""
     monitor = await owned_monitor(monitor_id, caller, session)
     since = datetime.now(UTC) - timedelta(days=days)
 
@@ -246,7 +216,6 @@ async def monitor_samples(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    """Most recent samples, newest first — the list the UI links to traces."""
     monitor = await owned_monitor(monitor_id, caller, session)
     rows = await session.execute(
         select(MonitorScore)

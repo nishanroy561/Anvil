@@ -1,10 +1,4 @@
-"""SQLAlchemy Core tables for the worker's write path (ADR-0014).
-
-Declarations only — no ORM, no relationships, no metadata.create_all. The API's
-Alembic migrations own this schema; these mirror it so the consumer can build
-guarded upserts. A column renamed in a migration must be renamed here too; the
-round-trip test is what catches it if you forget.
-"""
+"""SQLAlchemy Core tables mirroring the API's Alembic schema (ADR-0014)."""
 
 from sqlalchemy import (
     BigInteger,
@@ -85,7 +79,7 @@ eval_runs = Table(
     Column("summary", JSONB),
     Column("started_at", DateTime(timezone=True)),
     Column("completed_at", DateTime(timezone=True)),
-    # Doubles as the runner heartbeat — see eval_runner.py.
+    # Also serves as eval runner heartbeat.
     Column("updated_at", DateTime(timezone=True), server_default=func.now()),
     Column("created_at", DateTime(timezone=True)),
 )
@@ -137,8 +131,6 @@ feedback = Table(
     Column("user_ref", String(256)),
     Column("created_at", DateTime(timezone=True)),
 )
-
-# ---- Phase 8: monitors & alerts ---------------------------------------------
 
 monitor_configs = Table(
     "monitor_configs",
@@ -200,18 +192,14 @@ projects = Table(
     Column("created_at", DateTime(timezone=True)),
 )
 
-# ---- Phase 10: retention & usage rollups -------------------------------------
-
 org_usage = Table(
     "org_usage",
     metadata,
     Column("org_id", Uuid, primary_key=True),
-    # First day of the month it summarises.
     Column("month", Date, primary_key=True),
     Column("traces_ingested", BigInteger, nullable=False),
     Column("eval_items", BigInteger, nullable=False),
-    # Deliberately never written — see ADR-0022. Per-org bytes cannot be
-    # attributed honestly, and a guess wearing a byte count is worse than null.
+    # Intentionally null (ADR-0022): per-org bytes cannot be attributed accurately.
     Column("storage_bytes", BigInteger),
     Column("updated_at", DateTime(timezone=True)),
 )

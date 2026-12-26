@@ -1,5 +1,3 @@
-/** Mirrors apps/api/anvil_api/schemas — the dashboard's wire types. */
-
 export type TraceStatus = "ok" | "error" | "in_progress" | "abandoned";
 export type SpanType = "llm" | "retrieval" | "tool" | "embedding" | "chain" | "custom";
 
@@ -24,7 +22,6 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
-/** Per-trace thumbs tally. Counts only — comments live on the detail response. */
 export interface FeedbackCounts {
   negative: number;
   positive: number;
@@ -33,7 +30,6 @@ export interface FeedbackCounts {
 export interface FeedbackEvent {
   id: string;
   trace_id: string;
-  /** -1 thumbs-down, +1 thumbs-up. */
   rating: number;
   comment: string | null;
   user_ref: string | null;
@@ -85,11 +81,9 @@ export interface TraceDetail extends TraceSummary {
   input: unknown;
   output: unknown;
   spans: Span[];
-  /** The entries behind `feedback`'s counts, newest first, comments included. */
   feedback_events: FeedbackEvent[];
 }
 
-/** A downvoted trace nobody has turned into a test case yet (Phase 9). */
 export interface FailureInboxItem {
   trace: TraceSummary;
   feedback: FeedbackEvent[];
@@ -101,23 +95,16 @@ export interface FailureInboxPage {
   total: number;
 }
 
-// ---- usage rollups (Phase 10) ---------------------------------------------
-
-/** One org-month. Counters only ever move up (ADR-0022): `traces_ingested` means
- *  "ingested during this month", so retention deleting the traces doesn't reduce
- *  it. There is deliberately no quota or limit field — Anvil has no tiers. */
 interface UsageMonth {
   month: string;
   traces_ingested: number;
   eval_items: number;
-  /** Always null: per-org bytes are not honestly attributable (ADR-0022). */
   storage_bytes: number | null;
   updated_at: string | null;
 }
 
 export interface UsageSummary {
   months: UsageMonth[];
-  /** null means traces are kept forever. */
   retention_days: number | null;
   current_month: UsageMonth | null;
 }
@@ -147,8 +134,6 @@ export interface MetricsOverview {
   buckets: TimeBucket[];
 }
 
-// ---- evaluation (Phase 5) -------------------------------------------------
-
 export interface Dataset {
   id: string;
   project_id: string;
@@ -174,12 +159,6 @@ interface GraderSummary {
   pass_rate: number | null;
   scored_items: number;
   errored_items: number;
-  /**
-   * Scores where the graded output *was* the reference it was compared against,
-   * so a perfect score means nothing (ADR-0018). Counted, not excluded — the
-   * score is real, just uninformative. Optional: runs recorded before ADR-0018
-   * have no such field.
-   */
   tautological_items?: number;
 }
 
@@ -223,7 +202,6 @@ export interface EvalResult {
   error: string | null;
 }
 
-/** Why a grader declined to call a result. `null` when it did call one. */
 type InconclusiveReason =
   | "no_paired_scores"
   | "tautological"
@@ -248,7 +226,6 @@ export interface RunComparison {
   run_a: { id: string; name: string | null; total_items: number };
   run_b: { id: string; name: string | null; total_items: number };
   compared_items: number;
-  /** The snapshots differed, so this compared fewer items than one run scored. */
   partial: boolean;
   graders: GraderComparison[];
   latency: {
@@ -272,8 +249,6 @@ export interface GraderInfo {
   name: string;
   kind: "deterministic" | "judge";
   description: string;
-  /** "plugin" means it came from a package installed in the worker (ADR-0023) —
-   *  worth showing, since a teammate may not recognise the name. */
   source?: "builtin" | "plugin";
   available?: boolean;
   unavailable_reason?: string | null;
@@ -296,7 +271,6 @@ export interface GraderInfo {
   };
 }
 
-/** Marker shape ingest leaves behind when a field exceeded the size cap. */
 export interface TruncationMarker {
   anvil_truncated: true;
   original_bytes?: number;
@@ -306,8 +280,6 @@ export interface TruncationMarker {
 export function isTruncationMarker(v: unknown): v is TruncationMarker {
   return typeof v === "object" && v !== null && (v as Record<string, unknown>).anvil_truncated === true;
 }
-
-// ---- monitors & alerts (Phase 8) -------------------------------------------
 
 export interface Monitor {
   id: string;
@@ -331,7 +303,6 @@ export interface MonitorSample {
 
 interface ScoreBucket {
   bucket: string;
-  /** Null when every sample in the bucket errored — not zero. */
   mean_score: number | null;
   samples: number;
 }
@@ -364,6 +335,5 @@ export interface AlertEvent {
   fired_at: string;
   value: number;
   resolved_at: string | null;
-  /** False means it fired but a channel could not be reached. */
   notified: boolean;
 }

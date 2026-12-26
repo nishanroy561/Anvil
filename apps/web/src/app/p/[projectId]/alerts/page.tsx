@@ -285,8 +285,6 @@ function EventRow({ event }: { event: AlertEvent }) {
       </td>
       <td className="px-4 py-2 text-right">
         {!event.notified && (
-          // The alert fired; only delivery failed. Worth saying, because a
-          // silent webhook looks identical to no alert at all.
           <span
             className="font-mono text-2xs text-status-warn"
             title="The event fired but a channel could not be reached."

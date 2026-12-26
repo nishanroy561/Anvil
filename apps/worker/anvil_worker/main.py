@@ -1,8 +1,4 @@
-"""Worker entrypoint: every background loop runs as a concurrent task here —
-ingest consumer, stale-trace reaper, feedback consumer, eval runner, monitor
-sampler, alerter, and the daily retention/usage pass (plan/ingestion.md §3,
-plan/evaluation.md §3/§6/§7, plan/retention.md).
-"""
+"""Worker entrypoint running all background loops."""
 
 import asyncio
 import contextlib
@@ -31,12 +27,9 @@ log = logging.getLogger("anvil_worker")
 
 
 async def main() -> None:
-    # Judge/target keys come from the repo-root .env before anything reads them.
     load_env()
     settings = get_settings()
     start_http_server(settings.metrics_port)
-    # OTLP traces for Tempo (plan/observability.md §4). Inert unless
-    # OTEL_EXPORTER_OTLP_ENDPOINT is set.
     tracing.setup()
     load_pricing_resolvers()
     load_graders()
@@ -49,8 +42,6 @@ async def main() -> None:
     sampler = Sampler()
     alerter = Alerter()
     retention = Retention()
-    # Tells the API which plugin graders exist here, so they reach the picker
-    # without the API importing this package (ADR-0023).
     announcer = Announcer(client)
 
     tasks = [
@@ -65,8 +56,6 @@ async def main() -> None:
     ]
 
     def _request_stop() -> None:
-        # Stop reading new work; the in-flight batch finishes and acks, so a
-        # clean shutdown leaves nothing pending for reclaim to mop up.
         log.info("shutdown signal received; draining")
         consumer.stop()
         feedback.stop()
@@ -79,7 +68,7 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         with contextlib.suppress(NotImplementedError):
-            # Windows dev boxes: fall back to KeyboardInterrupt handling.
+            # Windows lacks add_signal_handler; falls back to KeyboardInterrupt.
             loop.add_signal_handler(sig, _request_stop)
 
     log.info("anvil worker up (metrics on :%d)", settings.metrics_port)
@@ -92,7 +81,6 @@ async def main() -> None:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await client.aclose()
-        # Ships whatever judge traces are still queued before the process goes.
         dogfood.reset()
 
 

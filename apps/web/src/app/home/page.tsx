@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { ApiError, listProjects } from "@/lib/api";
 import { Spinner } from "@/components/ui";
 
-/** Lands on the first project's traces; middleware already gated the cookie. */
 export default function Home() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);

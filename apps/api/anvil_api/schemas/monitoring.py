@@ -6,9 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-# Kept in step with `anvil_worker/alerter.py`. The worker is the implementation;
-# these bound what the API will accept so a rule that can never be evaluated
-# cannot be created in the first place.
+# Kept in sync with `anvil_worker/alerter.py`.
 Metric = Literal["error_rate", "cost", "latency_p95", "eval_score"]
 Comparison = Literal["gt", "lt", "gte", "lte"]
 
@@ -61,8 +59,6 @@ class MonitorScoreOut(BaseModel):
 
 
 class ScoreBucket(BaseModel):
-    """One point on the drift chart."""
-
     bucket: datetime
     mean_score: float | None
     samples: int
@@ -70,8 +66,6 @@ class ScoreBucket(BaseModel):
 
 class MonitorScoreSeries(BaseModel):
     buckets: list[ScoreBucket]
-    # Per grader, so a chart can show which check is sliding rather than only
-    # that "quality" moved.
     graders: list[str]
 
 
@@ -123,5 +117,4 @@ class AlertEventOut(BaseModel):
 
 
 class WebhookUpdate(BaseModel):
-    # None clears it; the dashboard bell is always on regardless.
     alert_webhook_url: str | None = None

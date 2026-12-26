@@ -12,17 +12,9 @@ import { Spinner } from "./ui";
 
 const ROW_H = 36;
 
-// The feedback column is wider than the old placeholder: it holds two glyph+count
-// pairs, and a trace with both a 👎 and a 👍 is exactly the ambiguous case worth
-// seeing at a glance.
 const GRID =
   "grid min-w-[780px] grid-cols-[28px_108px_minmax(120px,1.4fr)_84px_minmax(100px,1fr)_76px_92px_76px_70px] items-center gap-x-2.5 px-3";
 
-/**
- * Virtualized list — only visible rows hit the DOM, so thousands of loaded
- * rows stay smooth (plan §2). The checkbox column feeds bulk "Add to dataset"
- * (plan/evaluation.md §1); row click still opens the trace.
- */
 export function TracesTable({
   traces,
   hasMore,
@@ -54,7 +46,6 @@ export function TracesTable({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
-      {/* header */}
       <div
         className={`${GRID} h-8 border-b border-line font-mono text-2xs uppercase tracking-wider text-ink-faint`}
       >
@@ -75,7 +66,6 @@ export function TracesTable({
         <span className="text-right">Feedback</span>
       </div>
 
-      {/* rows */}
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
           {virtualizer.getVirtualItems().map((row) => {

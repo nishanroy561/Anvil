@@ -3,7 +3,6 @@ import { AnvilMark } from "@/components/Brand";
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <main className="relative flex min-h-screen items-center justify-center overflow-hidden px-4">
-      {/* one quiet accent gradient low on the page, nothing else */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 bottom-0 h-[45vh]"

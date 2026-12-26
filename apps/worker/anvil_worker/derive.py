@@ -1,10 +1,4 @@
-"""Derived fields, computed once at persist and never at query time
-(plan/ingestion.md §4).
-
-The dashboard reads these columns directly. Computing cost or search text at
-query time would make every list request pay for work that changes only when
-the trace is written.
-"""
+"""Derived trace fields computed once at persist time (plan/ingestion.md §4)."""
 
 import json
 import uuid
@@ -40,8 +34,7 @@ def parse_ts(value: Any) -> datetime | None:
 def span_cost_usd(
     model: str | None, tokens_in: int | None, tokens_out: int | None
 ) -> float | None:
-    """Unknown model -> None. A missing price is normal (self-hosted and custom
-    models), never an ingestion error."""
+    """Return USD cost for a span, or None if model pricing is unknown."""
     price = resolve_price(model)
     if price is None:
         return None
@@ -54,8 +47,7 @@ def span_cost_usd(
 
 
 def span_model(span: dict, trace_model: str | None) -> str | None:
-    """Spans carry their model in attributes; fall back to the trace's model so
-    a single-model trace doesn't need it repeated on every span."""
+    """Resolve span model from span attributes, falling back to trace_model."""
     attributes = span.get("attributes")
     if isinstance(attributes, dict):
         model = attributes.get("model")
@@ -65,7 +57,6 @@ def span_model(span: dict, trace_model: str | None) -> str | None:
 
 
 def _flatten_text(value: Any, budget: int) -> str:
-    """Text worth searching, from arbitrary client JSON."""
     if value is None or budget <= 0:
         return ""
     if isinstance(value, str):
@@ -98,8 +89,7 @@ def _flatten_text(value: Any, budget: int) -> str:
 def build_search_text(trace: dict) -> str:
     """Trace name + root input/output, lowercased and capped.
 
-    Span payloads are deliberately excluded (ADR-0004/0005): indexing them would
-    multiply index size by the span count for search hits nobody asks for.
+    Span payloads are excluded (ADR-0004/0005) to avoid multiplying index size.
     """
     parts = [
         str(trace.get("name") or ""),
@@ -110,11 +100,7 @@ def build_search_text(trace: dict) -> str:
 
 
 def derive_trace_fields(trace: dict) -> dict:
-    """Rolls span costs/tokens up onto the trace and computes latency.
-
-    Returns the trace dict with derived keys added and each span's `cost_usd`
-    filled in.
-    """
+    """Roll up span tokens/costs and compute latency and search_text."""
     spans = trace.get("spans") or []
     trace_model = trace.get("model")
 

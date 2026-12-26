@@ -10,16 +10,7 @@ from .traces import TraceSummary
 
 
 class FeedbackCreate(BaseModel):
-    """What an end user's thumbs-down looks like on the wire.
-
-    `extra="forbid"` is doing the same job as `additionalProperties: false` in
-    the trace schema: it makes `project_id` *unexpressible* in the body rather
-    than merely ignored, so tenancy can only come from the resolved API key.
-
-    `rating` is a two-value literal on purpose. A permissive `int` would accept
-    `0` — neither thumbs up nor down — and a client bug sending it would file
-    feedback that no filter ever surfaces and no inbox ever shows.
-    """
+    """End-user feedback payload; `extra="forbid"` prevents client-supplied `project_id`."""
 
     trace_id: uuid.UUID
     rating: Literal[-1, 1]
@@ -33,9 +24,7 @@ class FeedbackCreate(BaseModel):
 
 
 class FeedbackAccepted(BaseModel):
-    """202 body. `id` is minted here rather than in the worker so a redelivery
-    of the same stream entry upserts one row even when `user_ref` is absent and
-    the partial unique index does not apply."""
+    """202 response; `id` is minted at ingest for idempotent retries."""
 
     id: uuid.UUID
     accepted: bool = True
@@ -53,9 +42,6 @@ class FeedbackOut(BaseModel):
 
 
 class FailureInboxItem(BaseModel):
-    """A thumbs-down trace that is not yet in any dataset — i.e. a real failure
-    nobody has turned into a test case."""
-
     trace: TraceSummary
     feedback: list[FeedbackOut]
     latest_feedback_at: datetime

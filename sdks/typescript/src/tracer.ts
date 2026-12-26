@@ -1,11 +1,8 @@
 /**
- * Trace/span scoping and the observe() wrapper.
+ * Trace/span scoping via AsyncLocalStorage and the observe() wrapper.
  *
- * Nesting rides on AsyncLocalStorage, so it survives await boundaries and
- * concurrent requests without the caller threading a context object through
- * every function. Nothing here throws on Anvil's behalf: instrumentation
- * failures are swallowed, but errors from the *host's* own code are always
- * re-thrown after being recorded.
+ * Instrumentation failures are swallowed, while host-code errors are recorded
+ * and re-thrown.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -37,7 +34,6 @@ function ship(trace: Trace): void {
   try {
     getClient()?.submit(trace);
   } catch {
-    /* never break the host */
   }
 }
 
@@ -50,10 +46,8 @@ export interface SpanOptions {
 }
 
 /**
- * Root of a unit of work. `t.id` is a client-generated UUID, exposed so callers
- * can round-trip it to their frontend for feedback later.
- *
- *   const answer = await anvil.trace("ask", { input: q }, async (t) => { … });
+ * Root of a unit of work. `t.id` is a client-generated UUID exposed for feedback
+ * round-tripping.
  */
 export async function trace<T>(
   name: string,
@@ -86,10 +80,9 @@ export async function trace<T>(
 }
 
 /**
- * A step inside a trace. Nests under whatever span is active, if any. With no
- * active trace the span becomes its own single-span trace rather than being
- * dropped — a wrapped helper called outside a request still produces something
- * you can look at.
+ * A step inside a trace, nesting under any active span.
+ * With no active trace, creates a single-span trace so standalone calls are
+ * still recorded.
  */
 export async function span<T>(
   name: string,
@@ -108,7 +101,6 @@ export async function span<T>(
 
   if (!scope?.trace) {
     return trace(name, { input: options.input }, async (t) => {
-      // Recursing now takes the normal path: a trace is in scope.
       const result = await span(name, options, fn);
       t.output = t.spans[0]?.output ?? null;
       return result;
@@ -148,11 +140,7 @@ export function startSpan(parent: Trace, name: string, options: SpanOptions = {}
   return obj;
 }
 
-/**
- * Wrapper sugar: `const fetchDocs = observe(rawFetchDocs, { type: "retrieval" })`.
- * Arguments become the span input, the resolved value its output, and a
- * rejection marks the span errored before propagating.
- */
+/** Wrap a function so each call records a span around its execution. */
 export function observe<A extends unknown[], R>(
   fn: (...args: A) => R | Promise<R>,
   options: { name?: string; type?: SpanType; captureInput?: boolean; captureOutput?: boolean } = {},

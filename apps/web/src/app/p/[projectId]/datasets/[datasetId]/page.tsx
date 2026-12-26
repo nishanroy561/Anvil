@@ -18,7 +18,6 @@ function asEditorText(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
 
-/** Text back to a payload: JSON when it parses, plain string otherwise. */
 function fromEditorText(text: string): unknown {
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -29,10 +28,6 @@ function fromEditorText(text: string): unknown {
   }
 }
 
-/**
- * One editable cell. Click to edit, save/cancel with visible feedback —
- * editable expected outputs are the point of this table (plan §1).
- */
 function EditableCell({
   value,
   onSave,
@@ -51,8 +46,6 @@ function EditableCell({
   const preRef = useRef<HTMLPreElement>(null);
   const text = asEditorText(value);
 
-  // A promoted output is routinely taller than the clamp, and JSON cut
-  // mid-object with no affordance reads as corrupt rather than truncated.
   useEffect(() => {
     const el = preRef.current;
     if (!el || expanded) return;

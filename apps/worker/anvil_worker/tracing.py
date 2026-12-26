@@ -1,13 +1,7 @@
 """OpenTelemetry export for the worker (plan/observability.md §4).
 
-The worker's half of the API → worker → Postgres trace. The API injects a W3C
-`traceparent` into each `ingest:traces` message; `persist_span()` extracts it and
-opens a span whose parent is the HTTP request that accepted the batch, so one
-ingest is a single trace across two processes and a queue.
-
-Same rules as the API side: **off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set**,
-lazily imported, and every failure swallowed. A `nullcontext` is returned when
-tracing is off, so callers need no conditional.
+Off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set; returns `nullcontext` when off
+and swallows failures so tracing never breaks the worker.
 """
 
 import logging
@@ -56,8 +50,6 @@ def setup() -> bool:
         )
         provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
         trace.set_tracer_provider(provider)
-        # The "→ Postgres" leg: instrumenting the driver is what turns the persist
-        # span into a tree with the actual INSERTs under it.
         AsyncPGInstrumentor().instrument()
 
         _tracer = trace.get_tracer("anvil_worker")
@@ -70,14 +62,7 @@ def setup() -> bool:
 
 
 def persist_span(name: str, traceparents: list[str], batch_size: int):
-    """A span for one persist batch, parented to the request that accepted it.
-
-    A batch is drained from the stream and can mix messages from several HTTP
-    requests, so there can be several parents. OTel gives a span exactly one, so
-    the first is used as the parent and the rest are attached as **links** — which
-    is what links are for, and is more honest than silently dropping them or
-    inventing a parent that never existed.
-    """
+    """Open a persist span parented to the first traceparent, linking the rest."""
     if not _enabled or _tracer is None:
         return nullcontext()
 
@@ -96,10 +81,7 @@ def persist_span(name: str, traceparents: list[str], batch_size: int):
         links = []
         for ctx in contexts[1:]:
             span_context = trace.get_current_span(ctx).get_span_context()
-            # `extract()` on a garbled header returns an empty context rather than
-            # raising, and `get_current_span` then hands back INVALID_SPAN — so
-            # without this check a malformed traceparent becomes a link to trace
-            # id 0, which Tempo renders as a dangling reference.
+            # extract() on a garbled header yields INVALID_SPAN; skip to avoid dangling trace id 0 links.
             if span_context.is_valid:
                 links.append(trace.Link(span_context))
 

@@ -101,7 +101,6 @@ function NewRunForm({ projectId }: { projectId: string }) {
 
   return (
     <form onSubmit={submit} className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 pb-16">
-      {/* 1 — what to score */}
       <section>
         <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
           1 · Dataset
@@ -136,7 +135,6 @@ function NewRunForm({ projectId }: { projectId: string }) {
         )}
       </section>
 
-      {/* 2 — how to produce the output */}
       <section>
         <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
           2 · Target
@@ -194,7 +192,6 @@ function NewRunForm({ projectId }: { projectId: string }) {
         )}
       </section>
 
-      {/* 3 — graders */}
       <section>
         <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
           3 · Graders
@@ -202,7 +199,6 @@ function NewRunForm({ projectId }: { projectId: string }) {
         <GraderPicker graders={graders} selection={selection} onChange={setSelection} />
       </section>
 
-      {/* submit */}
       <div className="sticky bottom-0 -mx-4 border-t border-line bg-iron-950/95 px-4 py-3 backdrop-blur">
         {submitError && <p className="mb-2 text-[13px] text-status-error">{submitError}</p>}
         <div className="flex items-center gap-3">

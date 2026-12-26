@@ -1,9 +1,4 @@
-"""Ingest write path: validate → normalize → XADD (plan/ingestion.md §1–2).
-
-**No DB write happens on the request path.** The endpoint's only durable act is
-appending to a Redis Stream; the worker owns Postgres. That is what lets ingest
-absorb bursts far above database write throughput (ADR-0002).
-"""
+"""Ingest write path: validate -> normalize -> XADD (plan/ingestion.md §1–2, ADR-0002)."""
 
 import json
 import logging
@@ -35,11 +30,7 @@ def _validator() -> Draft202012Validator:
 
 
 def validate_batch(payload: Any) -> list[dict]:
-    """Returns per-trace errors, most useful first. Empty list means valid.
-
-    Errors carry the JSON path so an SDK author can find the offending field
-    without diffing their payload against the schema by hand.
-    """
+    """Return per-trace schema validation errors, or [] if valid."""
     errors = []
     for error in sorted(_validator().iter_errors(payload), key=lambda e: list(e.path)):
         path = list(error.path)
@@ -68,11 +59,7 @@ async def publish_traces(
     truncated_total = 0
     pipe = redis.pipeline(transaction=False)
 
-    # The one place Anvil's own request context can cross into the worker. The
-    # API's durable act is this XADD; the worker reads it later, on another
-    # connection, in another process — so a distributed trace only spans the two
-    # if the parent is written into the message (plan/observability.md §4).
-    # None when OTel is off, which is the default, and then this is a no-op.
+    # Propagate W3C traceparent across Redis Stream boundary (None when OTel is off).
     parent = traceparent()
 
     for trace in traces:
@@ -83,9 +70,7 @@ async def publish_traces(
         trace["project_id"] = str(project_id)
         fields = {"payload": json.dumps(trace, default=str)}
         if parent:
-            # A separate stream field, not a key inside the payload: the payload is
-            # validated against the trace wire schema, which forbids unknown
-            # properties, and telemetry has no business in the customer's data.
+            # Separate stream field because trace schema forbids unknown properties.
             fields["traceparent"] = parent
         pipe.xadd(
             TRACES_STREAM,

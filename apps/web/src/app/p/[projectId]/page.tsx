@@ -27,7 +27,6 @@ function StatTile({
   value: string;
   sub?: string;
   alarming?: boolean;
-  /** Amber rather than red: worth looking at, not necessarily broken. */
   attention?: boolean;
   href?: string;
 }) {
@@ -46,7 +45,6 @@ function StatTile({
     </>
   );
 
-  // A tile that is a link says so on hover; the rest stay inert.
   return href ? (
     <Link
       href={href}
@@ -127,9 +125,6 @@ export default function OverviewPage({ params }: { params: { projectId: string }
                 value={formatCost(metrics.total_cost_usd)}
                 sub={`${formatCount(metrics.total_tokens_in)} in / ${formatCount(metrics.total_tokens_out)} out tokens`}
               />
-              {/* Next to error rate deliberately: this is the number errors can't
-                  see. Links to the inbox, because the only useful response to it
-                  is to go and read what people said. */}
               <StatTile
                 label="Downvotes"
                 value={formatCount(metrics.total_feedback_negative)}
@@ -151,11 +146,6 @@ export default function OverviewPage({ params }: { params: { projectId: string }
               <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <TracesChart metrics={metrics} />
                 <CostChart metrics={metrics} />
-                {/* Stays in one column, at the same size as the other two. Tried
-                    spanning it across both to fill the row: with only a handful
-                    of populated day-buckets the bars became 250px-wide, 50px-tall
-                    slabs that read as blocks rather than bars. An empty cell is a
-                    smaller problem than a chart with the wrong proportions. */}
                 <FeedbackChart metrics={metrics} />
               </div>
             )}

@@ -16,8 +16,6 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
   const [runs, setRuns] = useState<EvalRun[] | null>(null);
   const [datasets, setDatasets] = useState<Map<string, Dataset>>(new Map());
   const [error, setError] = useState<string | null>(null);
-  // Comparison is paired, so exactly two runs — selecting a third drops the
-  // oldest rather than silently refusing the click.
   const [selected, setSelected] = useState<string[]>([]);
 
   const toggle = (id: string) =>
@@ -27,8 +25,6 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
 
   const [a, b] = selected;
   const selectedRuns = selected.map((id) => runs?.find((r) => r.id === id));
-  // Runs over different datasets have no items in common to pair on; the API
-  // refuses it, so the button does too rather than leading somewhere that 400s.
   const sameDataset =
     selectedRuns.length === 2 &&
     selectedRuns[0] &&
@@ -47,7 +43,6 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
 
   useEffect(load, [projectId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Live-ish list: refresh while anything is queued or running.
   useEffect(() => {
     if (!runs?.some((r) => r.status === "queued" || r.status === "running")) return;
     const t = setInterval(load, 3000);

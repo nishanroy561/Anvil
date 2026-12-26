@@ -32,21 +32,11 @@ def _slugify(name: str) -> str:
 
 
 async def _limit_auth(request: Request, email: str) -> None:
-    """Per-IP and per-email limits on the auth surface (checklist row 17).
+    """Per-IP and per-email auth rate limits.
 
-    `request.client.host` is only the real client when nothing sits in front of
-    the API. **Behind a reverse proxy it is the proxy**, so every login in the
-    deployment shares one bucket and the eleventh person to sign in that minute
-    gets a 429 — a self-inflicted outage rather than a weakened control. Uvicorn
-    rewrites `request.client` from `X-Forwarded-For`, but only for proxies listed
-    in `FORWARDED_ALLOW_IPS`, which defaults to loopback and therefore ignores a
-    proxy in another container.
-
-    So: if a forwarded header is present but uvicorn did not act on it, the
-    deployment is misconfigured. Warn loudly and fall back to the per-email limit
-    alone rather than throttling the whole install on one shared bucket. The
-    header is *not* trusted directly — anyone can send it, and doing so would let
-    an attacker pick their own bucket and bypass the limit entirely.
+    Skips per-IP limiting (with a warning) if X-Forwarded-For was not applied
+    by uvicorn (FORWARDED_ALLOW_IPS), rather than bucketing all users under the
+    proxy IP. Never trusts the header directly to prevent IP spoofing.
     """
     settings = get_settings()
     redis = get_redis()

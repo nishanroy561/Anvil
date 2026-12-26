@@ -1,10 +1,4 @@
-"""Ingest endpoint (plan/ingestion.md §1–2).
-
-Ordering here is deliberate: the cheap per-key request limit runs before JSON
-parsing so a client in a tight loop can't make us parse 5 MB to reject it,
-while the trace-count limit necessarily runs after parsing. Global backpressure
-is checked last, immediately before the write.
-"""
+"""Ingest endpoint (plan/ingestion.md §1–2). Rate-limits before JSON parsing; checks backpressure last."""
 
 import json
 import logging
@@ -43,9 +37,7 @@ async def ingest_traces(
     key_id = str(context.api_key.id)
     project_id = context.project.id
 
-    # Per-key request limit — the noisy-neighbor guard. Separate from global
-    # backpressure, which would otherwise punish innocent tenants for one
-    # client's tight loop (checklist row 16).
+    # Per-key noisy-neighbor guard, separate from global backpressure.
     try:
         await enforce_rate_limit(
             redis, "ingest:requests", key_id, settings.ingest_rate_limit_rpm
@@ -93,8 +85,7 @@ async def ingest_traces(
         await record_stat(redis, key_id, "rate_limited")
         raise
 
-    # Global backpressure — protects Anvil itself. Checked last so we don't
-    # spend a queue slot on a batch that was going to fail validation.
+    # Global backpressure checked last to avoid wasting work on invalid batches.
     try:
         depth = await stream_depth(redis)
     except RedisError as exc:
@@ -130,8 +121,7 @@ async def ingest_traces(
 
 @router.get("/stats")
 async def ingest_stats(context: ApiKeyContext = Depends(current_api_key_context)):
-    """Per-key accept/reject counters plus queue depth, so a throttled customer
-    can see *why* without reading Anvil's logs (plan/ingestion.md §2)."""
+    """Per-key ingest counters and stream depth."""
     redis = get_redis()
     key_id = str(context.api_key.id)
     try:

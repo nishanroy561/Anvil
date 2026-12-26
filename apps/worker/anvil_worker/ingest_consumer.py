@@ -1,16 +1,7 @@
-"""Redis Stream → Postgres batch writer (plan/ingestion.md §3, ADR-0002/0003).
+"""Redis Stream -> Postgres batch writer (plan/ingestion.md §3, ADR-0002/0003).
 
-Delivery is at-least-once, so this module's job is to make *duplicates
-harmless* rather than to prevent them. Three mechanisms carry that weight:
-
-1. **Guarded upserts** — client-supplied IDs make cross-tenant overwrite and
-   event reordering possible; the tenant and monotonic guards close both
-   (checklist rows 1–2).
-2. **Reclaim** — entries a crashed consumer never acked are picked up by a
-   surviving one, which is what makes "kill the worker mid-run" lose nothing.
-3. **Dead-letter queue** — a message that has failed 5 deliveries is poison and
-   is set aside, so one bad payload can't crash-loop every replica
-   (checklist row 4).
+At-least-once delivery with tenant and monotonic guards on upserts, pending
+entry reclamation, and DLQ routing for poison messages.
 """
 
 import asyncio
@@ -49,10 +40,8 @@ from .tables import traces as traces_table
 
 log = logging.getLogger(__name__)
 
-# Postgres caps a single statement at 32767 bind parameters. A full 500-trace
-# batch carries several thousand spans, which multiplied by the column count
-# sails past that — so multi-row inserts are split into statements that fit.
-# All chunks still run inside one transaction, so batch atomicity is unchanged.
+# Postgres caps a single statement at 32,767 bind parameters; multi-row inserts
+# are chunked to stay under this limit within the same transaction.
 MAX_BIND_PARAMS = 32_767
 
 
@@ -62,8 +51,7 @@ def _chunked(rows: list[dict], columns: int):
         yield rows[start : start + size]
 
 
-# Columns refreshed when a trace is re-delivered. `id` and `project_id` are
-# excluded on purpose: identity and tenancy are never rewritten by an update.
+# Excludes id and project_id so updates never rewrite identity or tenancy.
 _TRACE_UPDATE_COLUMNS = (
     "name", "status", "input", "output", "metadata", "search_text", "model",
     "total_tokens_in", "total_tokens_out", "total_cost_usd", "latency_ms",
@@ -72,8 +60,7 @@ _TRACE_UPDATE_COLUMNS = (
 
 
 def _trace_row(trace: dict) -> dict | None:
-    """Payload → column dict. Returns None if the message is unusable, which
-    routes it to the DLQ rather than failing the batch."""
+    """Convert trace payload to row dict, or None if invalid (routed to DLQ)."""
     trace_id = parse_uuid(trace.get("id"))
     project_id = parse_uuid(trace.get("project_id"))
     started_at = parse_ts(trace.get("started_at"))
@@ -127,13 +114,7 @@ def _span_row(span: dict, trace_id: uuid.UUID, project_id: uuid.UUID) -> dict | 
 
 
 def _merge_duplicate_traces(rows: list[dict]) -> list[dict]:
-    """Collapse repeats of one trace id within a batch.
-
-    Postgres refuses to let a single INSERT … ON CONFLICT DO UPDATE touch the
-    same row twice, and a batch legitimately carries both the `in_progress` and
-    the completed event for one trace. Completion wins, mirroring the monotonic
-    guard that would otherwise have to arbitrate.
-    """
+    """Collapse batch duplicates (Postgres forbids touching one row twice per INSERT); completion wins."""
     merged: dict[uuid.UUID, dict] = {}
     for row in rows:
         existing = merged.get(row["id"])
@@ -141,7 +122,7 @@ def _merge_duplicate_traces(rows: list[dict]) -> list[dict]:
             merged[row["id"]] = row
             continue
         if existing.get("ended_at") is not None and row.get("ended_at") is None:
-            continue  # keep the completion; discard the earlier in_progress
+            continue
         merged[row["id"]] = row
     return list(merged.values())
 
@@ -150,8 +131,6 @@ class IngestConsumer:
     def __init__(self, redis: Redis, consumer_name: str | None = None):
         self.redis = redis
         self.settings = get_settings()
-        # Consumer name identifies this replica in the group so its pending
-        # entries can be reclaimed by name after a crash.
         self.name = consumer_name or make_consumer_name()
         self._group = StreamGroup(
             redis,
@@ -164,14 +143,10 @@ class IngestConsumer:
         )
         self._running = False
 
-    # ── stream plumbing ──────────────────────────────────────────────────
-
     async def ensure_group(self) -> None:
         await self._group.ensure_group()
 
     async def read_batch(self) -> list[tuple[str, dict]]:
-        """Up to `consumer_batch_size` messages, or whatever arrived within
-        `consumer_block_ms` — whichever comes first."""
         return await self._group.read_batch(
             self.settings.consumer_batch_size, self.settings.consumer_block_ms
         )
@@ -186,8 +161,6 @@ class IngestConsumer:
 
     async def _dead_letter(self, message_id: str, reason: str) -> None:
         await self._group.dead_letter_message(message_id, reason, self.settings.dlq_maxlen)
-
-    # ── persistence ──────────────────────────────────────────────────────
 
     async def persist(self, traces: list[dict]) -> tuple[int, int]:
         """Guarded upsert of traces + spans in one transaction.
@@ -223,12 +196,9 @@ class IngestConsumer:
                     index_elements=[traces_table.c.id],
                     set_={col: stmt.excluded[col] for col in _TRACE_UPDATE_COLUMNS},
                     where=and_(
-                        # Tenant guard: a client cannot overwrite another
-                        # project's trace by guessing its ID (checklist row 1).
+                        # Tenant guard: prevent cross-project overwrite via guessed trace ID.
                         traces_table.c.project_id == stmt.excluded.project_id,
-                        # Monotonic guard: a completed trace never regresses to
-                        # in_progress, however the events are ordered across
-                        # consumers (checklist row 2).
+                        # Monotonic guard: a completed trace never regresses to in_progress.
                         or_(
                             stmt.excluded.ended_at.isnot(None),
                             traces_table.c.ended_at.is_(None),
@@ -237,9 +207,6 @@ class IngestConsumer:
                 )
                 await conn.execute(stmt)
 
-            # Whose rows actually exist, and under which project? This settles
-            # both which spans are safe to write and which upserts a tenant
-            # mismatch blocked.
             owner_rows = (
                 await conn.execute(
                     select(traces_table.c.id, traces_table.c.project_id).where(
@@ -255,8 +222,6 @@ class IngestConsumer:
                 if owner is None:
                     continue
                 if owner != project_id:
-                    # Blocked by the tenant guard: count and log, don't error
-                    # the batch — the rest of it is legitimate traffic.
                     TENANT_GUARD_BLOCKS.labels(project=str(project_id)).inc()
                     log.warning(
                         "tenant guard blocked write to trace %s: claimed by project %s, "
@@ -272,13 +237,11 @@ class IngestConsumer:
                 if trace_id in allowed_trace_ids
                 for row in rows
             ]
-            # Deduplicate within the batch; last write of an id wins.
             span_rows = list({row["id"]: row for row in span_rows}.values())
 
             spans_written = 0
             for chunk in _chunked(span_rows, len(spans_table.c)):
                 span_stmt = pg_insert(spans_table).values(chunk)
-                # Spans are immutable once written: a redelivery is a no-op.
                 span_stmt = span_stmt.on_conflict_do_nothing(
                     index_elements=[spans_table.c.id]
                 )
@@ -290,17 +253,13 @@ class IngestConsumer:
         SPANS_PERSISTED.inc(spans_written)
         return traces_written, spans_written
 
-    # ── batch processing ─────────────────────────────────────────────────
-
     async def process(self, entries: list[tuple[str, dict]]) -> None:
         if not entries:
             return
 
         started = time.perf_counter()
         traces, message_ids, undecodable = [], [], []
-        # W3C parents the API stamped on each message, so one ingest request is a
-        # single trace across the queue (plan/observability.md §4). Empty when OTel
-        # is off, which is the default.
+        # W3C traceparent headers injected by the API (empty when OTel is off).
         traceparents: list[str] = []
 
         for message_id, fields in entries:
@@ -310,7 +269,6 @@ class IngestConsumer:
                 if parent := fields.get("traceparent"):
                     traceparents.append(parent)
             except (KeyError, json.JSONDecodeError):
-                # Malformed beyond repair — no number of retries fixes it.
                 undecodable.append(message_id)
 
         for message_id in undecodable:
@@ -319,9 +277,7 @@ class IngestConsumer:
         if traces:
             with tracing.persist_span("ingest.persist", traceparents, len(traces)):
                 written, spans_written = await self.persist(traces)
-            # Ack only after the transaction commits. A crash before this point
-            # leaves the entries pending, and reclaim replays them — the source
-            # of at-least-once delivery, and why the guards must be idempotent.
+            # Ack after commit so crashes replay pending entries instead of losing data.
             await self.redis.xack(TRACES_STREAM, PERSISTERS_GROUP, *message_ids)
             await self.redis.xdel(TRACES_STREAM, *message_ids)
             log.info(
@@ -340,23 +296,7 @@ class IngestConsumer:
 
     async def run(self) -> None:
         await self.ensure_group()
-        # Startup reclaim: entries a previous incarnation of this worker left
-        # pending are the ones most likely to be lost otherwise — and, for the
-        # same reason, the likeliest place to meet a poison message.
-        #
-        # **This must not be fatal.** It used to run bare, outside the loop's
-        # handler below, so one unpersistable entry raised straight out of
-        # `run()`; `main()` gathers the loops, so the whole worker exited 1 and
-        # took ingest, feedback, evals, monitors, alerts and retention with it.
-        # Every restart re-read the same entry and died again — a crash loop that
-        # no amount of restarting clears, which is exactly the failure checklist
-        # row 4 exists to prevent. The DLQ never got a chance because the process
-        # died before reaching the loop that drives it.
-        #
-        # Swallowing it here is not "ignoring the error": the entries stay
-        # pending, the loop's periodic reclaim picks them up again, and their
-        # delivery count climbs to `max_deliveries` and dead-letters them. The
-        # difference is that the worker is alive to do it.
+        # Non-fatal: pending entries stay in the stream for periodic reclaim and DLQ.
         try:
             await self.process(await self.reclaim_pending())
         except asyncio.CancelledError:
@@ -385,8 +325,6 @@ class IngestConsumer:
                 log.exception("redis error in consumer loop; backing off")
                 await asyncio.sleep(1)
             except Exception:
-                # A bad batch must not kill the loop; the entries stay pending
-                # and their delivery count climbs toward the DLQ threshold.
                 log.exception("unexpected error in consumer loop")
                 await asyncio.sleep(1)
 
@@ -395,12 +333,7 @@ class IngestConsumer:
 
 
 async def reap_stale_traces() -> int:
-    """Mark traces whose client died mid-request as `abandoned`.
-
-    A late completion still wins: `abandoned` leaves `ended_at` null, so the
-    monotonic guard admits the real completion whenever it turns up
-    (checklist row 3).
-    """
+    """Mark stale `in_progress` traces as `abandoned` (leaves `ended_at` null so late completions still win)."""
     settings = get_settings()
     async with transaction() as conn:
         result = await conn.execute(

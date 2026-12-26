@@ -1,13 +1,7 @@
-"""Plugin registries (plan/plugins.md). Phase 2 builds the pricing registry;
-graders (Phase 5) and alert channels (Phase 8) follow the same contract and
-land in their own phases.
+"""Plugin pricing registry (plan/plugins.md).
 
-Two invariants matter more than the mechanism:
-- **A plugin can never take down its caller.** Every call is wrapped in
-  try/except (checklist row 28). A resolver that raises yields "unknown price",
-  which is already a supported outcome.
-- **Cloud mode loads built-ins only** (ADR-0012, checklist row 29): third-party
-  code does not execute in a deployment that hosts other people's data.
+Resolver exceptions are caught and skipped; cloud mode loads built-ins only
+(ADR-0012).
 """
 
 import logging
@@ -19,15 +13,13 @@ log = logging.getLogger(__name__)
 
 PRICING_ENTRY_POINT = "anvil.pricing"
 
-# (input $/1M tokens, output $/1M tokens)
 PriceResolver = Callable[[str], tuple[float, float] | None]
 
 _pricing_resolvers: list[tuple[str, PriceResolver]] = []
 
 
 def register_pricing_resolver(name: str, resolver: PriceResolver) -> bool:
-    """First registration wins; a duplicate name is rejected loudly rather than
-    silently shadowing what it collides with."""
+    """First registration wins; duplicate names are rejected."""
     if any(existing == name for existing, _ in _pricing_resolvers):
         log.error("pricing resolver %r already registered; ignoring duplicate", name)
         return False
@@ -36,8 +28,7 @@ def register_pricing_resolver(name: str, resolver: PriceResolver) -> bool:
 
 
 def load_pricing_resolvers() -> None:
-    """Built-ins first, then entry points — so a plugin cannot displace a
-    built-in resolver by registering the same name."""
+    """Load built-in pricing first, then entry points (unless cloud mode)."""
     from .pricing import resolve as builtin_resolve
 
     _pricing_resolvers.clear()
@@ -61,14 +52,7 @@ def load_pricing_resolvers() -> None:
 
 
 def resolve_price(model: str | None) -> tuple[float, float] | None:
-    """First resolver with an answer wins. Unknown model -> None -> cost null,
-    never an error (plan/ingestion.md §4).
-
-    Note for Phase 11: the plugins spec budgets 1 s per pricing call. Built-in
-    resolvers are dict lookups, and this runs once per span in a hot batch loop,
-    so no per-call timer is imposed here. When external resolvers can do I/O,
-    the timeout belongs at that boundary — not on the built-in path.
-    """
+    """Return `(input_per_1m, output_per_1m)` from the first matching resolver, or None."""
     if not model:
         return None
     if not _pricing_resolvers:

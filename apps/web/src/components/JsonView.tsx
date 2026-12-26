@@ -4,7 +4,6 @@ import clsx from "clsx";
 import { useState } from "react";
 import { isTruncationMarker } from "@/lib/types";
 
-/** Marker ingest leaves when a field blew the size cap — never render it as data. */
 function TruncationNotice({ bytes }: { bytes?: number }) {
   return (
     <div className="rounded-md border border-line bg-iron-850 px-3 py-2 text-2xs text-ink-muted">
@@ -28,7 +27,6 @@ function Primitive({ value }: { value: unknown }) {
 }
 
 function Node({ value, depth }: { value: unknown; depth: number }) {
-  // Deep levels start collapsed so a large payload opens fast and scannable.
   const [open, setOpen] = useState(depth < 2);
 
   if (isTruncationMarker(value)) {
@@ -91,10 +89,6 @@ function Node({ value, depth }: { value: unknown; depth: number }) {
   );
 }
 
-/**
- * Pretty JSON with per-node expand/collapse. Strings render as text blocks —
- * most LLM payloads are prose, and quoted-JSON prose is unreadable.
- */
 export function JsonView({ value, className }: { value: unknown; className?: string }) {
   if (value === undefined || value === null)
     return <p className="text-2xs text-ink-faint">empty</p>;

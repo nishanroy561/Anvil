@@ -1,23 +1,8 @@
 """Alert rule evaluation and delivery (plan/evaluation.md §6).
 
-Every 60 s each enabled rule computes its metric over a trailing window and
-compares it to a threshold. A breach opens an `alert_events` row; recovery
-closes it.
-
-The two rules that make alerting bearable rather than noisy:
-
-- **No re-fire while unresolved.** A rule that is breaching stays breaching, and
-  emitting an event every minute for an hour is how people end up writing mail
-  filters for their alerts. One open event per rule at a time, closed when the
-  metric comes back.
-- **Delivery cannot lose an alert.** The event row is written and committed
-  *before* any channel is called. A webhook that is down leaves
-  `notified = false` — visible, retryable, and still on the dashboard — rather
-  than an alert that never existed.
-
-Metrics come from two places: `error_rate`, `cost` and `latency_p95` are SQL
-over `traces`; `eval_score` is the mean over `monitor_scores`, which is what
-connects the sampler to alerting.
+Evaluates enabled rules every 60s. One open `alert_events` row per breaching
+rule at a time; events are committed before channel delivery so failed
+notifications remain visible.
 """
 
 import asyncio
@@ -45,12 +30,7 @@ def _now() -> datetime:
 
 
 def breaches(value: float | None, comparison: str, threshold: float) -> bool:
-    """Whether `value` breaches the rule.
-
-    `None` is never a breach. No data is not the same as good data, but firing
-    on it would mean every new project alerts immediately, and an alert that
-    fires before anything has happened teaches people to ignore it.
-    """
+    """Whether `value` breaches the rule. `None` (no data) is never a breach."""
     if value is None:
         return False
     if comparison == "gt":
@@ -73,9 +53,6 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
 
     async with transaction() as conn:
         if metric == "eval_score":
-            # The sampler's output, averaged across every grader on every
-            # sampled trace in the window — a rule about "quality", not about
-            # one named grader.
             project_monitors = select(monitor_configs.c.id).where(
                 monitor_configs.c.project_id == rule["project_id"]
             )
@@ -88,10 +65,7 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
             values: list[float] = []
             for (scores,) in rows:
                 for entry in (scores or {}).values():
-                    # A grader error is an absence, not a zero — the same rule
-                    # the eval aggregation uses. Averaging errors in as zeros
-                    # would fire an alert about a broken judge and label it a
-                    # quality regression.
+                    # Exclude grader errors so a broken judge doesn't fire a quality alert.
                     if (
                         isinstance(entry, dict)
                         and "error" not in entry
@@ -115,8 +89,6 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
             return (float(row.errors or 0) / total) if total else None
 
         if metric == "cost":
-            # Total spend in the window, not a mean — "$40 in an hour" is the
-            # alertable thing, and a mean hides a volume spike entirely.
             value = await conn.scalar(select(func.sum(traces.c.total_cost_usd)).where(window))
             return float(value) if value is not None else None
 
@@ -154,12 +126,7 @@ async def open_event(rule: dict) -> dict | None:
 
 
 async def channel_config(project_id: uuid.UUID) -> dict[str, dict]:
-    """What channels this project's alerts go to.
-
-    Only the built-in webhook for now, and only when a URL is set — a project
-    with none configured still gets the event on the dashboard, which is the
-    always-on channel.
-    """
+    """Configured alert channels for this project."""
     async with transaction() as conn:
         url = await conn.scalar(
             select(projects.c.alert_webhook_url).where(projects.c.id == project_id)
@@ -182,8 +149,7 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
             "resolved_at": None,
             "notified": False,
         }
-        # Committed before delivery is attempted: an alert that fired but could
-        # not be delivered is still an alert that fired.
+        # Commit before delivery so a failed notification still leaves a recorded alert.
         async with transaction() as conn:
             await conn.execute(alert_events.insert().values(**event))
 
@@ -248,8 +214,6 @@ class Alerter:
             try:
                 outcome = await evaluate(rule)
             except Exception:
-                # A rule with a bad metric or a slow query must not stop the
-                # others from being evaluated.
                 log.exception("alert rule %s failed to evaluate", rule.get("name"))
                 continue
             if outcome:

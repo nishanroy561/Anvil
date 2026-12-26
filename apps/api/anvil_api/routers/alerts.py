@@ -29,9 +29,6 @@ async def owned_rule(rule_id: uuid.UUID, caller: Caller, session: AsyncSession) 
     return rule
 
 
-# ---- alert rules ------------------------------------------------------------
-
-
 @router.post("/projects/{project_id}/alert-rules", response_model=AlertRuleOut, status_code=201)
 async def create_alert_rule(
     project_id: uuid.UUID,
@@ -90,9 +87,6 @@ async def delete_alert_rule(
     await session.commit()
 
 
-# ---- alert events -----------------------------------------------------------
-
-
 @router.get("/projects/{project_id}/alert-events", response_model=list[AlertEventOut])
 async def list_alert_events(
     project_id: uuid.UUID,
@@ -101,11 +95,7 @@ async def list_alert_events(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    """Event history for the project, newest first.
-
-    Joined to the rule so the UI can say *what* fired without a second call —
-    an event id on its own tells a reader nothing.
-    """
+    """Event history for the project, newest first."""
     project = await owned_project(project_id, caller, session)
     query = (
         select(AlertEvent, AlertRule.name, AlertRule.metric)
@@ -136,7 +126,6 @@ async def active_alert_count(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    """Drives the dashboard bell — the always-on channel."""
     project = await owned_project(project_id, caller, session)
     count = await session.scalar(
         select(func.count())
@@ -145,9 +134,6 @@ async def active_alert_count(
         .where(AlertRule.project_id == project.id, AlertEvent.resolved_at.is_(None))
     )
     return {"active": count or 0}
-
-
-# ---- webhook config ---------------------------------------------------------
 
 
 @router.patch("/projects/{project_id}/alert-webhook", response_model=WebhookUpdate)

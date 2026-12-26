@@ -14,7 +14,7 @@ class AlertRule(Base, PkUuidMixin, CreatedAtMixin):
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
     name: Mapped[str] = mapped_column(String(256))
     metric: Mapped[str] = mapped_column(String(32))  # cost | latency_p95 | error_rate | eval_score
-    comparison: Mapped[str] = mapped_column(String(8))  # gt | lt
+    comparison: Mapped[str] = mapped_column(String(8))
     threshold: Mapped[float] = mapped_column(Numeric(14, 6))
     window_minutes: Mapped[int] = mapped_column(Integer, default=15)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

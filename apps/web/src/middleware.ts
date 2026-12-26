@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const SESSION_COOKIE = "anvil_session";
-// "/" is the public landing page; auth pages redirect away when signed in.
 const PUBLIC_PATHS = ["/login", "/signup"];
 
 /**
@@ -22,7 +21,6 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  // Signed-in users skip the landing and auth pages straight into the app.
   if (hasSession && (isLanding || isAuthPage)) {
     const url = request.nextUrl.clone();
     url.pathname = "/home";
@@ -34,6 +32,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Everything except the API proxy, Next internals, and static assets.
   matcher: ["/((?!api|_next/static|_next/image|favicon.ico).*)"],
 };

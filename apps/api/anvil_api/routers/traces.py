@@ -1,14 +1,4 @@
-"""Read APIs for the dashboard (plan/ingestion.md §5). Session auth.
-
-Two performance rules are load-bearing here and are the reason queries are
-hand-built rather than composed from generic filters:
-
-- Free text runs against `search_text` (trigram GIN, ADR-0005) and *never*
-  ILIKE over JSONB — that seq-scans and dies in the hundreds of thousands of
-  rows (checklist row 26).
-- Pagination is keyset on `(started_at, id)`, not OFFSET, so page 500 costs
-  what page 1 costs.
-"""
+"""Trace query and metrics APIs (plan/ingestion.md §5). Keyset pagination + search_text trigram GIN (ADR-0005)."""
 
 import base64
 import binascii
@@ -55,12 +45,7 @@ def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
 
 
 def _feedback_exists(negative: bool | None = None):
-    """Correlated EXISTS against the page's traces.
-
-    A subquery rather than a join: a trace with three downvotes must appear once
-    in the list, and joining would multiply the row and quietly break the keyset
-    page size.
-    """
+    """Correlated EXISTS so multi-vote traces don't duplicate rows in keyset pagination."""
     clauses = [Feedback.trace_id == Trace.id]
     if negative is True:
         clauses.append(Feedback.rating < 0)
@@ -72,12 +57,7 @@ def _feedback_exists(negative: bool | None = None):
 async def feedback_counts(
     session: AsyncSession, trace_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, FeedbackCounts]:
-    """Thumbs tally for the rows on this page only.
-
-    A second query over ~50 ids, not a join or a correlated subquery in the main
-    SELECT: the trace list is the hottest read in the product and its keyset plan
-    is the thing not to disturb.
-    """
+    """Batch feedback tally for the current page to preserve the main query's keyset plan."""
     if not trace_ids:
         return {}
     rows = await session.execute(
@@ -176,7 +156,6 @@ async def list_traces(
 
     if cursor is not None:
         cursor_ts, cursor_id = _decode_cursor(cursor)
-        # Keyset: strictly "older than" the last row of the previous page.
         filters.append(
             tuple_(Trace.started_at, Trace.id) < tuple_(cursor_ts, cursor_id)
         )
@@ -185,7 +164,7 @@ async def list_traces(
         select(Trace)
         .where(and_(*filters))
         .order_by(Trace.started_at.desc(), Trace.id.desc())
-        .limit(limit + 1)  # one extra row tells us whether another page exists
+        .limit(limit + 1)
     )
     traces = list(rows.scalars())
 
@@ -222,8 +201,6 @@ def _summary(trace: Trace, counts: FeedbackCounts | None = None) -> TraceSummary
 
 
 def summary_with_feedback(trace: Trace, negative: int, positive: int) -> TraceSummary:
-    """Public shim so other routers (the failure inbox) can build a list row
-    without reaching for a private helper or duplicating the field mapping."""
     return _summary(trace, FeedbackCounts(negative=negative, positive=positive))
 
 
@@ -236,7 +213,6 @@ async def get_trace(
     trace = await session.get(Trace, trace_id)
     if trace is None:
         raise NOT_FOUND
-    # Confirms the trace's project is in the caller's org — 404s otherwise.
     await owned_project(trace.project_id, user, session)
 
     rows = await session.execute(
@@ -282,11 +258,7 @@ async def metrics_overview(
     user: User = Depends(current_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Aggregates over a time window, bucketed in UTC (`date_trunc`).
-
-    Bucketing is UTC-only by convention — timezone rendering is the frontend's
-    job (checklist row 14).
-    """
+    """Aggregate metrics over a time window, bucketed in UTC."""
     project = await owned_project(project_id, user, session)
     window_start = since or datetime.now(UTC) - timedelta(days=7)
     filters = [Trace.project_id == project.id, Trace.started_at >= window_start]
@@ -329,10 +301,7 @@ async def metrics_overview(
         )
     ).all()
 
-    # Feedback rides a second query joined back to traces, bucketed on the
-    # trace's start time so the series is comparable with `traces` above. Folding
-    # it into the query above would multiply every aggregate by the number of
-    # votes on each trace.
+    # Separate query to avoid multiplying trace aggregates by vote count.
     feedback_rows = (
         await session.execute(
             select(

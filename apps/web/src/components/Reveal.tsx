@@ -3,11 +3,6 @@
 import clsx from "clsx";
 import { useEffect, useRef, useState } from "react";
 
-/**
- * Fades children up once they scroll into view. CSS owns the motion (.reveal
- * in globals.css); this only flips a class, so reduced-motion users get the
- * instant no-transform variant for free.
- */
 export function Reveal({
   children,
   className,

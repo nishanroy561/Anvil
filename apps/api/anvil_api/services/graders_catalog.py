@@ -1,18 +1,5 @@
-"""Built-in grader catalog, read from the vendored copy of
-`packages/shared/graders.json` (ADR-0014, scripts/sync_schemas.py).
-
-The API serves this list to drive the UI's grader picker and validates run
-configs against it. Implementations live in the worker; the API never imports
-them — the catalog is the contract between the two.
-
-Third-party graders (the `anvil.graders` entry point) live in the worker. The API
-learns about them from a TTL'd snapshot the worker publishes to Redis (ADR-0023)
-and merges them into the picker — but still does **not validate their configs**.
-The schema in that snapshot came from the very process being configured, so
-trusting it to reject an operator's input would let a buggy plugin lock its own
-users out of a form. An unknown grader name is accepted with a warning; a grader
-the worker can't resolve fails at the item level, which is already a supported
-outcome (plan/evaluation.md §3).
+"""Built-in grader catalog from vendored `graders_catalog.json` (ADR-0014) plus
+worker-announced plugins from Redis (ADR-0023). Plugin configs are not validated here.
 """
 
 import json
@@ -52,12 +39,7 @@ def _schema_for(name: str) -> str | None:
 
 
 async def announced_plugins(redis) -> list[dict]:
-    """Plugin graders the worker has announced (ADR-0023).
-
-    Returns `[]` on every failure — a missing key, an unparseable blob, a Redis
-    outage. The picker degrading to built-ins beats an error page, and this is not
-    a load-bearing read: the worker grades whatever it has regardless.
-    """
+    """Return worker-announced plugin graders from Redis, or [] on failure (ADR-0023)."""
     try:
         raw = await redis.get(REGISTRY_KEY)
     except RedisError:
@@ -104,11 +86,7 @@ async def announced_plugins(redis) -> list[dict]:
 
 
 async def announced_judges_available(redis) -> bool | None:
-    """Whether the worker has LLM judge provider SDKs installed (ADR-0023).
-
-    Returns None if the worker snapshot is absent, unparseable, or omits the
-    field so callers degrade to offering judges by default.
-    """
+    """Return whether worker has judge SDKs installed, or None if unknown (ADR-0023)."""
     try:
         raw = await redis.get(REGISTRY_KEY)
     except RedisError:
@@ -123,17 +101,7 @@ async def announced_judges_available(redis) -> bool | None:
 
 
 def validate_grader_config(name: str, config: dict | None) -> str | None:
-    """Returns a human-readable problem with `config`, or None if it is fine.
-
-    This matters more than it looks. Several graders treat a missing config key
-    as a vacuous default — `contains` with no `value` searches for the empty
-    string, which every output contains, so a typo'd key produces a grader that
-    scores a confident 1.0 on everything and measures nothing. A run like that
-    is worse than a failed one: it looks like a pass.
-
-    Unknown graders are not validated — they may be worker-side plugins the API
-    cannot see (see the module docstring).
-    """
+    """Validate config for built-in graders (prevents vacuous defaults); skips unknown/plugin graders."""
     raw = _schema_for(name)
     if raw is None:
         return None
