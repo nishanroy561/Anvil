@@ -90,14 +90,15 @@
   }
 
   .btn-ember {
-    @apply inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md
-      bg-ink px-3.5 text-[13px] font-medium text-white transition-colors
-      duration-150 hover:bg-[#2b2b31] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5
+      whitespace-nowrap rounded-md bg-ink px-3.5 text-[13px] font-medium text-white
+      transition-colors duration-150 hover:bg-[#2b2b31]
+      disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-ghost {
-    @apply inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md
-      border border-line-strong bg-iron-900 px-3 text-[13px] text-ink-muted
-      transition-colors duration-150 hover:border-[#c2c2c0] hover:text-ink;
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5
+      whitespace-nowrap rounded-md border border-line-strong bg-iron-900 px-3 text-[13px]
+      text-ink-muted transition-colors duration-150 hover:border-[#c2c2c0] hover:text-ink;
   }
 }

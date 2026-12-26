@@ -90,7 +90,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
                 <dt className="text-ink-muted">Slug</dt>
                 <dd className="font-mono text-ink">{project.slug}</dd>
                 <dt className="text-ink-muted">ID</dt>
-                <dd className="flex items-center gap-1 font-mono text-ink-muted">
+                <dd className="flex min-w-0 items-center gap-1 break-all font-mono text-ink-muted">
                   {project.id}
                   <CopyButton value={project.id} label="Copy project id" />
                 </dd>
@@ -128,7 +128,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
                 {keys.map((k) => (
                   <li
                     key={k.id}
-                    className="flex items-center gap-3 border-b border-line/50 px-4 py-2.5 last:border-b-0"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/50 px-4 py-2.5 last:border-b-0"
                   >
                     <code className="font-mono text-2xs text-ink">{k.key_prefix}…</code>
                     <span className="min-w-0 flex-1 truncate text-[13px] text-ink-muted">{k.name}</span>

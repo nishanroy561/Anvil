@@ -29,7 +29,7 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   return (
     <button
       type="button"
-      className="cursor-pointer rounded px-1 font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
+      className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1 font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
       aria-label={label}
       title={label}
       onClick={() => {

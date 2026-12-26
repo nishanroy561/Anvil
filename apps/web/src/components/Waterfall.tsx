@@ -8,7 +8,6 @@ import { buildWaterfall, rulerTicks, type WaterfallRow } from "@/lib/waterfall";
 import { SPAN_COLORS } from "./spanColors";
 
 const ROW_H = 28;
-const TREE_W = 220;
 
 export function Waterfall({
   trace,
@@ -57,12 +56,9 @@ export function Waterfall({
 
   return (
     <div className="min-w-0 flex-1 overflow-auto">
-      <div className="w-full min-w-0">
+      <div className="w-full min-w-[520px] sm:min-w-0">
         <div className="sticky top-0 z-10 flex border-b border-line bg-iron-950">
-          <div
-            className="shrink-0 border-r border-line px-3 py-1.5 font-mono text-2xs uppercase tracking-wider text-ink-faint"
-            style={{ width: TREE_W }}
-          >
+          <div className="w-[140px] shrink-0 border-r border-line px-3 py-1.5 font-mono text-2xs uppercase tracking-wider text-ink-faint sm:w-[220px]">
             {model.rows.length} spans
           </div>
           <div className="relative h-7 flex-1">
@@ -108,8 +104,8 @@ export function Waterfall({
                 style={{ height: ROW_H }}
               >
                 <div
-                  className="flex shrink-0 items-center gap-1 overflow-hidden border-r border-line pr-2"
-                  style={{ width: TREE_W, paddingLeft: 8 + row.depth * 14 }}
+                  className="flex w-[140px] shrink-0 items-center gap-1 overflow-hidden border-r border-line pr-2 sm:w-[220px]"
+                  style={{ paddingLeft: 8 + row.depth * 14 }}
                 >
                   {hasChildren ? (
                     <button
@@ -167,7 +163,7 @@ export function Waterfall({
                   type="button"
                   onClick={() => onSelect(s.id)}
                   aria-label={`${s.name}, ${row.openEnded ? "still running" : formatDuration(row.endMs - row.startMs)}`}
-                  className="relative min-w-0 flex-1 cursor-pointer"
+                  className="relative min-w-0 flex-1 cursor-pointer overflow-hidden"
                 >
                   {ticks.slice(1, -1).map((t) => (
                     <span

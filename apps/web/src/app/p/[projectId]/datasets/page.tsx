@@ -97,7 +97,7 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
           </div>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-auto">
           <div className="grid grid-cols-[minmax(200px,1fr)_90px_160px_70px] items-center gap-x-3 border-b border-line px-4 py-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
             <span>Name</span>
             <span className="text-right">Items</span>

@@ -27,3 +27,7 @@
   - `f689d8e` **Unslop & comment-sicko pass:** Removed section dividers, narrating comments, and prose bloat across 98 files (`-1,949` net lines).
   - `1984330` **Batch P2-2:** Decomposed the 5 largest Next.js page files (`monitors`, `alerts`, `evals/[runId]`, `evals/compare`, `app/page.tsx`) into 10 focused subcomponents under `apps/web/src/components/`.
   - **Batch P2-3 (docs):** Added SemVer/deprecation ADR (`plan/adr/0024-versioning-and-deprecation-policy.md`), `RELEASING.md`, and `OPERATIONS.md` (backup/restore, upgrade, scaling, and incident runbooks).
+- **QA, Design Review & Benchmark (`1440x900` & `390x844`):**
+  - Audited all routes on `http://localhost:3000`: 0 console errors, 0 HTTP 4xx/5xx API errors, full Datasets CRUD verified.
+  - Fixed mobile (`390x844`) responsive sidebar drawer (`Sidebar.tsx`, `layout.tsx`), button `whitespace-nowrap` (`globals.css`, `CopyButton`), `Reveal.tsx` mount/scroll visibility, `TracesTable.tsx` row hit-box (`display: contents` -> `grid`), `Waterfall.tsx` mobile sizing/overflow, `traces/[traceId]/page.tsx` stacked split pane, and `settings`/`datasets` overflow.
+  - Re-verified all fixed pages in live browser at `1440x900` and `390x844` with 0 console/API errors and 0 page-level horizontal overflow.

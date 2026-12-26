@@ -143,18 +143,19 @@ export function Sidebar({ projectId }: { projectId: string }) {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
   const [user, setUser] = useState<UserOut | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
     listProjects().then(setProjects).catch(() => {});
     me().then(setUser).catch(() => {});
   }, []);
 
-  return (
-    <aside className="flex w-56 shrink-0 flex-col border-r border-line bg-iron-900">
-      <div className="px-4 pb-4 pt-5">
-        <Wordmark />
-      </div>
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
 
+  const navContent = (
+    <>
       <div className="px-3 pb-4">
         <ProjectSwitcher projectId={projectId} projects={projects} />
       </div>
@@ -170,6 +171,7 @@ export function Sidebar({ projectId }: { projectId: string }) {
                 <Link
                   href={href}
                   aria-current={active ? "page" : undefined}
+                  onClick={() => setMobileOpen(false)}
                   className={clsx(
                     "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors duration-150",
                     active
@@ -202,6 +204,62 @@ export function Sidebar({ projectId }: { projectId: string }) {
           </button>
         </div>
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-line bg-iron-900 px-4 md:hidden">
+        <Wordmark />
+        <button
+          type="button"
+          onClick={() => setMobileOpen((v) => !v)}
+          aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
+          aria-expanded={mobileOpen}
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-line text-ink-muted hover:text-ink"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+            {mobileOpen ? (
+              <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round" />
+            ) : (
+              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" strokeLinecap="round" />
+            )}
+          </svg>
+        </button>
+      </div>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-black/30"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 flex w-64 max-w-[80vw] flex-col border-r border-line bg-iron-900 pt-4">
+            <div className="flex items-center justify-between px-4 pb-4">
+              <Wordmark />
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                aria-label="Close navigation"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-muted hover:text-ink"
+              >
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round" />
+                </svg>
+              </button>
+            </div>
+            {navContent}
+          </aside>
+        </div>
+      )}
+
+      <aside className="hidden w-56 shrink-0 flex-col border-r border-line bg-iron-900 md:flex">
+        <div className="px-4 pb-4 pt-5">
+          <Wordmark />
+        </div>
+        {navContent}
+      </aside>
+    </>
   );
 }

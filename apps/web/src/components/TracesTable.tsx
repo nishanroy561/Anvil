@@ -12,8 +12,9 @@ import { Spinner } from "./ui";
 
 const ROW_H = 36;
 
-const GRID =
-  "grid min-w-[780px] grid-cols-[28px_108px_minmax(120px,1.4fr)_84px_minmax(100px,1fr)_76px_92px_76px_70px] items-center gap-x-2.5 px-3";
+const ROW_COLS =
+  "grid-cols-[108px_minmax(120px,1.4fr)_84px_minmax(100px,1fr)_76px_92px_76px_70px]";
+const GRID = `flex min-w-[780px] items-center gap-x-2.5 px-3`;
 
 export function TracesTable({
   traces,
@@ -54,16 +55,18 @@ export function TracesTable({
           checked={allSelected}
           onChange={onToggleAll}
           aria-label={allSelected ? "Clear selection" : "Select all loaded traces"}
-          className="h-3.5 w-3.5 cursor-pointer accent-[#3B76FF]"
+          className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[#3B76FF]"
         />
-        <span>Time</span>
-        <span>Name</span>
-        <span>Status</span>
-        <span>Model</span>
-        <span className="text-right">Duration</span>
-        <span className="text-right">Tokens in/out</span>
-        <span className="text-right">Cost</span>
-        <span className="text-right">Feedback</span>
+        <div className={`grid min-w-0 flex-1 ${ROW_COLS} items-center gap-x-2.5`}>
+          <span>Time</span>
+          <span>Name</span>
+          <span>Status</span>
+          <span>Model</span>
+          <span className="text-right">Duration</span>
+          <span className="text-right">Tokens in/out</span>
+          <span className="text-right">Cost</span>
+          <span className="text-right">Feedback</span>
+        </div>
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -85,12 +88,12 @@ export function TracesTable({
                   checked={isSelected}
                   onChange={() => onToggle(t.id)}
                   aria-label={`Select trace ${t.name}`}
-                  className="h-3.5 w-3.5 cursor-pointer accent-[#3B76FF]"
+                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[#3B76FF]"
                 />
                 <button
                   type="button"
                   onClick={() => router.push(`/traces/${t.id}`)}
-                  className="contents cursor-pointer text-left"
+                  className={`grid min-w-0 flex-1 ${ROW_COLS} cursor-pointer items-center gap-x-2.5 text-left`}
                 >
                   <span
                     className="whitespace-nowrap font-mono text-2xs text-ink-muted"

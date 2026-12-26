@@ -80,11 +80,11 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
   }
 
   return (
-    <main className="flex h-screen flex-col">
+    <main className="flex min-h-screen flex-col lg:h-screen">
       <TopBar projectId={trace.project_id} />
 
       <header className="border-b border-line px-4 py-3">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="min-w-0 truncate font-display text-base font-semibold tracking-tight">
             {trace.name}
           </h1>
@@ -95,7 +95,7 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
           </span>
           <CopyButton value={trace.id} label="Copy trace id" />
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
             <button
               type="button"
               onClick={() => setShowTraceIO((v) => !v)}
@@ -145,11 +145,13 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
 
       <FeedbackPanel events={trace.feedback_events} />
 
-      <div className="flex min-h-0 flex-1">
-        <Waterfall trace={trace} selectedId={selectedId} onSelect={setSelectedId} />
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-[300px] min-w-0 flex-1">
+          <Waterfall trace={trace} selectedId={selectedId} onSelect={setSelectedId} />
+        </div>
 
         <aside
-          className="w-[380px] shrink-0 border-l border-line bg-iron-900"
+          className="w-full shrink-0 border-t border-line bg-iron-900 lg:w-[380px] lg:border-l lg:border-t-0"
           aria-label="Span details"
         >
           {selectedSpan ? (
