@@ -15,4 +15,12 @@
     - Tests: **557 passed, 9 skipped, 0 failed** across all 5 suites (`apps/api` 218, `apps/worker` 215 + 9 skipped, `sdks/python` 76, `examples/demo-rag-app` 9, `sdks/typescript` 39).
     - Lint (`ruff check` with root `ruff.toml`): **188 findings** across 6 Python trees.
     - Dead code: `vulture` **0 findings**; `knip` **15 unused exports/types** (`apps/web`: 9, `sdks/typescript`: 6).
-- **Wiki scaffolded:** Created `AGENTS.md`, `docs/raw/README.md`, and `docs/wiki/` (`index.md`, `log.md`, `architecture/overview.md`, `architecture/refactor-backlog.md`).
+- **Wiki scaffolded (`7ca580e`):** Created `AGENTS.md`, `docs/raw/README.md`, and `docs/wiki/` (`index.md`, `log.md`, `architecture/overview.md`, `architecture/refactor-backlog.md`).
+- **P0–P2 refactor batches executed on `main`:**
+  - `3c8de85` **Batch P0-1:** Resolved all 188 Ruff lint findings across all 6 Python trees (`ruff check` exits 0).
+  - `950bde3` **Batch P0-2:** Removed 15 unused TypeScript exports/types (`knip` and `vulture` exit 0).
+  - `cdf7d0b` **Batch P1-1:** Extracted shared `StreamGroup`, `make_consumer_name()`, and `parse_uuid()` in `apps/worker` (`ingest_consumer.py`, `feedback_consumer.py`, `eval_runner.py`).
+  - `20f7149` **Batch P1-2:** Split alert rules, alert events, and webhook routes out of `monitors.py` into `apps/api/anvil_api/routers/alerts.py`.
+  - `cd0cbdb` **Batch P1-3:** Propagated `[judges]` provider SDK availability via `announce.py` (ADR-0023) → `graders_catalog.py` → `GraderPicker.tsx` (disables unavailable LLM judges with rebuild hint).
+  - `fb015f3` **Batch P1-4:** Fixed responsive overflow in `Waterfall.tsx` and `TracesTable.tsx` (`980px`–`1280px`).
+  - **Batch P2-1:** Updated `Makefile` `test-worker` and `test-demo` to be self-contained via `uv run`.

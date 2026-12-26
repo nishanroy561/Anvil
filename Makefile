@@ -60,7 +60,7 @@ test-api:
 	cd apps/api && python -m pytest -q
 
 test-worker:
-	cd apps/worker && python -m pytest -q
+	cd apps/worker && uv run --with-editable ".[dev,judges]" --with-editable ../api --with-editable ../../sdks/python --with alembic pytest -q
 
 test-sdk-py:
 	cd sdks/python && python -m pytest -q
@@ -69,7 +69,7 @@ test-sdk-ts:
 	cd sdks/typescript && npm test
 
 test-demo:
-	cd examples/demo-rag-app && python -m pytest -q
+	cd examples/demo-rag-app && uv run --with-editable ../../sdks/python --with-editable ".[dev]" pytest -q
 
 test-plugins:          ## needs the example plugin installed to be meaningful
 	pip install -e examples/plugin-example

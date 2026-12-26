@@ -37,42 +37,25 @@
 
 ### P0 — Health Baseline Cleanup (Zero Behavior Change)
 
-- **Batch P0-1: Python Ruff lint sweep (`188` findings → `0`)**
-  - **Scope:** `apps/api`, `apps/worker`, `sdks/python`, `examples/demo-rag-app`, `examples/plugin-example`, `scripts/`.
-  - **Breakdown:** `67 UP045`, `47 I001`, `35 UP017`, `10 UP035`, `7 B904`, `6 UP006`, `6 SIM105`, `2 UP037`, `2 UP015`, `2 UP041`, `2 B007`, `1 SIM117`, `1 B905` (`168` auto-fixable via `ruff check --fix`, `20` manual).
-  - **Verify:** `uvx ruff check ...` exits `0` + all 4 Python test suites pass.
+### P0 — Health Baseline Cleanup (Completed)
 
-- **Batch P0-2: TypeScript dead-code cleanup (`15` `knip` findings → `0`)**
-  - **Sub-batch A (`sdks/typescript`):** Un-export internal constants/helpers (`DEFAULT_BASE_URL`, `MAX_BATCH`, `BACKOFF_BASE_MS` in `src/client.ts`; `newId`, `coerce`, `truncateField` in `src/wire.ts`) while keeping `src/index.ts` exports unchanged.
-  - **Sub-batch B (`apps/web` — requires user heads-up per `CLAUDE.md`):** Remove or un-export `TruncationNotice` (`src/components/JsonView.tsx`), `createProject`/`traceQueryString` (`src/lib/api.ts`), and 6 unused exported types (`UsageMonth`, `TimeBucket`, `GraderSummary`, `EvalRunSummary`, `InconclusiveReason`, `ScoreBucket` in `src/lib/types.ts`).
-  - **Verify:** `make typecheck`, `make deadcode` (`0` findings), `sdks/typescript` `npm test`, `apps/web` `npm run build`.
+- **Batch P0-1 (`3c8de85`): Python Ruff lint sweep (`188` findings → `0`)** — **DONE.**
+- **Batch P0-2 (`950bde3`): TypeScript dead-code cleanup (`15` `knip` findings → `0`)** — **DONE.**
 
 ---
 
-### P1 — Architecture Deepening & Observed UX/DX Fixes
+### P1 — Architecture Deepening & Observed UX/DX Fixes (Completed)
 
-- **Batch P1-1: Extract `StreamGroup` & `parse_uuid` in `apps/worker`**
-  - **Scope:** `anvil_worker/streams.py`, `anvil_worker/derive.py`, `anvil_worker/ingest_consumer.py`, `anvil_worker/feedback_consumer.py`, `anvil_worker/eval_runner.py`.
-  - **Verify:** `apps/worker` full pytest suite (`215+` tests) + `scripts/feature_sweep.py`.
-
-- **Batch P1-2: Split `apps/api/anvil_api/routers/monitors.py` (`420` LOC) along domain seam**
-  - **Scope:** Move alert rules, webhook config, and alert events into `anvil_api/routers/alerts.py` (registered in `main.py`), leaving `monitors.py` focused solely on scheduled monitors and monitor scores/samples.
-  - **Verify:** `apps/api` pytest suite (`218` tests) + `scripts/feature_sweep.py` (`88/88`).
-
-- **Batch P1-3: Propagate LLM judge availability to grader picker**
-  - **Scope:** Extend `apps/worker/anvil_worker/announce.py` (ADR-0023) to report `[judges]` provider SDK availability, expose `available` in `apps/api/anvil_api/services/graders_catalog.py`, and disable unavailable judges with a clear hint in `apps/web/src/components/evals/GraderPicker.tsx` *(requires user heads-up)*.
-  - **Verify:** `apps/api` + `apps/worker` tests + browser check of `/evals/new`.
-
-- **Batch P1-4: Fix responsive overflow in Trace Detail waterfall & Traces table** *(requires user heads-up)*
-  - **Scope:** `apps/web/src/components/Waterfall.tsx` (eliminate right-edge clipping/horizontal scrollbar at `980px`–`1280px` via `min-w-0` and responsive bar scaling) and `apps/web/src/components/TracesTable.tsx` (prevent `TIME` two-line wrap and horizontal overflow at `980px`).
-  - **Verify:** `make typecheck`, `apps/web` `npm run build`, live browser verification at `980px` and `1280x900`.
+- **Batch P1-1 (`cdf7d0b`): Extract `StreamGroup` & `parse_uuid` in `apps/worker`** — **DONE.**
+- **Batch P1-2 (`20f7149`): Split `apps/api/anvil_api/routers/monitors.py` into `monitors.py` + `alerts.py`** — **DONE.**
+- **Batch P1-3 (`cd0cbdb`): Propagate LLM judge availability to grader picker** — **DONE.**
+- **Batch P1-4 (`fb015f3`): Fix responsive overflow in `Waterfall.tsx` and `TracesTable.tsx`** — **DONE.**
 
 ---
 
 ### P2 — Targeted Modularity & Packaging Polish (As-Needed)
 
-- **Batch P2-1: Worker test-runner self-contained dev recipe**
-  - **Scope:** Document/add a clean `make test-worker` / `pyproject.toml` test-dependency recipe so `apps/worker` tests run reliably outside a shared API+SDK virtualenv.
+- **Batch P2-1: Worker test-runner self-contained dev recipe** — **DONE** (updated `Makefile` `test-worker` and `test-demo` to use `uv run` with explicit editable deps).
 - **Batch P2-2: Decompose large Next.js page components (`>400` LOC) when next touched** *(requires user heads-up)*
   - **Candidates:** `monitors/page.tsx` (464), `alerts/page.tsx` (443), `evals/[runId]/page.tsx` (437), `evals/compare/page.tsx` (407), `app/page.tsx` (404). Extract form/table subcomponents only when actively modifying each page.
 - **Batch P2-3: Post-v1 packaging & product decisions (`STATUS.md`)**
