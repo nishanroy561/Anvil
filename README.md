@@ -8,7 +8,7 @@ prompt and model changes with honest statistics, and gate pull requests in CI.
 [![PyPI - anvil-sdk](https://img.shields.io/pypi/v/anvil-sdk?label=PyPI%20anvil-sdk)](https://pypi.org/project/anvil-sdk/)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![Node 20+](https://img.shields.io/badge/node-20%2B-blue)
-[![ECWoC'27](https://img.shields.io/badge/ECWoC'27-Submitted%20%28Under%20Review%29-f59e0b)](https://www.winterofcode.xyz)
+[![ECWoC'27](https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981)](https://www.winterofcode.xyz)
 
 [Quickstart](#quickstart) · [Use on a Real Project](#use-anvil-on-a-real-project) · [Architecture](#architecture) · [Local Development](#local-development) · [Deployment & Ops](#deployment--operations) · [Contributing & ECWoC'27](#contributing--ecwoc27)
 
@@ -341,9 +341,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 
 ## Contributing & ECWoC'27
 
-Anvil has been submitted to **ECWoC'27 (Elite Coders Winter of Code '27)**
-(currently under review). Contributions of all sizes — from bug fixes and docs
-to new graders, SDK integrations, and UI polish — are welcome.
+Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter
+of Code '27)** — contribution period begins **January 16, 2027**. Look for
+issues labeled **`woc-2027`** to get started; contributions of all sizes are
+welcome.
 
 ### How to Contribute
 
