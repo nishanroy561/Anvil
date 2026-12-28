@@ -1,24 +1,38 @@
 # Anvil
 
-**Self-hosted observability and evaluation for LLM features in production.** Trace
-every AI request, turn real user complaints into regression datasets, score
-prompt and model changes with honest statistics, and gate pull requests in CI.
+Self-hosted observability and evaluation for LLM features in production. Trace every AI request, promote real user complaints into regression datasets, score prompt and model changes with honest statistics, and gate pull requests in CI. Built with FastAPI, PostgreSQL 16, Redis Streams, Next.js 14, and kill-safe Python & TypeScript SDKs.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![PyPI - anvil-sdk](https://img.shields.io/pypi/v/anvil-sdk?label=PyPI%20anvil-sdk)](https://pypi.org/project/anvil-sdk/)
-![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
-![Node 20+](https://img.shields.io/badge/node-20%2B-blue)
-[![ECWoC'27](https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981)](https://www.winterofcode.xyz)
+**[5-minute demo](DEMO.md)** · **[Use on a real project](#use-anvil-on-a-real-project)** · **[ECWoC'27 issues](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027)** · **[Contributing guide](CONTRIBUTING.md)**
 
-[Quickstart](#quickstart) · [Use on a Real Project](#use-anvil-on-a-real-project) · [Architecture](#architecture) · [Local Development](#local-development) · [Deployment & Ops](#deployment--operations) · [Contributing & ECWoC'27](#contributing--ecwoc27)
+[![PyPI - anvil-sdk](https://img.shields.io/pypi/v/anvil-sdk?label=PyPI%20anvil-sdk&logo=pypi&logoColor=white&style=flat-square)](https://pypi.org/project/anvil-sdk/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white&style=flat-square)](apps/api/)
+[![Next.js](https://img.shields.io/badge/Next.js-14-000000?logo=nextdotjs&logoColor=white&style=flat-square)](apps/web/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white&style=flat-square)](apps/api/alembic/)
+[![Redis](https://img.shields.io/badge/Redis-7%20Streams-DC382D?logo=redis&logoColor=white&style=flat-square)](apps/worker/)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
+[![ECWoC'27](https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981?style=flat-square)](https://www.winterofcode.xyz)
+[![woc-2027 issues](https://img.shields.io/github/issues/nishanroy561/Anvil/woc-2027?label=woc-2027%20issues&color=7057ff&style=flat-square)](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
+
+> **Participating in ECWoC'27 (kicks off January 16, 2027)!** Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), read [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering wiki](docs/wiki/index.md), and run the entire test suite locally without any LLM API keys (`docker compose up -d postgres redis` + `make test`).
 
 ---
 
-Self-hosted, MIT-licensed, and complete. There is no paid tier, no usage quota,
-and no hosted upsell — `docker compose up` gives you the entire platform
-([ADR-0019](plan/adr/0019-fully-open-source-no-commercial-tiers.md)).
+## Preview
 
-![A trace waterfall with the span detail panel open](docs/screenshots/trace-waterfall.jpg)
+### Trace waterfall & span inspector
+![A trace waterfall with the span detail panel open](./docs/screenshots/trace-waterfall.jpg)
+
+### Traces list & failure inbox
+<table width="100%">
+  <tr>
+    <td width="50%"><img src="./docs/screenshots/traces-list.jpg" alt="Traces list with filters, latency, cost, and feedback badges" /></td>
+    <td width="50%"><img src="./docs/screenshots/failure-inbox.jpg" alt="Failure inbox showing downvoted traces awaiting promotion to datasets" /></td>
+  </tr>
+</table>
+
+### Usage & retention
+![Usage rollups and retention window panel](./docs/screenshots/usage-panel.jpg)
 
 ---
 
@@ -26,22 +40,11 @@ and no hosted upsell — `docker compose up` gives you the entire platform
 
 When you ship an LLM feature, you hit the same three problems in order:
 
-1. **It broke and you cannot see why.** The answer is wrong, but the failure is
-   buried inside a chain — retrieval returned the wrong chunk, the prompt
-   template dropped a variable, or the model ignored context. Standard logs only
-   show the final input and output.
-2. **You changed the prompt and do not know if it helped.** Testing five examples
-   by hand looks better, so you ship — and two weeks later another case
-   silently regresses.
-3. **Your users know about failures you don't.** Someone got a bad answer in
-   production and clicked thumbs-down, and that exact edge case is missing from
-   your eval suite.
+1. **It broke and you cannot see why.** The answer is wrong, but the failure is buried inside a chain — retrieval returned the wrong chunk, the prompt template dropped a variable, or the model ignored context.
+2. **You changed the prompt and do not know if it helped.** Testing five examples by hand looks better, so you ship — and two weeks later another case silently regresses.
+3. **Your users know about failures you don't.** Someone got a bad answer in production and clicked thumbs-down, and that exact edge case is missing from your eval suite.
 
-Anvil closes that loop: **trace → user complaint → dataset → score & compare →
-CI gate**, with your test suite growing directly from observed production
-failures.
-
-## What You Get
+Anvil closes that loop: **trace → user complaint → dataset → score & compare → CI gate**, with your test suite growing directly from observed production failures.
 
 | Capability | What it does |
 |---|---|
@@ -54,26 +57,13 @@ failures.
 | **Live Monitors** | Sample and score live traffic on a cron schedule; alert on drift, cost, or latency via webhooks |
 | **Self-Observability** | Built-in Prometheus metrics, Grafana dashboards, and OpenTelemetry tracing into Tempo |
 
-![The traces list with filters and the feedback column](docs/screenshots/traces-list.jpg)
-
-![The failure inbox](docs/screenshots/failure-inbox.jpg)
-
-### Two Opinions Worth Knowing About
-
-- **It tells you when it cannot tell you anything.** Comparisons return
-  `inconclusive` for fewer than 30 paired items, for confidence intervals
-  straddling zero, and for tautological self-comparisons
-  ([ADR-0008](plan/adr/0008-small-n-statistics.md)).
-- **Silent passes are treated as bugs.** Missing grader config keys are rejected
-  at run creation, `--min-score` targeting an absent grader fails the gate, and
-  fully errored graders report `mean: null` rather than `0`.
+> **Two opinions worth knowing about:** Anvil is MIT-licensed and complete with no paid tiers or usage quotas ([ADR-0019](plan/adr/0019-fully-open-source-no-commercial-tiers.md)), and it refuses to fake confidence — comparisons return `inconclusive` on small *n* (<30) or zero-straddling CIs, missing grader config keys are rejected at run creation, and errored graders report `mean: null` instead of `0`.
 
 ---
 
 ## Quickstart
 
-**Prerequisites:** Docker (Docker Desktop, OrbStack, or Docker Engine with
-Compose v2) and Git.
+**Prerequisites:** Docker (Docker Desktop, OrbStack, or Docker Engine with Compose v2) and Git.
 
 ```bash
 git clone https://github.com/nishanroy561/Anvil.git
@@ -83,55 +73,35 @@ docker compose up -d --build --wait
 docker compose exec api python -m anvil_api.seed
 ```
 
-1. `docker compose up -d --build --wait` starts Postgres, Redis, runs Alembic
-   migrations (`migrate`), and waits until `api`, `worker`, and `web` are all
-   **healthy**.
-2. `anvil_api.seed` prints a demo project ID and an API key (`ak_...`, shown
-   once).
-3. Open **<http://localhost:3000>** and sign in with `demo@anvil.dev` /
-   `demo1234`.
+1. `docker compose up -d --build --wait` starts Postgres and Redis, applies Alembic migrations (`migrate`), and waits until `api`, `worker`, and `web` are **healthy**.
+2. `anvil_api.seed` prints a demo project ID and an API key (`ak_...`, shown once).
+3. Open **<http://localhost:3000>** and sign in with `demo@anvil.dev` / `demo1234`.
 
-Want to see the full workflow in action? Follow **[`DEMO.md`](DEMO.md)** for a
-5-minute walkthrough from a seeded RAG trace to a CI gate.
+Want to see the whole loop in 5 minutes? Follow **[`DEMO.md`](DEMO.md)** from a seeded RAG trace all the way to a CI gate.
 
 ---
 
 ## Use Anvil on a Real Project
 
-Follow these steps to wire your own Python or TypeScript LLM application into
-Anvil.
+### 1. Create a project & API key
 
-### 1. Create a Project & API Key
-
-1. Open **<http://localhost:3000>** (or your deployed Anvil URL) and sign in.
-2. Go to **Settings → API keys** and create a new key (e.g., `production`).
-3. Save the generated `ak_...` key — it is displayed only once.
+Sign in at **<http://localhost:3000>**, open **Settings → API keys**, create a key (e.g. `production`), and copy the `ak_...` secret (shown once).
 
 ### 2. Install the SDK
 
-**Python** (published on [PyPI](https://pypi.org/project/anvil-sdk/)):
-
 ```bash
+# Python (published on PyPI)
 pip install anvil-sdk
-
-# Optional extras:
 pip install "anvil-sdk[langchain]"   # LangChain callback handler
 pip install "anvil-sdk[cli]"         # `anvil` CLI for CI gating
 ```
 
-**TypeScript / Node.js (18+):**
-
-The TypeScript SDK lives in [`sdks/typescript/`](sdks/typescript/) (`@anvil/sdk`,
-currently installed locally from source while npm scope publishing is finalized):
-
 ```bash
+# TypeScript / Node.js 18+ (from local checkout while npm scope is finalized)
 npm install /path/to/Anvil/sdks/typescript
 ```
 
-### 3. Configure & Instrument Your App
-
-Set your environment variables (defaults to `http://localhost:8000` if
-`ANVIL_BASE_URL` is omitted):
+### 3. Configure & instrument your app
 
 ```bash
 export ANVIL_API_KEY="ak_..."
@@ -144,7 +114,6 @@ export ANVIL_BASE_URL="http://localhost:8000"   # or https://anvil.your-domain.c
 import anvil_sdk as anvil
 
 anvil.init(
-    # Reads ANVIL_API_KEY and ANVIL_BASE_URL from env automatically
     redact=lambda text: text.replace("@", "[redacted]") if isinstance(text, str) else text,
 )
 
@@ -155,7 +124,7 @@ def answer(question: str) -> str:
     return call_llm(question, docs)
 ```
 
-**Python (LangChain one-liner):**
+**Python (LangChain callback):**
 
 ```python
 from anvil_sdk.langchain import AnvilCallbackHandler
@@ -181,14 +150,9 @@ await anvil.trace("ask", { input: question }, async (t) => {
 });
 ```
 
-> **Kill-safe by design ([ADR-0013](plan/adr/0013-sdk-never-blocks.md)):**
-> Traces are queued in a bounded in-memory buffer and flushed in the background.
-> If Anvil is down, slow, or unreachable, the SDK drops the oldest queued items,
-> records them in `anvil.stats()`, and never blocks or crashes your application.
+- **Kill-safe by design ([ADR-0013](plan/adr/0013-sdk-never-blocks.md)).** Traces go to a bounded in-memory queue flushed in the background; if Anvil is down or slow, the SDK drops the oldest entries, counts them in `anvil.stats()`, and never blocks or crashes your app.
 
-### 4. Wire End-User Feedback
-
-Return `trace_id` to your frontend and send thumbs-up / thumbs-down votes:
+### 4. Wire end-user feedback
 
 ```python
 anvil.feedback(
@@ -199,32 +163,20 @@ anvil.feedback(
 )
 ```
 
-Feedback is safe to send immediately — if the vote arrives before its trace
-finishes persisting, Anvil's worker defers and retries it until the trace lands,
-then surfaces it in **Failure Inbox** (`/inbox`).
+If a vote arrives before its trace finishes persisting, the worker defers and retries it until the trace lands, then surfaces it in **Failure Inbox** (`/inbox`).
 
-### 5. Enable LLM Judges (Optional)
+### 5. Enable LLM judges (optional)
 
-The 6 deterministic graders (`valid_json`, `contains`, `not_contains`,
-`length_bounds`, `exact_match`, `citation_present`) work out of the box. To
-enable the 4 LLM judges (`accuracy`, `hallucination`, `tone`, `custom`):
+The 6 deterministic graders (`valid_json`, `contains`, `not_contains`, `length_bounds`, `exact_match`, `citation_present`) work out of the box. To enable the 4 LLM judges (`accuracy`, `hallucination`, `tone`, `custom`):
 
 ```bash
-# 1. Add at least one provider key to .env:
-#    ANTHROPIC_API_KEY=... | GOOGLE_API_KEY=... | GROQ_API_KEY=...
-# 2. Rebuild the worker with the [judges] extra:
+# Add ANTHROPIC_API_KEY, GOOGLE_API_KEY, or GROQ_API_KEY to .env, then rebuild the worker:
 WORKER_EXTRAS=[judges,otel] docker compose up -d --build worker
 ```
 
-The worker announces judge SDK availability over Redis
-([ADR-0023](plan/adr/0023-worker-announces-its-grader-registry-over-redis.md));
-the UI automatically disables LLM judges with a hint until the worker is built
-with `[judges]`.
+The worker announces judge SDK availability over Redis ([ADR-0023](plan/adr/0023-worker-announces-its-grader-registry-over-redis.md)); the UI automatically disables judges with a hint until the worker is built with `[judges]`.
 
-### 6. Gate Pull Requests in CI
-
-Promote failed traces into a dataset from the UI, then run evaluations from CI
-using the `anvil` CLI:
+### 6. Gate pull requests in CI
 
 ```bash
 anvil eval run \
@@ -233,8 +185,7 @@ anvil eval run \
   --min-score contains=0.90
 ```
 
-See [`examples/ci-gate/`](examples/ci-gate/) for a complete GitHub Actions
-workflow that fails PRs on score regressions.
+See [`examples/ci-gate/`](examples/ci-gate/) for a complete GitHub Actions workflow.
 
 ---
 
@@ -265,15 +216,9 @@ flowchart LR
   ci --> api
 ```
 
-**Core architectural boundary:** `POST /v1/ingest` pushes batches to Redis
-Streams (`XADD`) and never writes to Postgres on the request path
-([ADR-0002](plan/adr/0002-redis-streams-for-buffer-and-jobs.md)). The worker
-owns all Postgres writes via explicit SQL with tenant and monotonic completion
-guards, pending-entry reclaim on worker crash, and a dead-letter queue after 5
-failed deliveries ([ADR-0003](plan/adr/0003-idempotent-ingestion-guarded-upserts.md),
-[ADR-0014](plan/adr/0014-worker-owns-its-write-sql.md)).
-
-### Repository Map
+- **No DB writes on the ingest path ([ADR-0002](plan/adr/0002-redis-streams-for-buffer-and-jobs.md)).** `POST /v1/ingest` pushes to Redis Streams (`XADD`), absorbing bursts without Postgres contention.
+- **Worker-owned writes ([ADR-0003](plan/adr/0003-idempotent-ingestion-guarded-upserts.md), [ADR-0014](plan/adr/0014-worker-owns-its-write-sql.md)).** `apps/worker` persists via explicit SQL with tenant and monotonic completion guards, pending-entry reclaim, and a DLQ after 5 failed deliveries.
+- **Tenant isolation.** `project_id` always resolves from the credential (session cookie or `ak_...` key), never from a request body; cross-tenant reads return `404`.
 
 | Path | Purpose |
 |---|---|
@@ -287,7 +232,7 @@ failed deliveries ([ADR-0003](plan/adr/0003-idempotent-ingestion-guarded-upserts
 | [`scripts/`](scripts/) | End-to-end acceptance, load-test, and HTTP feature-sweep scripts |
 | [`infra/observability/`](infra/observability/) | Optional Prometheus, Grafana, Tempo, and OTel Collector configs |
 | [`docs/wiki/`](docs/wiki/index.md) | As-built architecture overview, engineering log, and refactor backlog |
-| [`plan/`](plan/) | Subsystem specifications and [24 Architecture Decision Records](plan/adr/README.md) |
+| [`plan/`](plan/) | Subsystem specs and [24 Architecture Decision Records](plan/adr/README.md) |
 
 ---
 
@@ -304,28 +249,22 @@ make worker          # Background worker
 make web             # Next.js dashboard on :3000
 ```
 
-### Verification & Quality Gates
+All automated tests mock LLM calls and run without external API keys:
 
-All automated test suites mock LLM calls and run without external API keys:
-
-```bash
-make typecheck       # tsc --noEmit (apps/web + sdks/typescript)
-make lint            # ruff check across all 6 Python trees
-make deadcode        # knip (JS/TS) + vulture (Python)
-make test            # All 5 test suites (api, worker, sdk-py, sdk-ts, demo)
-make build-web       # Production Next.js build
-
-# Live HTTP breadth check (88 checks against running compose stack)
-uv run --with httpx --with asyncpg python scripts/feature_sweep.py
-```
+| Command | Purpose |
+|---|---|
+| `make typecheck` | Run `tsc --noEmit` across `apps/web` and `sdks/typescript` |
+| `make lint` | Run `ruff check` across all 6 Python trees |
+| `make deadcode` | Run `knip` (JS/TS) and `vulture` (Python) |
+| `make test` | Run all 5 test suites (`api`, `worker`, `sdk-py`, `sdk-ts`, `demo`) |
+| `make build-web` | Build the production Next.js bundle |
+| `uv run --with httpx --with asyncpg python scripts/feature_sweep.py` | Run 88 live HTTP checks against the running Compose stack |
 
 ---
 
 ## Deployment & Operations
 
-For single-host production deployments, use the production Compose overlay (two
-worker replicas, non-root containers, healthchecks, unpublished DB ports,
-mandatory `SECRET_KEY`):
+For single-host production deployments, use the production Compose overlay (two worker replicas, non-root containers, healthchecks, unpublished DB ports, mandatory `SECRET_KEY`):
 
 ```bash
 cp .env.example .env
@@ -334,39 +273,25 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 ```
 
 - **[`DEPLOY.md`](DEPLOY.md)** — Reverse proxy setup, `SECRET_KEY`, `FORWARDED_ALLOW_IPS`, `WEB_API_BASE_URL` build arg, and DB password hardening.
-- **[`OPERATIONS.md`](OPERATIONS.md)** — Postgres & Redis AOF backups/restores, zero-downtime upgrade order, scaling notes, and incident runbooks.
+- **[`OPERATIONS.md`](OPERATIONS.md)** — Postgres & Redis AOF backups/restores, upgrade order, scaling notes, and incident runbooks.
 - **[`RELEASING.md`](RELEASING.md)** — SemVer policy ([ADR-0024](plan/adr/0024-versioning-and-deprecation-policy.md)) and PyPI Trusted Publishing checklist.
 
 ---
 
 ## Contributing & ECWoC'27
 
-Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter
-of Code '27)** — contribution period begins **January 16, 2027**. Look for
-issues labeled **`woc-2027`** to get started; contributions of all sizes are
-welcome.
+Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter of Code '27)** — contribution period begins **January 16, 2027**. Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started; contributions of all sizes are welcome.
 
-### How to Contribute
-
-1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [`docs/wiki/`](docs/wiki/index.md)
-   architecture overview to understand the codebase invariants.
-2. Fork the repository and create a branch from `main`:
-   ```bash
-   git checkout -b feat/your-feature
-   ```
-3. Make your changes cleanly (follow [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md)).
-4. Verify everything passes before opening a PR:
-   ```bash
-   make typecheck && make lint && make deadcode && make test
-   ```
-5. Open a pull request against `main` with a clear description and test evidence.
+1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/wiki/`](docs/wiki/index.md) to understand the codebase invariants.
+2. Fork the repository and branch from `main` (`git checkout -b feat/your-feature`).
+3. Verify `make typecheck && make lint && make deadcode && make test` passes before opening a PR.
 
 ### Great Areas to Contribute
 
-- **Custom Graders & Alert Channels:** Build and test new plugins using [`PLUGINS.md`](PLUGINS.md) and [`examples/plugin-example/`](examples/plugin-example/).
-- **SDK Integrations:** Add lightweight instrumentation adapters (e.g., OpenAI Agents SDK, LlamaIndex, Vercel AI SDK) while preserving non-blocking safety ([ADR-0013](plan/adr/0013-sdk-never-blocks.md)).
-- **Dashboard & Eval UX:** Improve trace filtering, comparison visualizations, or mobile responsiveness in [`apps/web/`](apps/web/).
-- **Benchmarks & Examples:** Expand reproducible ingestion/query benchmarks or add real-world example apps under [`examples/`](examples/).
+- **Custom Graders & Alert Channels:** Build plugins using [`PLUGINS.md`](PLUGINS.md) and [`examples/plugin-example/`](examples/plugin-example/).
+- **SDK Integrations:** Add instrumentation adapters (OpenAI Agents SDK, LlamaIndex, Vercel AI SDK) while keeping non-blocking safety ([ADR-0013](plan/adr/0013-sdk-never-blocks.md)).
+- **Dashboard & Eval UX:** Improve trace filtering, comparison charts, or mobile polish in [`apps/web/`](apps/web/).
+- **Benchmarks & Examples:** Expand ingestion/query benchmarks or add real-world example apps under [`examples/`](examples/).
 
 Maintained by **Nishan Roy** ([@nishanroy561](https://github.com/nishanroy561)).
 
