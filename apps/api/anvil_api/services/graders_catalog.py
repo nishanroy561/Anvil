@@ -4,6 +4,7 @@ worker-announced plugins from Redis (ADR-0023). Plugin configs are not validated
 
 import json
 import logging
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -110,4 +111,11 @@ def validate_grader_config(name: str, config: dict | None) -> str | None:
     except jsonschema.ValidationError as exc:
         where = ".".join(str(p) for p in exc.absolute_path)
         return f"{where}: {exc.message}" if where else exc.message
+    if name == "regex_match":
+        pattern = (config or {}).get("pattern")
+        if isinstance(pattern, str):
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                return f"pattern: invalid regex: {exc}"
     return None
