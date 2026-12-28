@@ -49,6 +49,22 @@ Meaningful contributions go far beyond writing core backend or frontend code:
 | **Plugins & integrations** | Writing custom graders or alert channels ([`PLUGINS.md`](PLUGINS.md)), or SDK adapters ([`sdks/`](sdks/)) |
 | **Core platform & tests** | API endpoints, worker reliability, Postgres/Redis queries, regression tests, and benchmarks |
 
+### Non-code contributions (no code changes required)
+
+If you want to contribute without writing application code, pick a bounded task below and start from the linked file or workflow:
+
+- **Setup & walkthrough verification:** Follow [`DEMO.md`](DEMO.md) and [Section 4](#4-local-setup--your-first-green-run) on Windows, Linux, or macOS (Docker-only is enough) and open a bug report for any missing prerequisite, broken command, or OS difference.
+- **Docs & link review:** Check [`README.md`](README.md), [`DEMO.md`](DEMO.md), [`PLUGINS.md`](PLUGINS.md), [`OPERATIONS.md`](OPERATIONS.md), and [`docs/wiki/`](docs/wiki/index.md) for outdated commands, unclear steps, or broken links.
+- **Error-message clarity:** Review user-facing error messages in [`apps/api/anvil_api/`](apps/api/anvil_api/) or [`sdks/python/anvil_sdk/cli.py`](sdks/python/anvil_sdk/cli.py) and propose clearer wording with actionable next steps.
+- **Bug triage & reproduction:** Pick an open bug on [GitHub Issues](https://github.com/nishanroy561/Anvil/issues), try reproducing it on `main`, and comment with your environment and narrowed steps.
+- **Accessibility & UX testing:** Walk through key dashboard flows in [`apps/web/`](apps/web/) with keyboard-only navigation, browser zoom, or a screen reader. When filing feedback, share the **task you attempted**, **expected vs. actual behavior**, and **browser / OS / assistive technology** if relevant — you are never required to disclose a disability.
+
+**Smallest setup needed:** For typos, broken links, or small doc clarifications, click the **Edit (pencil) icon** directly on GitHub to open a PR without cloning the repo. Docs-only PRs do **not** need to run `make typecheck`, `make lint`, `make deadcode`, or `make test` — just verify formatting and relative links.
+
+**Where to ask questions:** Open a question on [GitHub Issues](https://github.com/nishanroy561/Anvil/issues) or reach out in the ECWoC'27 Discord / WhatsApp group before spending time on a larger change.
+
+**Review standards & credit:** Non-code contributions are reviewed with the same care and respect as code PRs. Contributors are credited through GitHub commit/PR history and release notes; maintainers will never publish personal details beyond what you choose to share on GitHub.
+
 ---
 
 ## 3. Finding an Issue & Writing Actionable Reports
@@ -308,7 +324,7 @@ Every new API feature should include:
 1. Keep PRs small, focused on one issue, and free of unrelated edits.
 2. Fill out [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
    and link the issue (`Closes #<number>`).
-3. Confirm every check passes before requesting review:
+3. Confirm every check passes before requesting review (docs-only PRs can mark code/test checks `N/A` and verify Markdown formatting and links instead):
    - [ ] `make typecheck` passes (`apps/web` + `sdks/typescript`)
    - [ ] `make lint` passes (`ruff` over every Python tree)
    - [ ] `make deadcode` passes (`knip` + `vulture`)

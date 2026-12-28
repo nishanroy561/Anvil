@@ -4,7 +4,7 @@
 
 ## Verification
 
-<!-- Explain what you ran and any limitations; report any skipped or unrelated failures honestly. -->
+<!-- Explain what you ran and any limitations; report any skipped or unrelated failures honestly. Docs-only PRs may mark code/test checks N/A and verify Markdown formatting and links instead. -->
 
 - [ ] `make typecheck` passes (`apps/web` + `sdks/typescript`)
 - [ ] `make lint` passes (`ruff check` across all Python trees)
