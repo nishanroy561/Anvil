@@ -78,9 +78,40 @@ Use the templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/config.y
 
 ## 4. Local Setup — Your First Green Run
 
-**Prerequisites:** Docker (with Compose v2), Python ≥ 3.11, and Node.js ≥ 20.
+### Supported starting point
+
+- **Runtimes & tools:** Python ≥ 3.11, Node.js ≥ 20, Docker with Compose v2, and
+  [`uv`](https://docs.astral.sh/uv/) (used by `make test-worker` and
+  `make test-demo`).
+- **OS note:** Verified on macOS and Linux. On Windows where `make` may be
+  absent, copy the underlying commands from [`Makefile`](Makefile) and run them
+  directly.
+
+You only need the tools for the area you are changing:
+
+| What you are working on | Required tools | Optional / not needed |
+|---|---|---|
+| **Docs / Markdown only** | Git | Docker, Python, Node.js not needed |
+| **Python SDK (`sdks/python/`)** | Python ≥ 3.11 | Docker not needed |
+| **TypeScript SDK (`sdks/typescript/`)** | Node.js ≥ 20 (`npm ci`) | Docker not needed |
+| **Dashboard (`apps/web/`)** | Node.js ≥ 20 (`npm ci`) | Docker needed only for live API data |
+| **API / Worker / Full stack** | Docker Compose v2 + Python ≥ 3.11 + Node.js ≥ 20 | `make up-obs` (Prometheus/Grafana/Tempo) is optional |
+
+### Configuration without secrets
+
+Copy [`.env.example`](.env.example) to `.env` in the **repository root**. All
+local defaults work out of the box with **no external API keys** — automated
+tests mock LLM calls (`FakeListChatModel` / `respx`), and `make seed` creates a
+local-only demo login (`demo@anvil.dev` / `demo1234`).
+
+- Optional variables: `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `GROQ_API_KEY`
+  (only for manual LLM judge runs), and `RETENTION_DAYS` (unset = keep forever).
+- **Never paste `.env` contents, `ak_...` API keys, or provider keys into
+  issues, screenshots, or commits.**
 
 ### Option A — Full stack in Docker (fastest sanity check)
+
+Run from the **repository root**:
 
 ```bash
 git clone https://github.com/nishanroy561/Anvil.git
@@ -90,54 +121,66 @@ docker compose up -d --build --wait
 docker compose exec api python -m anvil_api.seed
 ```
 
-Open **<http://localhost:3000>** and sign in with `demo@anvil.dev` / `demo1234`.
+**How to recognize a successful run:**
+1. `curl -sf http://localhost:8000/healthz` returns `{"db":true,"redis":true}`.
+2. Opening **<http://localhost:3000>** lets you sign in with `demo@anvil.dev` /
+   `demo1234` and view **Demo Project**.
 
 ### Option B — Host-side development (best for coding & tests)
 
-```bash
-# 1. Start only Postgres and Redis in Docker
-make up-svc
+1. **Start backing services** from the **repository root**:
+   ```bash
+   make up-svc
+   ```
+2. **Install Python packages** (in their respective directories):
+   ```bash
+   cd apps/api && pip install -e ".[dev]"
+   cd ../worker && pip install -e ".[dev]"
+   cd ../../sdks/python && pip install -e ".[dev]"
+   cd ../..
+   ```
+3. **Install JS/TS dependencies** using committed lockfiles (`npm ci`):
+   ```bash
+   cd apps/web && npm ci
+   cd ../../sdks/typescript && npm ci
+   cd ../..
+   ```
+4. **Apply migrations and seed demo data** from the **repository root**:
+   ```bash
+   make migrate
+   make seed
+   ```
+5. **Start the processes** in separate terminals from the **repository root**:
+   ```bash
+   make api       # :8000 (uvicorn --reload)
+   make worker    # background worker
+   make web       # :3000 (next dev)
+   ```
 
-# 2. Install Python packages in editable mode
-cd apps/api    && pip install -e ".[dev]"
-cd ../worker   && pip install -e ".[dev]"
-cd ../../sdks/python && pip install -e ".[dev]"
-cd ../..
+### Your first check (smallest relevant command)
 
-# 3. Install JS/TS dependencies
-cd apps/web && npm install
-cd ../../sdks/typescript && npm install
-cd ../..
+All tests build an isolated `anvil_test` database and use Redis DB 15, so
+**dev data is never touched**. Run the smallest check for your change first:
 
-# 4. Run migrations and seed demo data
-make migrate
-make seed
+| Check | Command (from repo root unless noted) | What it verifies |
+|---|---|---|
+| **Fast unit test (API)** | `cd apps/api && pytest tests/test_smoke.py -q` | Single-file API smoke test |
+| **Python SDK unit tests** | `cd sdks/python && pytest -q` | Queue, tracer, wire schema (no Docker needed) |
+| **TypeScript SDK unit tests** | `cd sdks/typescript && npm test` | Vitest suite (no Docker needed) |
+| **Linter (Python)** | `uvx ruff check <path>` (or `make lint`) | Style & imports via root [`ruff.toml`](ruff.toml) |
+| **Typecheck (JS/TS)** | `make typecheck` | `tsc --noEmit` in `apps/web` + `sdks/typescript` |
+| **Dead code** | `make deadcode` | `knip` (JS/TS) + `vulture` (Python) |
+| **Full test suite** | `make test` | All 5 suites (`api`, `worker`, `sdk-py`, `sdk-ts`, `demo`) |
+| **Production web build** | `make build-web` | Next.js production bundle (`apps/web`) |
 
-# 5. Start services in separate terminals
-make api       # :8000 (uvicorn --reload)
-make worker    # background worker
-make web       # :3000 (next dev)
-```
+### Common setup issues
 
-Optional self-observability stack (Prometheus `:9090`, Grafana `:3001`, Tempo,
-OTel Collector): `make up-obs`.
+- **Port already in use (`5432`, `6379`, `8000`, `3000`):** Stop local Postgres/Redis or an older container (`docker compose ps`, `docker compose down`).
+- **Tests report `services unavailable` and skip:** Start Postgres and Redis first with `make up-svc` from the repository root.
+- **LLM judges appear disabled in the Eval UI:** Expected on the default worker image; rebuild with `WORKER_EXTRAS=[judges,otel] docker compose up -d --build worker` only if testing live judges.
 
-### Running checks (100% keyless)
-
-All automated tests mock LLM calls (`FakeListChatModel` / `respx`) and build
-their own `anvil_test` database + Redis DB 15, so **dev data is never touched**
-and **no LLM API keys are needed**:
-
-```bash
-make typecheck   # tsc --noEmit (apps/web + sdks/typescript)
-make lint        # ruff check across all 6 Python trees (root ruff.toml)
-make deadcode    # knip (JS/TS) + vulture (Python)
-make test        # all 5 test suites (api, worker, sdk-py, sdk-ts, demo)
-make build-web   # production Next.js build
-```
-
-> **Note:** `make test-worker` and `make test-demo` use `uv run` with explicit
-> editable dependencies so they work even outside a single shared virtualenv.
+For production reverse-proxy, backup, and incident troubleshooting, see
+[`DEPLOY.md`](DEPLOY.md) and [`OPERATIONS.md`](OPERATIONS.md).
 
 ---
 
