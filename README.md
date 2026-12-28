@@ -1,18 +1,28 @@
-# Anvil
-
-Self-hosted observability and evaluation for LLM features in production. Trace every AI request, promote real user complaints into regression datasets, score prompt and model changes with honest statistics, and gate pull requests in CI. Built with FastAPI, PostgreSQL 16, Redis Streams, Next.js 14, and kill-safe Python & TypeScript SDKs.
-
-**[5-minute demo](DEMO.md)** · **[Use on a real project](#use-anvil-on-a-real-project)** · **[ECWoC'27 issues](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027)** · **[Contributing guide](CONTRIBUTING.md)**
-
-[![PyPI - anvil-sdk](https://img.shields.io/pypi/v/anvil-sdk?label=PyPI%20anvil-sdk&logo=pypi&logoColor=white&style=flat-square)](https://pypi.org/project/anvil-sdk/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white&style=flat-square)](apps/api/)
-[![Next.js](https://img.shields.io/badge/Next.js-14-000000?logo=nextdotjs&logoColor=white&style=flat-square)](apps/web/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white&style=flat-square)](apps/api/alembic/)
-[![Redis](https://img.shields.io/badge/Redis-7%20Streams-DC382D?logo=redis&logoColor=white&style=flat-square)](apps/worker/)
-[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
-[![ECWoC'27](https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981?style=flat-square)](https://www.winterofcode.xyz)
-[![woc-2027 issues](https://img.shields.io/github/issues/nishanroy561/Anvil/woc-2027?label=woc-2027%20issues&color=7057ff&style=flat-square)](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
+<div align="center">
+  <img src="./docs/anvil-icon.svg" alt="Anvil logo" width="120" height="120" />
+  <h1>Anvil</h1>
+  <p>
+    Self-hosted observability and evaluation for LLM features in production.<br />
+    Trace every AI request, promote real user complaints into regression datasets, score prompt and model changes with honest statistics, and gate pull requests in CI.
+  </p>
+  <p>
+    <strong><a href="DEMO.md">5-minute demo</a></strong> ·
+    <strong><a href="#use-anvil-on-a-real-project">Use on a real project</a></strong> ·
+    <strong><a href="https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027">ECWoC'27 issues</a></strong> ·
+    <strong><a href="CONTRIBUTING.md">Contributing guide</a></strong>
+  </p>
+  <p>
+    <a href="https://pypi.org/project/anvil-sdk/"><img src="https://img.shields.io/pypi/v/anvil-sdk?label=PyPI%20anvil-sdk&logo=pypi&logoColor=white&style=flat-square" alt="PyPI - anvil-sdk" /></a>
+    <a href="apps/api/"><img src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white&style=flat-square" alt="FastAPI" /></a>
+    <a href="apps/web/"><img src="https://img.shields.io/badge/Next.js-14-000000?logo=nextdotjs&logoColor=white&style=flat-square" alt="Next.js" /></a>
+    <a href="apps/api/alembic/"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white&style=flat-square" alt="PostgreSQL" /></a>
+    <a href="apps/worker/"><img src="https://img.shields.io/badge/Redis-7%20Streams-DC382D?logo=redis&logoColor=white&style=flat-square" alt="Redis" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License: MIT" /></a>
+    <a href="https://www.winterofcode.xyz"><img src="https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981?style=flat-square" alt="ECWoC'27" /></a>
+    <a href="https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027"><img src="https://img.shields.io/github/issues/nishanroy561/Anvil/woc-2027?label=woc-2027%20issues&color=7057ff&style=flat-square" alt="woc-2027 issues" /></a>
+    <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome" /></a>
+  </p>
+</div>
 
 > **Participating in ECWoC'27 (kicks off January 16, 2027)!** Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), read [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering wiki](docs/wiki/index.md), and run the entire test suite locally without any LLM API keys (`docker compose up -d postgres redis` + `make test`).
 
