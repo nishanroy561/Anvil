@@ -18,3 +18,20 @@ def test_vendored_schema_matches_shared_source_of_truth():
         "anvil_api/trace_schema.json drifted from packages/shared/trace-schema.json — "
         "run: python scripts/sync_schemas.py"
     )
+
+
+def test_regex_match_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    assert "regex_match" in builtin_names()
+    assert validate_grader_config("regex_match", {"pattern": r"ORD-\d+"}) is None
+    assert (
+        validate_grader_config(
+            "regex_match", {"pattern": r"^ok$", "flags": ["ignorecase", "multiline"]}
+        )
+        is None
+    )
+    assert validate_grader_config("regex_match", {}) is not None
+    assert validate_grader_config("regex_match", {"pattern": ""}) is not None
+    assert "invalid regex" in (validate_grader_config("regex_match", {"pattern": "[unclosed"}) or "")
+    assert validate_grader_config("regex_match", {"pattern": "ok", "flags": ["bogus"]}) is not None

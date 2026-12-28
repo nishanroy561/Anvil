@@ -134,6 +134,64 @@ class CitationPresent:
         )
 
 
+_REGEX_FLAGS: dict[str, int] = {
+    "ignorecase": re.IGNORECASE,
+    "multiline": re.MULTILINE,
+    "dotall": re.DOTALL,
+}
+
+
+def _parse_regex_flags(raw: Any) -> tuple[int, list[str]]:
+    if raw is None:
+        return 0, []
+    if isinstance(raw, str):
+        items: list[Any] = [raw]
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise ValueError(f"unsupported flags value {raw!r}: expected list of flag names")
+
+    mask = 0
+    normalized: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ValueError(f"unsupported flag {item!r}: expected one of {sorted(_REGEX_FLAGS)}")
+        key = item.lower()
+        if key not in _REGEX_FLAGS:
+            raise ValueError(f"unsupported flag {item!r}: expected one of {sorted(_REGEX_FLAGS)}")
+        mask |= _REGEX_FLAGS[key]
+        if key not in normalized:
+            normalized.append(key)
+    return mask, normalized
+
+
+class RegexMatch:
+    name = "regex_match"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        pattern = config.get("pattern")
+        if not isinstance(pattern, str) or not pattern:
+            raise ValueError("missing or empty required 'pattern'")
+
+        flag_mask, flag_names = _parse_regex_flags(config.get("flags"))
+        try:
+            compiled = re.compile(pattern, flag_mask)
+        except re.error as exc:
+            raise ValueError(f"invalid regex {pattern!r}: {exc}") from exc
+
+        text = _as_text(output)
+        match = compiled.search(text)
+        matched = match is not None
+        detail: dict[str, Any] = {
+            "pattern": pattern,
+            "flags": flag_names,
+            "matched": matched,
+        }
+        if match is not None:
+            detail["match"] = match.group(0)[:200]
+        return GradeResult(1.0 if matched else 0.0, detail)
+
+
 BUILTINS = (
     ValidJson(),
     Contains(),
@@ -141,4 +199,5 @@ BUILTINS = (
     LengthBounds(),
     ExactMatch(),
     CitationPresent(),
+    RegexMatch(),
 )

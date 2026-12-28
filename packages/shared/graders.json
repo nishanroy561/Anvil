@@ -98,6 +98,34 @@
       }
     },
     {
+      "name": "regex_match",
+      "kind": "deterministic",
+      "description": "Scores 1 when the output matches the given regular expression.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Pattern",
+            "description": "Regular expression to search for in the output."
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["ignorecase", "multiline", "dotall"]
+            },
+            "uniqueItems": true,
+            "title": "Flags",
+            "description": "Optional regex flags (ignorecase, multiline, dotall)."
+          }
+        },
+        "required": ["pattern"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

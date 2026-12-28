@@ -10,6 +10,7 @@ import pytest
 from anvil_worker.graders import (
     GradeContext,
     GradeResult,
+    get_grader,
     load_graders,
     register_grader,
     run_grader,
@@ -149,12 +150,70 @@ def test_citation_absent():
     assert grade("citation_present", "no sources here").score == 0.0
 
 
+# ---- regex_match ------------------------------------------------------------
+
+
+def test_regex_match_finds_pattern_and_records_match():
+    result = grade("regex_match", "Order ORD-12345 confirmed", config={"pattern": r"ORD-\d+"})
+    assert result.score == 1.0
+    assert result.detail["matched"] is True
+    assert result.detail["match"] == "ORD-12345"
+
+
+def test_regex_match_scores_zero_on_empty_or_non_matching_output():
+    assert grade("regex_match", "", config={"pattern": r"ORD-\d+"}).score == 0.0
+    assert grade("regex_match", None, config={"pattern": r"ORD-\d+"}).score == 0.0
+    result = grade("regex_match", "no order id here", config={"pattern": r"ORD-\d+"})
+    assert result.score == 0.0
+    assert result.detail["matched"] is False
+    assert "match" not in result.detail
+
+
+def test_regex_match_respects_ignorecase_multiline_and_dotall_flags():
+    assert grade("regex_match", "Hello World", config={"pattern": r"hello"}).score == 0.0
+    assert (
+        grade("regex_match", "Hello World", config={"pattern": r"hello", "flags": ["ignorecase"]})
+        .score
+        == 1.0
+    )
+    multiline_text = "first line\nSTATUS: ok"
+    assert grade("regex_match", multiline_text, config={"pattern": r"^STATUS:"}).score == 0.0
+    assert (
+        grade(
+            "regex_match",
+            multiline_text,
+            config={"pattern": r"^status:", "flags": ["ignorecase", "multiline"]},
+        ).score
+        == 1.0
+    )
+    assert (
+        grade("regex_match", "a\nb", config={"pattern": r"a.b", "flags": ["dotall"]}).score == 1.0
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_error"),
+    [
+        ({}, "pattern"),
+        ({"pattern": ""}, "pattern"),
+        ({"pattern": 123}, "pattern"),
+        ({"pattern": "[unclosed"}, "invalid regex"),
+        ({"pattern": r"\d+", "flags": ["unknown"]}, "unsupported flag"),
+        ({"pattern": r"\d+", "flags": 42}, "unsupported flags"),
+    ],
+)
+def test_regex_match_invalid_config_is_an_item_level_error(config, expected_error):
+    result, error = asyncio.run(run_grader("regex_match", "ORD-1", GradeContext(), config))
+    assert result is None
+    assert error is not None and expected_error in error
+
+
 # ---- registry & isolation ---------------------------------------------------
 
 
 def test_every_builtin_is_registered_under_its_own_name():
     for grader in DETERMINISTIC:
-        assert grade(grader.name, "x") is not None or True  # name resolves
+        assert get_grader(grader.name) is grader
 
 
 def test_unknown_grader_is_an_item_level_error():
