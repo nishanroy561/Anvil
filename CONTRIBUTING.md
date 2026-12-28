@@ -1,409 +1,284 @@
 # Contributing to Anvil
 
-Thank you for considering a contribution. This document is written from a detailed
-read of the codebase — the conventions and invariants here are things the code already
-enforces, not aspirations. Read this alongside
-[`plan/`](plan/) and [`PLUGINS.md`](PLUGINS.md) before opening a PR.
+Thank you for wanting to contribute to **Anvil**! Whether you are fixing a typo,
+reporting a bug, building a plugin grader, or shipping a core feature for
+**ECWoC'27**, this guide is built to get you from a fresh clone to a clean,
+review-ready pull request without guesswork.
+
+> **New here?** Start with [`DEMO.md`](DEMO.md) to see the product loop in 5
+> minutes, then browse [`docs/wiki/index.md`](docs/wiki/index.md) for the
+> as-built architecture.
 
 ---
 
 ## Table of Contents
 
-1. [Repository layout](#1-repository-layout)
-2. [Getting a dev environment running](#2-getting-a-dev-environment-running)
-3. [Codebase conventions](#3-codebase-conventions)
-4. [Testing rules](#4-testing-rules)
-5. [Adding a new API endpoint](#5-adding-a-new-api-endpoint)
-6. [Adding a database column or table](#6-adding-a-database-column-or-table)
-7. [Writing a grader or plugin](#7-writing-a-grader-or-plugin)
-8. [Worker consumer changes](#8-worker-consumer-changes)
-9. [Frontend changes](#9-frontend-changes)
-10. [SDK changes](#10-sdk-changes)
-11. [Invariants you must not break](#11-invariants-you-must-not-break)
-12. [Pull request checklist](#12-pull-request-checklist)
+1. [Ground Rules & Expectations](#1-ground-rules--expectations)
+2. [Ways to Contribute](#2-ways-to-contribute)
+3. [Finding an Issue & Writing Actionable Reports](#3-finding-an-issue--writing-actionable-reports)
+4. [Local Setup — Your First Green Run](#4-local-setup--your-first-green-run)
+5. [Repository Map & Where to Start Reading](#5-repository-map--where-to-start-reading)
+6. [Making Changes — Conventions & Playbooks](#6-making-changes--conventions--playbooks)
+7. [Invariants You Must Not Break](#7-invariants-you-must-not-break)
+8. [Submitting a Pull Request & Code Review](#8-submitting-a-pull-request--code-review)
 
 ---
 
-## 1. Repository layout
+## 1. Ground Rules & Expectations
 
-```
-apps/api/       FastAPI: ingest, read, auth, evals, monitors, feedback, usage
-apps/worker/    Background consumers: persist, evals, monitors, alerts, retention
-apps/web/       Next.js 14 dashboard
-sdks/python/    anvil-sdk + anvil CLI (anvil eval run)
-sdks/typescript/ @anvil/sdk
-packages/shared/ Canonical wire-format JSON schema (synced into API and worker)
-examples/       demo-rag-app · CI gate · plugin-example
-plan/           Specs (ingestion.md, evaluation.md, …) and 24 ADRs
-scripts/        Load-test and acceptance scripts
-infra/          Prometheus / Grafana / Tempo / OTel Collector configs
-```
-
-`plan/` is not decoration. Before touching any non-trivial piece of logic, read the
-relevant spec file — it records the reasons behind design choices that look wrong until
-you know why they exist.
+- **Be respectful and constructive.** Critique code, ideas, and tradeoffs — never
+  people. Assume good intent when asking or answering questions.
+- **No silent passes or guesswork.** Anvil's core philosophy is honesty about what
+  is verified ([ADR-0008](plan/adr/0008-small-n-statistics.md)). Run the checks
+  before opening a PR and report what you actually tested.
+- **Security vulnerabilities:** Do **not** open a public GitHub issue for
+  security bugs (auth bypass, tenant leakage, secret exposure). Reach out to the
+  maintainer directly via GitHub (`@nishanroy561`) with reproduction details.
 
 ---
 
-## 2. Getting a dev environment running
+## 2. Ways to Contribute
 
-**Prerequisites:** Python ≥ 3.11, Node ≥ 20, Docker with Compose v2.
+Meaningful contributions go far beyond writing core backend or frontend code:
+
+| Area | Examples of high-value contributions |
+|---|---|
+| **Bug reports & triage** | Reproducing edge cases, narrowing down failing queries or UI glitches, verifying fixes |
+| **Documentation & examples** | Improving guides, adding real-world app examples under [`examples/`](examples/), fixing outdated snippets |
+| **UI/UX & accessibility** | Polishing responsive layouts, keyboard navigation, contrast, and empty/error states in [`apps/web/`](apps/web/) |
+| **Plugins & integrations** | Writing custom graders or alert channels ([`PLUGINS.md`](PLUGINS.md)), or SDK adapters ([`sdks/`](sdks/)) |
+| **Core platform & tests** | API endpoints, worker reliability, Postgres/Redis queries, regression tests, and benchmarks |
+
+---
+
+## 3. Finding an Issue & Writing Actionable Reports
+
+### Picking an issue
+
+- Look for issues labeled **`woc-2027`**, **`good first issue`**, or
+  **`help wanted`** on
+  [GitHub Issues](https://github.com/nishanroy561/Anvil/issues).
+- Leave a short comment asking to be assigned before starting work so two
+  contributors don't duplicate effort.
+- If an issue is unclear, ask specific questions in the issue thread before
+  writing code.
+
+### Filing a great issue
+
+Use the templates in [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/config.yml):
+
+- **Bug reports ([`bug_report.yml`](.github/ISSUE_TEMPLATE/bug_report.yml)):**
+  Include exact reproduction steps, expected vs. actual behavior, logs/status
+  codes, and your OS / Docker / Python / Node versions.
+- **Feature requests ([`feature_request.yml`](.github/ISSUE_TEMPLATE/feature_request.yml)):**
+  Describe the problem first, the affected area (`apps/api`, `apps/worker`,
+  `apps/web`, `sdks/*`, `plugins`, `docs`), and your proposed solution.
+
+---
+
+## 4. Local Setup — Your First Green Run
+
+**Prerequisites:** Docker (with Compose v2), Python ≥ 3.11, and Node.js ≥ 20.
+
+### Option A — Full stack in Docker (fastest sanity check)
 
 ```bash
-# 1. Start only the backing services (Postgres + Redis)
-make up-svc           # or: docker compose up -d postgres redis --wait
+git clone https://github.com/nishanroy561/Anvil.git
+cd Anvil
+cp .env.example .env
+docker compose up -d --build --wait
+docker compose exec api python -m anvil_api.seed
+```
 
-# 2. Install each Python package in editable mode
+Open **<http://localhost:3000>** and sign in with `demo@anvil.dev` / `demo1234`.
+
+### Option B — Host-side development (best for coding & tests)
+
+```bash
+# 1. Start only Postgres and Redis in Docker
+make up-svc
+
+# 2. Install Python packages in editable mode
 cd apps/api    && pip install -e ".[dev]"
-cd apps/worker && pip install -e ".[dev]"
-cd sdks/python && pip install -e ".[dev]"
+cd ../worker   && pip install -e ".[dev]"
+cd ../../sdks/python && pip install -e ".[dev]"
+cd ../..
 
-# 3. Install web dependencies
+# 3. Install JS/TS dependencies
 cd apps/web && npm install
+cd ../../sdks/typescript && npm install
+cd ../..
 
 # 4. Run migrations and seed demo data
-make migrate   # alembic upgrade head
-make seed      # prints an API key
+make migrate
+make seed
 
-# 5. Start processes in separate terminals
-make api       # :8000 — uvicorn with --reload
-make worker    # background consumers
-make web       # :3000 — next dev
+# 5. Start services in separate terminals
+make api       # :8000 (uvicorn --reload)
+make worker    # background worker
+make web       # :3000 (next dev)
 ```
 
-All tests build their own `anvil_test` database and use Redis DB 15. **Dev data is
-never touched.** With services down, tests skip with a pointer rather than failing.
+Optional self-observability stack (Prometheus `:9090`, Grafana `:3001`, Tempo,
+OTel Collector): `make up-obs`.
 
-### Observability stack (optional)
+### Running checks (100% keyless)
+
+All automated tests mock LLM calls (`FakeListChatModel` / `respx`) and build
+their own `anvil_test` database + Redis DB 15, so **dev data is never touched**
+and **no LLM API keys are needed**:
 
 ```bash
-make up-obs    # Prometheus :9090 · Grafana :3001 · Tempo · OTel Collector
+make typecheck   # tsc --noEmit (apps/web + sdks/typescript)
+make lint        # ruff check across all 6 Python trees (root ruff.toml)
+make deadcode    # knip (JS/TS) + vulture (Python)
+make test        # all 5 test suites (api, worker, sdk-py, sdk-ts, demo)
+make build-web   # production Next.js build
 ```
 
+> **Note:** `make test-worker` and `make test-demo` use `uv run` with explicit
+> editable dependencies so they work even outside a single shared virtualenv.
+
 ---
 
-## 3. Codebase conventions
+## 5. Repository Map & Where to Start Reading
 
-### Python
-
-- **Line length:** 100 characters (`ruff`, configured in each `pyproject.toml`).
-- **Linter:** `ruff check` — run `make lint` before committing; it covers all Python
-  trees (apps, SDKs, examples, scripts).
-- **Type checker:** `mypy` is a dev dependency. Type annotations are expected on all
-  new public functions.
-- **Async throughout:** the API and worker are fully async. Do not call blocking I/O
-  on the event loop. If a library has no async API, run it in a thread pool.
-- **No cross-package imports:** `apps/api` must not import from `apps/worker` and vice
-  versa (ADR-0014). Shared contracts live in `packages/shared/` and are vendored as
-  JSON files synced by `scripts/sync_schemas.py`.
-- **`get_settings()` is `@lru_cache`:** never mutate the returned object; use
-  `monkeypatch.setenv` / re-importing in tests if you need different values.
-
-### Error responses
-
-Every failure the API produces must go through the error envelope defined in
-[`apps/api/anvil_api/errors.py`](apps/api/anvil_api/errors.py):
-
-```python
-raise HTTPException(404, detail={"code": "not_found", "message": "Dataset not found"})
+```
+apps/api/         FastAPI: auth, ingest, traces, datasets, evals, monitors, alerts, feedback, usage
+apps/worker/      Asyncio worker: Redis Stream consumers, reaper, eval runner, sampler, alerter, retention
+apps/web/         Next.js 14 App Router + Tailwind dashboard
+sdks/python/      anvil-sdk (PyPI) + LangChain callback + `anvil` CLI
+sdks/typescript/  @anvil/sdk TypeScript client & tracer
+packages/shared/  Canonical JSON schemas (synced into API and worker via scripts/sync_schemas.py)
+examples/         demo-rag-app · ci-gate · plugin-example
+docs/wiki/        As-built architecture overview, engineering log, and refactor backlog
+plan/             Subsystem specs and 24 Architecture Decision Records (ADRs)
+scripts/          Acceptance, load-test, schema-sync, and HTTP feature-sweep scripts
+infra/            Prometheus / Grafana / Tempo / OTel Collector configs
 ```
 
-Do not return a bare string or a raw FastAPI 422. The exception handlers in `errors.py`
-reshape every `HTTPException` and `RequestValidationError` into:
+**Best 5 files to read first:**
 
-```json
-{"error": {"code": "...", "message": "..."}}
-```
-
-Extra diagnostic keys (like `errors` on a batch ingest failure) go **inside** `detail`
-alongside `code` and `message` — the envelope carries them through unchanged.
-
-### Rate limiting
-
-All rate limits are fixed-window counters in Redis
-([`apps/api/anvil_api/services/rate_limit.py`](apps/api/anvil_api/services/rate_limit.py)).
-New surfaces that are reachable without authentication or that could drive cost on
-another tenant's behalf need a rate limit. Configure it in `config.py`; document it in
-`.env.example` with a human-readable description.
-
-### Logging
-
-Use `logging.getLogger(__name__)` — never `print`. Every module that does meaningful
-work has its own logger. Log levels: `DEBUG` for per-item trace detail, `INFO` for
-lifecycle events, `WARNING` for recoverable problems, `ERROR` for failures that lose
-data or degrade a user-facing feature.
+1. [`apps/api/anvil_api/errors.py`](apps/api/anvil_api/errors.py) — unified API error envelope.
+2. [`apps/api/anvil_api/routers/ingest.py`](apps/api/anvil_api/routers/ingest.py) — rate limit → validation → backpressure → `XADD` layering.
+3. [`apps/worker/anvil_worker/ingest_consumer.py`](apps/worker/anvil_worker/ingest_consumer.py) — `StreamGroup`, guarded upserts, reclaim, and DLQ.
+4. [`apps/api/anvil_api/services/analysis.py`](apps/api/anvil_api/services/analysis.py) — honest statistical comparison (`inconclusive` rules, ADR-0008).
+5. [`apps/api/tests/conftest.py`](apps/api/tests/conftest.py) — `tenant_factory`, `anvil_test` DB, and Redis DB 15 fixtures.
 
 ---
 
-## 4. Testing rules
+## 6. Making Changes — Conventions & Playbooks
 
-### Run the suite
+### Branching & Commits
 
-```bash
-make test          # all suites: API, worker, Python SDK, TypeScript SDK, demo app
-make test-api      # just the FastAPI suite
-make test-worker   # just the worker suite
-make lint          # ruff over every Python tree
-make typecheck     # tsc --noEmit over the web app
-```
+- Always branch from `main` using a clear prefix: `feat/...`, `fix/...`,
+  `refactor/...`, `docs/...`, `chore/...`.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`,
+  `fix:`, `refactor:`, `docs:`, `chore:`).
 
-### How tests are structured
+### General Python & API Rules
 
-API tests use `httpx.AsyncClient` against the live ASGI app — no mocking of the HTTP
-layer. The `conftest.py` fixtures:
+- **Formatting & lint:** Root [`ruff.toml`](ruff.toml) (`line-length = 100`,
+  `target-version = "py311"`). Run `make lint` before committing.
+- **Async throughout:** Never block the event loop in `apps/api` or
+  `apps/worker`.
+- **No cross-service imports:** `apps/api` must never import `apps/worker` and
+  vice versa ([ADR-0014](plan/adr/0014-worker-owns-its-write-sql.md)). Shared
+  schemas live in `packages/shared/` and sync via
+  [`scripts/sync_schemas.py`](scripts/sync_schemas.py).
+- **Error envelope:** Always raise `HTTPException` with
+  `detail={"code": "...", "message": "..."}` via
+  [`apps/api/anvil_api/errors.py`](apps/api/anvil_api/errors.py).
+- **Rate limiting:** New unauthenticated or cost-driving routes need a Redis
+  fixed-window limit ([`rate_limit.py`](apps/api/anvil_api/services/rate_limit.py))
+  and documentation in `.env.example`.
+- **Logging:** Use `logging.getLogger(__name__)` — never `print`.
 
-- `database` (session-scoped): drops and recreates `anvil_test`, runs Alembic.
-- `clean_state` (per-test, autouse): `TRUNCATE` all tables + `FLUSHDB` on Redis DB 15.
-- `tenant` / `tenant_factory`: creates a full isolated tenant (org → user → project →
-  API key) with a fake peer IP so the per-IP auth rate limit doesn't fire between
-  tenants in the same test.
-- `client` / `client_for_ip`: `AsyncClient` variants for authed/IP-faked requests.
+### Testing Rules
 
-All LLM calls are mocked throughout — **the full suite runs without any API key.**
+Every new API feature should include:
+1. A **happy-path test**.
+2. A **tenancy test** proving another tenant receives `404` (never `403`).
+3. An **error-shape test** verifying `{"error": {"code", "message"}}`.
+4. A **rate-limit test** if the route is rate-limited.
 
-### What every new feature needs
+### Subsystem Playbooks
 
-1. **A happy-path test** covering the normal case end-to-end.
-2. **A tenancy test**: a second tenant cannot read or modify the first tenant's
-   resource. See `test_tenancy.py` for the pattern.
-3. **An error-shape test**: responses carry `{"error": {"code": ..., "message": ...}}`.
-   See `test_error_envelope.py`.
-4. **A rate-limit test** if the endpoint has one (see `test_rate_limit.py`).
-
-Tests that require services are decorated with `@requires_services` (from `conftest.py`)
-so they skip cleanly when Postgres/Redis are not reachable.
-
----
-
-## 5. Adding a new API endpoint
-
-1. Add the route to the appropriate router under
-   [`apps/api/anvil_api/routers/`](apps/api/anvil_api/routers/) — one file per domain.
-2. Add request/response schemas under
-   [`apps/api/anvil_api/schemas/`](apps/api/anvil_api/schemas/).
-3. Register the router in
-   [`apps/api/anvil_api/main.py`](apps/api/anvil_api/main.py) if it is a new file.
-4. If the endpoint writes to Postgres, use `get_session` from `db.py` as a dependency
-   and commit inside the route or service; never leave an uncommitted session.
-5. If the endpoint writes to Redis, obtain the client via `get_redis()` and handle
-   `RedisError` — the queue being unavailable must return 503, not 500.
-6. Authorization: project-scoped endpoints resolve ownership through the caller's org
-   (`current_caller` or `current_api_key_context`). There is no shortcut that skips the
-   tenant check; if you find yourself writing a query without a `project_id` filter,
-   stop and re-read the tenancy model.
-
----
-
-## 6. Adding a database column or table
-
-1. **Add the model** in the appropriate file under
-   [`apps/api/anvil_api/models/`](apps/api/anvil_api/models/):
-   - `core.py` — org, user, project, API key, usage
-   - `tracing.py` — trace, span, feedback
-   - `evaluation.py` — dataset, dataset item, eval run, eval result
-   - `monitoring.py` — monitor, monitor score
-2. **Generate a migration:**
-   ```bash
-   cd apps/api
-   python -m alembic revision --autogenerate -m "describe the change"
-   ```
-3. **Review the generated migration** — autogenerate misses things (column ordering,
-   server defaults, index types). Read the diff before committing it.
-4. **Verify** `alembic upgrade head` on a clean database: `make clean && make up-svc && make migrate`.
-5. **Update the worker's `tables.py`** if the worker queries the new table directly via
-   Core expressions rather than the ORM.
-
-### Index conventions
-
-- All primary keys are `UUID`, client-generated (traces use client IDs as idempotency
-  keys).
-- Foreign keys that will be filtered on heavily carry a `btree` index.
-- `traces.search_text` uses a GIN trigram index — add a similar index if you add a
-  free-text searchable column.
-- Keyset pagination fields (usually `created_at` + `id`) carry a composite index.
+- **Adding an API endpoint:** Add the route under
+  [`apps/api/anvil_api/routers/`](apps/api/anvil_api/routers/) (note: monitors
+  live in `monitors.py`, alert rules/events/webhooks live in `alerts.py`), add
+  Pydantic schemas under [`schemas/`](apps/api/anvil_api/schemas/), register new
+  routers in [`main.py`](apps/api/anvil_api/main.py), resolve project ownership
+  via `owned_project()` in [`deps.py`](apps/api/anvil_api/deps.py), and return
+  `503` if Redis is unavailable.
+- **Changing the DB schema:** Update models in
+  [`apps/api/anvil_api/models/`](apps/api/anvil_api/models/), generate a **new**
+  Alembic migration (`cd apps/api && python -m alembic revision --autogenerate -m "..."`),
+  never edit `0001_initial_schema.py`, verify on a clean DB (`make clean && make up-svc && make migrate`),
+  and update [`apps/worker/anvil_worker/tables.py`](apps/worker/anvil_worker/tables.py)
+  if the worker queries the table.
+- **Writing a grader or plugin:** Follow [`PLUGINS.md`](PLUGINS.md). Built-in
+  graders live in [`apps/worker/anvil_worker/graders/`](apps/worker/anvil_worker/graders/);
+  update [`packages/shared/graders.json`](packages/shared/graders.json) and run
+  `scripts/sync_schemas.py` to sync API and worker catalogs.
+- **Modifying worker consumers:** Use `StreamGroup` from
+  [`apps/worker/anvil_worker/streams.py`](apps/worker/anvil_worker/streams.py),
+  `transaction()` from [`db.py`](apps/worker/anvil_worker/db.py), and
+  implement `stop()` for graceful `SIGINT`/`SIGTERM` draining.
+- **Modifying the frontend (`apps/web/`):** Use the same-origin `/api` proxy
+  (never hard-code `localhost:8000`), keep components focused under
+  `src/components/`, ensure `min-w-0` / responsive layouts on both `1440x900`
+  and `390x844`, and verify `make typecheck`, `make deadcode`, and
+  `make build-web`.
+- **Modifying SDKs (`sdks/`):** Preserve the prime directive — **never block or
+  crash the host app** ([ADR-0013](plan/adr/0013-sdk-never-blocks.md)). If
+  `redact` raises, drop the payload rather than shipping un-scrubbed data.
 
 ---
 
-## 7. Writing a grader or plugin
-
-See [`PLUGINS.md`](PLUGINS.md) for the full contract. The short version:
-
-- Implement the `Grader` protocol (duck-typed, no import from `anvil_worker`).
-- Register via Python entry point `anvil.graders`.
-- Scores are always `0.0–1.0`.
-- Populate `tokens_in` / `tokens_out` on LLM-backed graders so run cost is accurate.
-- Set `compares_expected = True` if you score against `context.expected_output` — this
-  enables Anvil's tautology detection (ADR-0018).
-- Do not swallow errors silently. Raise — Anvil catches it, records an item-level
-  grader error, and keeps the run going. A silent `1.0` is worse than an error.
-- Built-in graders live in
-  [`apps/worker/anvil_worker/graders/`](apps/worker/anvil_worker/graders/). Adding a
-  new built-in means adding an entry to
-  [`graders_catalog.json`](apps/worker/anvil_worker/graders_catalog.json) and syncing
-  it into the API copy via `scripts/sync_schemas.py`.
-
----
-
-## 8. Worker consumer changes
-
-The worker runs as a set of concurrent `asyncio` tasks (see
-[`apps/worker/anvil_worker/main.py`](apps/worker/anvil_worker/main.py)). Each task
-class follows the same pattern:
-
-```python
-class MyConsumer:
-    def stop(self) -> None:
-        self._running = False
-
-    async def run(self) -> None:
-        while self._running:
-            await self._tick()
-            await asyncio.sleep(POLL_S)
-```
-
-`stop()` is called by the SIGTERM handler so in-flight work finishes and is acked
-before the process exits. **Do not skip the `stop()` method** — a consumer that
-ignores the signal leaves pending messages for the reclaim path, which is noisier than
-a clean shutdown.
-
-### Delivery and idempotency
-
-All stream consumers use consumer groups with explicit `XACK`. A message that errors
-without ack is redelivered on the next `xautoclaim`. After 5 deliveries, it goes to
-the dead-letter queue. Write every handler so that re-delivering the same message is
-harmless — usually by using `INSERT ... ON CONFLICT DO UPDATE` (guarded upsert).
-
-### Database access in the worker
-
-Use the `transaction()` async context manager from
-[`apps/worker/anvil_worker/db.py`](apps/worker/anvil_worker/db.py) — it gives you a
-`Connection` and commits on clean exit, rolls back on exception. The worker uses SQLAlchemy
-Core (not ORM) for its write path; table definitions live in
-[`apps/worker/anvil_worker/tables.py`](apps/worker/anvil_worker/tables.py).
-
----
-
-## 9. Frontend changes
-
-The web app is Next.js 14 (App Router) + TypeScript + Tailwind CSS.
-
-```bash
-cd apps/web
-npm install
-npm run dev       # hot-reload dev server on :3000
-npx tsc --noEmit  # type check (also: make typecheck)
-npm run build     # verify production build
-```
-
-All API calls go through the same-origin `/api` proxy configured in
-[`next.config.mjs`](apps/web/next.config.mjs). **Do not hard-code `localhost:8000`**
-anywhere in the frontend — the proxy target is baked in at build time as
-`WEB_API_BASE_URL`, and changing it requires a rebuild.
-
-Key component locations:
-
-| What | File |
-|------|------|
-| Trace waterfall | `src/components/Waterfall.tsx` |
-| Span detail panel | `src/components/SpanDetail.tsx` |
-| Eval run comparison UI | `src/components/evals/` |
-| Sidebar navigation | `src/components/Sidebar.tsx` |
-| Auth middleware | `src/middleware.ts` |
-
-Components use Tailwind utility classes directly. Keep components focused: if a
-component needs its own data-fetching, it should be a Server Component or use SWR.
-
----
-
-## 10. SDK changes
-
-Both SDKs share the same prime directive: **the SDK never blocks or crashes the host
-app** (ADR-0013). This is not a comment — it is a load-bearing invariant enforced by
-the test suite and tested by killing Anvil mid-request.
-
-### Python SDK (`sdks/python/`)
-
-- `_client.py` — `AnvilClient`: bounded `queue.Queue`, background flush thread,
-  drop-on-overflow with counter.
-- `_tracer.py` — `contextvars`-based trace/span context managers + `@observe` decorator.
-- `_wire.py` — `Trace` / `Span` dataclasses; field truncation at `MAX_FIELD_BYTES`.
-- `langchain.py` — `AnvilCallbackHandler` for LangChain chains.
-- `cli.py` — `anvil eval run` CI gate; exit codes are the contract for CI workflows.
-
-Rules:
-- All exceptions in the SDK **must** be caught before they reach the caller. Use
-  `except Exception` at the queue boundary and `except Exception` again in the flush
-  thread. The `init()` function itself wraps in try/except.
-- A `redact` hook that raises causes the object to be **dropped, never shipped
-  un-scrubbed** — verify this if you touch the flush path.
-- Wire format changes require updating `packages/shared/trace-schema.json` and running
-  `scripts/sync_schemas.py` to propagate to the API and worker.
-
-### TypeScript SDK (`sdks/typescript/`)
-
-Same architecture: `client.ts` owns the queue and flush loop; `tracer.ts` uses
-`AsyncLocalStorage` for span context; `wire.ts` is the serialization layer.
-
-```bash
-cd sdks/typescript
-npm install
-npm test
-npm run build
-```
-
----
-
-## 11. Invariants you must not break
-
-These are things the test suite explicitly verifies. A PR that breaks any of them will
-not land.
+## 7. Invariants You Must Not Break
 
 | Invariant | Where it lives | Why |
-|-----------|---------------|-----|
-| Wrong password and unknown email return byte-identical 401 bodies | `test_auth.py` | No user enumeration |
-| Every error response has shape `{"error": {"code", "message"}}` | `test_error_envelope.py` | Consistent client parsing |
-| A tenant cannot read or modify another tenant's data | `test_tenancy.py` | Multi-tenancy |
-| Ingest never writes to Postgres on the request path | `test_ingest.py` + architecture | Burst absorption |
-| Dataset items copy their payloads; `source_trace_id` is SET NULL on trace delete | `test_datasets.py` | Datasets outlive retention |
-| `item_ids` in an eval run is a snapshot frozen at start | `eval_runner.py` | Reproducible comparison |
-| `updated_at` on `eval_runs` is the only heartbeat/crash-recovery signal | `eval_runner.py` | No separate lease table |
+|---|---|---|
+| Wrong password & unknown email return byte-identical `401` | `test_auth.py` | No user enumeration |
+| Every error response uses `{"error": {"code", "message"}}` | `test_error_envelope.py` | Consistent client parsing |
+| Cross-tenant reads/writes return `404`, never `403` | `test_tenancy.py` | Tenant isolation |
+| Ingest never writes to Postgres on the request path | `test_ingest.py` | Burst absorption ([ADR-0002](plan/adr/0002-redis-streams-for-buffer-and-jobs.md)) |
+| Dataset items copy payloads; `source_trace_id` is `SET NULL` | `test_datasets.py` | Datasets outlive retention |
+| Eval `item_ids` snapshot is frozen at run start | `eval_runner.py` | Reproducible comparisons |
+| `updated_at` on `eval_runs` is the heartbeat/reclaim signal | `eval_runner.py` | No separate lease table |
 | Usage rollups are monotonic (`GREATEST`) | `retention.py` | Survive retention recompute |
-| Comparison returns `inconclusive` for n < 30 or CI straddling zero | `test_analysis.py` | No false confidence |
-| SDK swallows all exceptions before the caller sees them | `sdks/python/tests/` | Prime directive |
-| A grader error is item-level, never run-level | `graders/__init__.py` | Silent pass prevention |
+| Comparison returns `inconclusive` for *n* < 30 or zero-straddling CI | `test_analysis.py` | No false confidence |
+| SDKs swallow all internal exceptions before caller sees them | `sdks/python/tests/` | Host app safety |
+| Grader errors are item-level (`null` mean if all error), never `0` | `graders/__init__.py` | Honest scoring |
+| Accepted ADRs in [`plan/adr/`](plan/adr/README.md) are immutable | `plan/adr/` | Supersede with a new ADR |
+
+> **Protected paths:** Changes to workflows, initial migration `0001`, `auth.py`,
+> `deps.py`, `streams.py`, `packages/shared/`, Docker Compose files, and
+> `plan/adr/` require maintainer review per
+> [`.github/CODEOWNERS`](.github/CODEOWNERS).
 
 ---
 
-## 12. Pull request checklist
+## 8. Submitting a Pull Request & Code Review
 
-- [ ] `make lint` passes (ruff over every Python tree)
-- [ ] `make typecheck` passes (tsc --noEmit)
-- [ ] `make deadcode` passes (`knip` + `vulture`)
-- [ ] `make test` passes (all suites, with services running)
-- [ ] Changes to protected paths in `.github/CODEOWNERS` are explicitly called out in the PR description
-- [ ] New endpoint: tenancy test added
-- [ ] New endpoint: error-shape test added
-- [ ] New endpoint with rate limit: rate-limit test added
-- [ ] New database column: Alembic migration included and reviewed
-- [ ] New database column: `worker/tables.py` updated if worker queries it
-- [ ] Wire format change: `packages/shared/trace-schema.json` updated + `sync_schemas.py` run
-- [ ] New grader (built-in): entry in `graders_catalog.json` + API copy synced
-- [ ] ADR written or cited if the change makes a load-bearing design decision
-- [ ] `.env.example` updated if a new config key is introduced
+1. Keep PRs small, focused on one issue, and free of unrelated edits.
+2. Fill out [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
+   and link the issue (`Closes #<number>`).
+3. Confirm every check passes before requesting review:
+   - [ ] `make typecheck` passes (`apps/web` + `sdks/typescript`)
+   - [ ] `make lint` passes (`ruff` over every Python tree)
+   - [ ] `make deadcode` passes (`knip` + `vulture`)
+   - [ ] `make test` passes (all 5 suites)
+   - [ ] `make build-web` passes (if touching `apps/web/`)
+   - [ ] New endpoint: tenancy (`404`), error-shape, and rate-limit tests added
+   - [ ] Schema/wire change: new Alembic migration / `scripts/sync_schemas.py` run
+   - [ ] Any protected-path changes ([`.github/CODEOWNERS`](.github/CODEOWNERS)) called out
 
----
+### What to expect in review
 
-## Where to start
+Reviews focus on correctness, architectural invariants, test evidence, and clean
+diff scope. If a maintainer asks for changes, push follow-up commits to your PR
+branch and reply on the thread when ready for another look.
 
-Good first areas if you are reading the code for the first time:
-
-1. **`apps/api/anvil_api/errors.py`** — The error envelope. Small, self-contained, and
-   explains the philosophy of the whole API surface.
-2. **`apps/api/anvil_api/routers/ingest.py`** — The ingestion path. Shows the layering
-   of rate limiting → validation → backpressure in order.
-3. **`apps/worker/anvil_worker/ingest_consumer.py`** — The persistence path. The
-   guarded-upsert pattern, reclaim, and DLQ are all here.
-4. **`apps/api/anvil_api/services/analysis.py`** — The comparison logic. Pure functions,
-   well-commented, shows the statistical conservatism baked in by ADR-0008.
-5. **`apps/api/tests/conftest.py`** — The test fixtures. Understanding this makes
-   reading any test file straightforward.
+Thank you for helping make **Anvil** better!
