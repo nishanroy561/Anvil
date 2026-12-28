@@ -33,6 +33,7 @@ export function CreateMonitorForm({
     listGraders().then(setAvailable).catch(() => setAvailable([]));
   }, []);
 
+  const unavailableJudges = available.filter((g) => g.available === false);
   const judges = picked.filter((n) => available.find((g) => g.name === n)?.kind === "judge");
 
   return (
@@ -100,33 +101,55 @@ export function CreateMonitorForm({
         </label>
       </div>
 
-      <fieldset className="mt-3">
+      <fieldset className="mt-3 min-w-0">
         <legend className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
           Graders
         </legend>
         <div className="mt-1.5 flex flex-wrap gap-2">
-          {available.map((g) => (
-            <button
-              key={g.name}
-              type="button"
-              aria-pressed={picked.includes(g.name)}
-              title={g.description}
-              onClick={() =>
-                setPicked((p) =>
-                  p.includes(g.name) ? p.filter((x) => x !== g.name) : [...p, g.name],
-                )
-              }
-              className={`rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors duration-150 ${
-                picked.includes(g.name)
-                  ? "border-ember bg-ember/10 text-ember"
-                  : "border-line text-ink-muted hover:text-ink"
-              }`}
-            >
-              {g.name}
-              {g.kind === "judge" && <span className="ml-1 text-ink-faint">judge</span>}
-            </button>
-          ))}
+          {available.map((g) => {
+            const unavailable = g.available === false;
+            const active = !unavailable && picked.includes(g.name);
+            return (
+              <button
+                key={g.name}
+                type="button"
+                disabled={unavailable}
+                aria-pressed={active}
+                title={
+                  unavailable
+                    ? (g.unavailable_reason ?? "worker extra required")
+                    : g.description
+                }
+                onClick={() => {
+                  if (unavailable) return;
+                  setPicked((p) =>
+                    p.includes(g.name) ? p.filter((x) => x !== g.name) : [...p, g.name],
+                  );
+                }}
+                className={`max-w-full rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors duration-150 ${
+                  unavailable
+                    ? "cursor-not-allowed border-line/60 bg-iron-900/50 text-ink-faint opacity-60"
+                    : active
+                      ? "border-ember bg-ember/10 text-ember"
+                      : "border-line text-ink-muted hover:text-ink"
+                }`}
+              >
+                {g.name}
+                {g.kind === "judge" && (
+                  <span className="ml-1 text-ink-faint">
+                    {unavailable ? "worker extra required" : "judge"}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
+        {unavailableJudges.length > 0 && (
+          <p className="mt-1.5 break-words font-mono text-2xs leading-relaxed text-ink-faint">
+            {unavailableJudges[0].unavailable_reason ??
+              "LLM judges require the worker [judges] extra."}
+          </p>
+        )}
         <p className="mt-1.5 text-2xs leading-relaxed text-ink-muted">
           Live traffic has no reference answer, so graders that compare against an expected
           output (<code className="font-mono">exact_match</code>,{" "}
