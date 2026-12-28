@@ -9,7 +9,8 @@
     <strong><a href="DEMO.md">5-minute demo</a></strong> ·
     <strong><a href="#use-anvil-on-a-real-project">Use on a real project</a></strong> ·
     <strong><a href="https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027">ECWoC'27 issues</a></strong> ·
-    <strong><a href="CONTRIBUTING.md">Contributing guide</a></strong>
+    <strong><a href="CONTRIBUTING.md">Contributing guide</a></strong> ·
+    <strong><a href="https://discord.gg/H3UG2Uv9C">Join Discord</a></strong>
   </p>
   <p>
     <a href="https://pypi.org/project/anvil-sdk/"><img src="https://img.shields.io/pypi/v/anvil-sdk?label=PyPI%20anvil-sdk&logo=pypi&logoColor=white&style=flat-square" alt="PyPI - anvil-sdk" /></a>
@@ -21,6 +22,7 @@
     <a href="https://www.winterofcode.xyz"><img src="https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981?style=flat-square" alt="ECWoC'27" /></a>
     <a href="https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027"><img src="https://img.shields.io/github/issues/nishanroy561/Anvil/woc-2027?label=woc-2027%20issues&color=7057ff&style=flat-square" alt="woc-2027 issues" /></a>
     <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome" /></a>
+    <a href="https://discord.gg/H3UG2Uv9C"><img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?logo=discord&logoColor=white&style=flat-square" alt="Discord" /></a>
   </p>
 </div>
 
@@ -290,11 +292,12 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 
 ## Contributing & ECWoC'27
 
-Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter of Code '27)** — contribution period begins **January 16, 2027**. Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started; contributions of all sizes are welcome.
+Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter of Code '27)** — contribution period begins **January 16, 2027**. Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started, and join the [Anvil Discord](https://discord.gg/H3UG2Uv9C) for questions and discussion; contributions of all sizes are welcome.
 
 1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/wiki/`](docs/wiki/index.md) to understand the codebase invariants.
-2. Fork the repository and branch from `main` (`git checkout -b feat/your-feature`).
-3. Verify `make typecheck && make lint && make deadcode && make test` passes before opening a PR.
+2. **Comment on the issue and wait to be assigned** before starting work so contributors don't duplicate effort.
+3. Fork the repository and branch from `main` (`git checkout -b feat/your-feature`).
+4. Verify `make typecheck && make lint && make deadcode && make test` passes before opening a PR.
 
 ### Great Areas to Contribute
 

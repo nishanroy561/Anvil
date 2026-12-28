@@ -61,7 +61,7 @@ If you want to contribute without writing application code, pick a bounded task 
 
 **Smallest setup needed:** For typos, broken links, or small doc clarifications, click the **Edit (pencil) icon** directly on GitHub to open a PR without cloning the repo. Docs-only PRs do **not** need to run `make typecheck`, `make lint`, `make deadcode`, or `make test` — just verify formatting and relative links.
 
-**Where to ask questions:** Open a question on [GitHub Issues](https://github.com/nishanroy561/Anvil/issues) or reach out in the ECWoC'27 Discord / WhatsApp group before spending time on a larger change.
+**Where to ask questions:** Open a question on [GitHub Issues](https://github.com/nishanroy561/Anvil/issues), join the [Anvil Discord](https://discord.gg/H3UG2Uv9C), or reach out in the ECWoC'27 Discord / WhatsApp group before spending time on a larger change.
 
 **Review standards & credit:** Non-code contributions are reviewed with the same care and respect as code PRs. Contributors are credited through GitHub commit/PR history and release notes; maintainers will never publish personal details beyond what you choose to share on GitHub.
 
@@ -71,11 +71,11 @@ If you want to contribute without writing application code, pick a bounded task 
 
 ### Picking an issue
 
+> **Rule — Get assigned first:** Comment on the issue and wait to be assigned before writing code or opening a PR so contributors don't duplicate effort.
+
 - Look for issues labeled **`woc-2027`**, **`good first issue`**, or
   **`help wanted`** on
   [GitHub Issues](https://github.com/nishanroy561/Anvil/issues).
-- Leave a short comment asking to be assigned before starting work so two
-  contributors don't duplicate effort.
 - If an issue is unclear, ask specific questions in the issue thread before
   writing code.
 

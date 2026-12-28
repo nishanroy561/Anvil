@@ -6,6 +6,7 @@
 
 <!-- Explain what you ran and any limitations; report any skipped or unrelated failures honestly. Docs-only PRs may mark code/test checks N/A and verify Markdown formatting and links instead. -->
 
+- [ ] I commented on the linked issue and was assigned before opening this PR
 - [ ] `make typecheck` passes (`apps/web` + `sdks/typescript`)
 - [ ] `make lint` passes (`ruff check` across all Python trees)
 - [ ] `make deadcode` passes (`knip` + `vulture`)
