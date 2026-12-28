@@ -7,25 +7,43 @@ body:
     id: summary
     attributes:
       label: What happened?
-      description: A clear, concise description of the bug.
+      description: One problem per issue. Paste short errors as text rather than screenshots.
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: Exact commands, API calls, or UI steps to reproduce the issue.
+      description: Smallest reproducible example, commands, API calls, or UI steps.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
       label: Expected vs. actual behavior
+      description: State what you expected (and why) alongside what actually happened.
     validations:
       required: true
   - type: input
     id: environment
     attributes:
       label: Environment
-      description: OS, Docker/Compose version, Python/Node version, or commit SHA.
-      placeholder: "macOS / Ubuntu 24.04, Docker Compose v2, Python 3.11"
+      description: OS, Docker/Compose version, Python/Node version, and commit SHA or release tag.
+      placeholder: "macOS / Ubuntu 24.04, Docker Compose v2, Python 3.11, commit abc1234"
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues for duplicates.
+          required: true
+        - label: I removed all API keys, tokens, `.env` secrets, and personal data.
+          required: true
+        - label: This report covers a single, focused problem.
+          required: true

@@ -21,13 +21,20 @@ body:
     id: problem
     attributes:
       label: Problem
-      description: What problem does this solve?
+      description: Start with the problem you are trying to solve rather than insisting on one implementation.
     validations:
       required: true
   - type: textarea
     id: solution
     attributes:
-      label: Proposed solution
-      description: How should this work?
-    validations:
-      required: true
+      label: Proposed direction
+      description: Optional ideas, expected workflow, or acceptance criteria.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched open and closed issues for duplicates.
+          required: true
+        - label: I removed all secrets and personal data.
+          required: true
