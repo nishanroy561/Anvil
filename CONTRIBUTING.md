@@ -336,8 +336,30 @@ Every new API feature should include:
 
 ### What to expect in review
 
-Reviews focus on correctness, architectural invariants, test evidence, and clean
-diff scope. If a maintainer asks for changes, push follow-up commits to your PR
-branch and reply on the thread when ready for another look.
+- **Scope and behavior first:** Maintainers check whether the PR solves the scoped
+  problem and fits Anvil's invariants before line-level polish. If an approach
+  cannot be accepted, we will say so early rather than asking you to polish
+  work that won't land.
+- **Requirements vs. suggestions:** Blocking concerns will be labeled clearly
+  with the reason (for example, a bug consequence or broken invariant). Optional
+  improvements will be marked as optional/nitpicks, and automated checks
+  (`ruff`, `tsc`, `knip`, `vulture`) handle mechanical style rules.
+- **Coherent review rounds:** Feedback is grouped into coherent rounds;
+  reviewers examine tests and behavior directly (a passing build is evidence,
+  not proof).
+- **Sustainable expectations:** Maintainers review on a best-effort schedule
+  without fixed SLA guarantees. If your PR has not received a review after
+  **5–7 days**, leave a polite follow-up comment on the PR thread. PRs inactive
+  for **14+ days** after changes are requested may be closed with thanks so
+  another contributor can pick up the issue.
+
+#### Review checklist (used by maintainers on every PR and issue)
+
+- [ ] The change solves a supported, scoped problem.
+- [ ] Important behavior, edge cases, and Anvil invariants are checked.
+- [ ] Blocking concerns include reasons.
+- [ ] Suggestions are distinguishable from requirements.
+- [ ] Documentation changes match the implementation.
+- [ ] The author knows the next step.
 
 Thank you for helping make **Anvil** better!
