@@ -4,10 +4,9 @@ Anvil is a self-hosted, MIT-licensed LLM observability and evaluation platform (
 
 ## Reading Order
 
-1. `docs/wiki/index.md` — current architecture overview, refactor backlog, and recent log.
-2. `STATUS.md` — session handoff, verified state, and open product decisions.
-3. `plan.md` — phase order, acceptance criteria, and edge-case checklist.
-4. `plan/adr/README.md` — 23 Architecture Decision Records (settled decisions; do not relitigate Accepted ADRs).
+1. `docs/wiki/index.md` — current architecture overview, refactor backlog, and engineering log.
+2. `plan/adr/README.md` — 24 Architecture Decision Records (settled decisions; do not relitigate Accepted ADRs).
+3. `CONTRIBUTING.md` — dev environment, conventions, and PR checklist.
 
 ## Repository Map
 

@@ -34,7 +34,7 @@ sdks/python/    anvil-sdk + anvil CLI (anvil eval run)
 sdks/typescript/ @anvil/sdk
 packages/shared/ Canonical wire-format JSON schema (synced into API and worker)
 examples/       demo-rag-app · CI gate · plugin-example
-plan/           Specs (ingestion.md, evaluation.md, …) and 23 ADRs
+plan/           Specs (ingestion.md, evaluation.md, …) and 24 ADRs
 scripts/        Load-test and acceptance scripts
 infra/          Prometheus / Grafana / Tempo / OTel Collector configs
 ```
@@ -378,7 +378,9 @@ not land.
 
 - [ ] `make lint` passes (ruff over every Python tree)
 - [ ] `make typecheck` passes (tsc --noEmit)
+- [ ] `make deadcode` passes (`knip` + `vulture`)
 - [ ] `make test` passes (all suites, with services running)
+- [ ] Changes to protected paths in `.github/CODEOWNERS` are explicitly called out in the PR description
 - [ ] New endpoint: tenancy test added
 - [ ] New endpoint: error-shape test added
 - [ ] New endpoint with rate limit: rate-limit test added

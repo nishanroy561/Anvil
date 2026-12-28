@@ -15,6 +15,4 @@ Internal technical reference for the Anvil codebase as built on `main`.
 - [DEPLOY.md](../../DEPLOY.md) — production single-host deployment guide.
 - [OPERATIONS.md](../../OPERATIONS.md) — backup/restore, upgrade, scaling, and incident runbooks.
 - [RELEASING.md](../../RELEASING.md) — release checklists for platform and SDKs.
-- [STATUS.md](../../STATUS.md) — v1 completion history and open product decisions.
-- [plan.md](../../plan.md) — 12-phase build spine and edge-case checklist.
 - [plan/adr/README.md](../../plan/adr/README.md) — 24 Architecture Decision Records.

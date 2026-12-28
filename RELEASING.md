@@ -32,7 +32,7 @@ Pushing a `sdk-py-v*` tag triggers [`.github/workflows/publish-sdk.yml`](.github
 
 ## TypeScript SDK status
 
-`sdks/typescript/package.json` currently declares `@anvil/sdk`, which belongs to another publisher on npm (see [`STATUS.md`](STATUS.md)). Automated npm publishing (`sdk-ts-vX.Y.Z`) stays disabled until an owned npm scope is chosen and updated across `sdks/typescript/package.json`, the READMEs, and onboarding snippets.
+`sdks/typescript/package.json` currently declares `@anvil/sdk`, which belongs to another publisher on npm. Automated npm publishing (`sdk-ts-vX.Y.Z`) stays disabled until an owned npm scope is chosen and updated across `sdks/typescript/package.json`, the READMEs, and onboarding snippets.
 
 ## Platform release checklist
 

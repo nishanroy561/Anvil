@@ -55,4 +55,4 @@
 
 - **Batch P2-1: Worker test-runner self-contained dev recipe** — **DONE** (updated `Makefile` `test-worker` and `test-demo` to use `uv run` with explicit editable deps).
 - **Batch P2-2: Decompose large Next.js page components (`>400` LOC)** — **DONE** (extracted `MonitorCard`, `CreateMonitorForm`, `WebhookPanel`, `CreateRuleForm`, `EventRow`, `RunResults`, `CompareAgainst`, `CompareTable`, `ItemDiff`, and `HeroWaterfall`).
-- **Batch P2-3: Post-v1 packaging & product docs (`STATUS.md`)** — **DOCS DONE** (added [ADR-0024](../../../plan/adr/0024-versioning-and-deprecation-policy.md), [RELEASING.md](../../../RELEASING.md), and [OPERATIONS.md](../../../OPERATIONS.md)). Remaining user-owned decisions: choose an owned npm scope for `sdks/typescript` and settle hosted showcase demo vs. ADR-0019.
+- **Batch P2-3: Post-v1 packaging & product docs** — **DOCS DONE** (added [ADR-0024](../../../plan/adr/0024-versioning-and-deprecation-policy.md), [RELEASING.md](../../../RELEASING.md), and [OPERATIONS.md](../../../OPERATIONS.md)). Remaining user-owned decisions: choose an owned npm scope for `sdks/typescript` and settle hosted showcase demo vs. ADR-0019.

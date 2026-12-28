@@ -1,0 +1,14 @@
+# Protected boundaries and release-critical paths require maintainer review.
+/.github/workflows/ @nishanroy561
+/apps/api/alembic/versions/0001_initial_schema.py @nishanroy561
+/apps/api/anvil_api/auth.py @nishanroy561
+/apps/api/anvil_api/deps.py @nishanroy561
+/apps/api/anvil_api/streams.py @nishanroy561
+/apps/worker/anvil_worker/streams.py @nishanroy561
+/packages/shared/ @nishanroy561
+/apps/api/anvil_api/trace_schema.json @nishanroy561
+/apps/api/anvil_api/graders_catalog.json @nishanroy561
+/apps/worker/anvil_worker/graders_catalog.json @nishanroy561
+/docker-compose.yml @nishanroy561
+/docker-compose.prod.yml @nishanroy561
+/plan/adr/ @nishanroy561

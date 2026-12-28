@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a bug in Anvil (API, worker, dashboard, or SDKs)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear, concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands, API calls, or UI steps to reproduce the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Docker/Compose version, Python/Node version, or commit SHA.
+      placeholder: "macOS / Ubuntu 24.04, Docker Compose v2, Python 3.11"

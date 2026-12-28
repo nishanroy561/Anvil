@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Contributing Guide
+    url: https://github.com/nishanroy561/Anvil/blob/main/CONTRIBUTING.md
+    about: Read the repo conventions, invariants, and local test setup before opening a PR.
+  - name: 5-Minute Walkthrough
+    url: https://github.com/nishanroy561/Anvil/blob/main/DEMO.md
+    about: Run Anvil end-to-end locally with Docker Compose.
