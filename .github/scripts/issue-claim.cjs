@@ -90,12 +90,13 @@ async function handleComment({ github, context, core }) {
     return;
   }
 
+  const contributingUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md`;
   await github.rest.issues.createComment({
     ...params,
     body: [
       `Assigned to @${author.login}!`,
       "",
-      `- Read [CONTRIBUTING.md](CONTRIBUTING.md) before starting.`,
+      `- Read [CONTRIBUTING.md](${contributingUrl}) before starting.`,
       `- Comment \`/unclaim\` anytime if you need to step back (idle claims with no open PR auto-release after ${STALE_DAYS} days).`,
       `- Join the [Anvil Discord](${DISCORD_URL}) for quick help, review pings, and ECWoC'27 updates.`,
     ].join("\n"),
