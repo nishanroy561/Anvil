@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:cf": "node scripts/build-cf-landing.mjs",
+    "deploy:cf": "npm run build:cf && npx wrangler deploy",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "deadcode": "knip"
