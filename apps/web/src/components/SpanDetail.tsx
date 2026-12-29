@@ -59,10 +59,53 @@ function Chunks({ output }: { output: unknown }) {
   );
 }
 
+function buildCurlSnippet(span: Span): string {
+  const trace = {
+    id: span.trace_id,
+    name: span.name,
+    status: span.status,
+    started_at: span.started_at,
+    ...(span.ended_at !== null ? { ended_at: span.ended_at } : {}),
+    spans: [
+      {
+        id: span.id,
+        ...(span.parent_span_id !== null
+          ? { parent_span_id: span.parent_span_id }
+          : {}),
+        name: span.name,
+        type: span.type,
+        status: span.status,
+        input: span.input,
+        output: span.output,
+        ...(span.attributes !== null ? { attributes: span.attributes } : {}),
+        tokens_in: span.tokens_in,
+        tokens_out: span.tokens_out,
+        error: span.error,
+        started_at: span.started_at,
+        ended_at: span.ended_at,
+      },
+    ],
+  };
+
+  const payload = JSON.stringify({ traces: [trace] });
+  const shellPayload = payload.replace(/'/g, "'\\''");
+  const baseUrl =
+    typeof window !== "undefined" ? `${window.location.origin}/api` : "https://your-anvil-host/api";
+
+  return [
+    "curl '" + baseUrl + "/v1/ingest/traces' \\",
+    "  --header 'Authorization: Bearer ak_YOUR_API_KEY' \\",
+    "  --header 'Content-Type: application/json' \\",
+    "  --data-raw '" + shellPayload + "'"
+  ].join("\n");
+}
+
 export function SpanDetail({ span }: { span: Span }) {
   const attrs = span.attributes ?? {};
   const template = typeof attrs.template === "string" ? attrs.template : null;
   const restAttrs = Object.fromEntries(Object.entries(attrs).filter(([k]) => k !== "template"));
+  const spanJson = JSON.stringify(span, null, 2);
+  const curlSnippet = buildCurlSnippet(span);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
@@ -81,6 +124,12 @@ export function SpanDetail({ span }: { span: Span }) {
           <span>·</span>
           <span title={span.id}>{shortId(span.id)}</span>
           <CopyButton value={span.id} label="Copy span id" />
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2">
+          <CopyButton value={span.trace_id} label="Copy trace ID" />
+          <CopyButton value={spanJson} label="Copy span JSON" />
+          <CopyButton value={curlSnippet} label="Copy reproducible cURL" />
         </div>
       </div>
 

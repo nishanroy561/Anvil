@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -24,22 +24,67 @@ export function Spinner({ className }: { className?: string }) {
   );
 }
 
+async function copyText(value: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall back to the temporary textarea below.
+  }
+
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+
+  let copied = false;
+
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    document.body.removeChild(textarea);
+  }
+
+  return copied;
+}
+
 export function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    const copied = await copyText(value);
+    setStatus(copied ? "copied" : "failed");
+
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+
+    timeoutRef.current = setTimeout(() => {
+      setStatus("idle");
+    }, 1500);
+  };
+
   return (
     <button
       type="button"
       className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1 font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
       aria-label={label}
       title={label}
-      onClick={() => {
-        navigator.clipboard.writeText(value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1200);
-        });
-      }}
+      onClick={handleCopy}
     >
-      {copied ? "copied" : "copy"}
+      <span aria-live="polite">
+        {status === "copied" ? "copied" : status === "failed" ? "failed" : "copy"}
+      </span>
     </button>
   );
 }
