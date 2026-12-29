@@ -26,14 +26,16 @@ review-ready pull request without guesswork.
 
 ## 1. Ground Rules & Expectations
 
-- **Be respectful and constructive.** Critique code, ideas, and tradeoffs — never
-  people. Assume good intent when asking or answering questions.
+- **Be respectful and constructive.** Follow our
+  [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): critique code, ideas, and
+  tradeoffs — never people. Assume good intent when asking or answering
+  questions.
 - **No silent passes or guesswork.** Anvil's core philosophy is honesty about what
   is verified ([ADR-0008](plan/adr/0008-small-n-statistics.md)). Run the checks
   before opening a PR and report what you actually tested.
 - **Security vulnerabilities:** Do **not** open a public GitHub issue for
-  security bugs (auth bypass, tenant leakage, secret exposure). Reach out to the
-  maintainer directly via GitHub (`@nishanroy561`) with reproduction details.
+  security bugs (auth bypass, tenant leakage, secret exposure). Follow
+  [`SECURITY.md`](SECURITY.md) to report privately.
 
 ---
 
@@ -324,7 +326,9 @@ Every new API feature should include:
 
 ## 8. Submitting a Pull Request & Code Review
 
-1. Keep PRs small, focused on one issue, and free of unrelated edits.
+1. Open pull requests targeting `main`. Keep PRs small, focused on one issue,
+   and free of unrelated edits (discuss large architectural or UI changes in an
+   issue before implementing).
 2. Fill out [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
    and link the issue (`Closes #<number>`).
 3. Confirm every check passes before requesting review (docs-only PRs can mark code/test checks `N/A` and verify Markdown formatting and links instead):
