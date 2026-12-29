@@ -71,7 +71,10 @@ If you want to contribute without writing application code, pick a bounded task 
 
 ### Picking an issue
 
-> **Rule — Get assigned first:** Comment on the issue and wait to be assigned before writing code or opening a PR so contributors don't duplicate effort.
+> **Rule — Get assigned first:** Comment **`/claim`** on an unassigned issue to
+> auto-assign yourself before writing code or opening a PR (limit: **2** open
+> assigned issues at a time; comment **`/unclaim`** anytime to release, and idle
+> claims with no open PR auto-release after **7 days**).
 
 - Look for issues labeled **`woc-2027`**, **`good first issue`**, or
   **`help wanted`** on

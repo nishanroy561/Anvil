@@ -295,7 +295,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter of Code '27)** — contribution period begins **January 16, 2027**. Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started, and join the [Anvil Discord](https://discord.gg/H3UG2Uv9C) for questions and discussion; contributions of all sizes are welcome.
 
 1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/wiki/`](docs/wiki/index.md) to understand the codebase invariants.
-2. **Comment on the issue and wait to be assigned** before starting work so contributors don't duplicate effort.
+2. **Comment `/claim` on an unassigned issue** to auto-assign yourself (max **2** open issues at a time; comment `/unclaim` anytime to release).
 3. Fork the repository and branch from `main` (`git checkout -b feat/your-feature`).
 4. Verify `make typecheck && make lint && make deadcode && make test` passes before opening a PR.
 
