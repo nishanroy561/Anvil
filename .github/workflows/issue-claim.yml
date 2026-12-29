@@ -23,7 +23,11 @@ jobs:
         contains(github.event.comment.body, '/claim') ||
         contains(github.event.comment.body, '/unclaim') ||
         contains(github.event.comment.body, '/Claim') ||
-        contains(github.event.comment.body, '/Unclaim')
+        contains(github.event.comment.body, '/Unclaim') ||
+        contains(github.event.comment.body, '/assign') ||
+        contains(github.event.comment.body, '/unassign') ||
+        contains(github.event.comment.body, '/Assign') ||
+        contains(github.event.comment.body, '/Unassign')
       )
     runs-on: ubuntu-latest
     timeout-minutes: 3

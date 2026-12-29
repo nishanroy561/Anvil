@@ -2,8 +2,8 @@ const MAX_OPEN_CLAIMS = 2;
 const STALE_DAYS = 7;
 const DISCORD_URL = "https://discord.gg/H3UG2Uv9C";
 
-const CLAIM_CMD = /^\s*\/claim\b/im;
-const UNCLAIM_CMD = /^\s*\/unclaim\b/im;
+const CLAIM_CMD = /^\s*\/(?:claim|assign)\b/im;
+const UNCLAIM_CMD = /^\s*\/(?:unclaim|unassign)\b/im;
 const MAINTAINER_ROLES = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 async function handleComment({ github, context, core }) {
@@ -98,7 +98,7 @@ async function handleComment({ github, context, core }) {
       "",
       `- Read [CONTRIBUTING.md](${contributingUrl}) before starting.`,
       `- Comment \`/unclaim\` anytime if you need to step back (idle claims with no open PR auto-release after ${STALE_DAYS} days).`,
-      `- Join the [Anvil Discord](${DISCORD_URL}) for quick help, review pings, and ECWoC'27 updates.`,
+      `- Join the [Anvil Discord](${DISCORD_URL}) for quick help, review pings, and SWoC Season 7 / ECWoC'27 updates.`,
     ].join("\n"),
   });
 }

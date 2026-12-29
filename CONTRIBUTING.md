@@ -2,8 +2,8 @@
 
 Thank you for wanting to contribute to **Anvil**! Whether you are fixing a typo,
 reporting a bug, building a plugin grader, or shipping a core feature for
-**ECWoC'27**, this guide is built to get you from a fresh clone to a clean,
-review-ready pull request without guesswork.
+**SWoC Season 7** or **ECWoC'27**, this guide is built to get you from a fresh
+clone to a clean, review-ready pull request without guesswork.
 
 > **New here?** Start with [`DEMO.md`](DEMO.md) to see the product loop in 5
 > minutes, then browse [`docs/wiki/index.md`](docs/wiki/index.md) for the
@@ -73,13 +73,14 @@ If you want to contribute without writing application code, pick a bounded task 
 
 ### Picking an issue
 
-> **Rule — Get assigned first:** Comment **`/claim`** on an unassigned issue to
-> auto-assign yourself before writing code or opening a PR (limit: **2** open
-> assigned issues at a time; comment **`/unclaim`** anytime to release, and idle
-> claims with no open PR auto-release after **7 days**).
+> **Rule — Get assigned first:** Comment **`/claim`** (or **`/assign`**) on an
+> unassigned issue to auto-assign yourself before writing code or opening a PR
+> (limit: **2** open assigned issues at a time; comment **`/unclaim`** or
+> **`/unassign`** anytime to release, and idle claims with no open PR
+> auto-release after **7 days**).
 
-- Look for issues labeled **`woc-2027`**, **`good first issue`**, or
-  **`help wanted`** on
+- Look for issues labeled **`swoc-7`**, **`woc-2027`**, **`good first issue`**,
+  or **`help wanted`** on
   [GitHub Issues](https://github.com/nishanroy561/Anvil/issues).
 - If an issue is unclear, ask specific questions in the issue thread before
   writing code.

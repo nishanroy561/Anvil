@@ -20,13 +20,14 @@
     <a href="apps/worker/"><img src="https://img.shields.io/badge/Redis-7%20Streams-DC382D?logo=redis&logoColor=white&style=flat-square" alt="Redis" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License: MIT" /></a>
     <a href="https://www.winterofcode.xyz"><img src="https://img.shields.io/badge/ECWoC'27-Participating%20Project-10b981?style=flat-square" alt="ECWoC'27" /></a>
+    <a href="https://www.swoc.in"><img src="https://img.shields.io/badge/SWoC-Season%207-2563EB?style=flat-square" alt="SWoC Season 7" /></a>
     <a href="https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027"><img src="https://img.shields.io/github/issues/nishanroy561/Anvil/woc-2027?label=woc-2027%20issues&color=7057ff&style=flat-square" alt="woc-2027 issues" /></a>
     <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome" /></a>
     <a href="https://discord.gg/H3UG2Uv9C"><img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?logo=discord&logoColor=white&style=flat-square" alt="Discord" /></a>
   </p>
 </div>
 
-> **Participating in ECWoC'27 (kicks off January 16, 2027)!** Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), read [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering wiki](docs/wiki/index.md), and run the entire test suite locally without any LLM API keys (`docker compose up -d postgres redis` + `make test`).
+> **Participating in SWoC Season 7 & ECWoC'27!** Look for issues labeled [`swoc-7`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Aswoc-7) or [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), read [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering wiki](docs/wiki/index.md), and run the entire test suite locally without any LLM API keys (`docker compose up -d postgres redis` + `make test`).
 
 ---
 
@@ -290,12 +291,12 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 
 ---
 
-## Contributing & ECWoC'27
+## Contributing — SWoC Season 7 & ECWoC'27
 
-Anvil is a participating open-source project in **ECWoC'27 (Elite Coders Winter of Code '27)** — contribution period begins **January 16, 2027**. Look for issues labeled [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started, and join the [Anvil Discord](https://discord.gg/H3UG2Uv9C) for questions and discussion; contributions of all sizes are welcome.
+Anvil is a participating open-source project in **SWoC Season 7 (Social Winter of Code)** and **ECWoC'27 (Elite Coders Winter of Code '27)**. Look for issues labeled [`swoc-7`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Aswoc-7) or [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started, and join the [Anvil Discord](https://discord.gg/H3UG2Uv9C) for questions and discussion; contributions of all sizes are welcome.
 
 1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/wiki/`](docs/wiki/index.md) to understand the codebase invariants.
-2. **Comment `/claim` on an unassigned issue** to auto-assign yourself (max **2** open issues at a time; comment `/unclaim` anytime to release).
+2. **Comment `/claim` (or `/assign`) on an unassigned issue** to auto-assign yourself (max **2** open issues at a time; comment `/unclaim` or `/unassign` anytime to release).
 3. Fork the repository and branch from `main` (`git checkout -b feat/your-feature`).
 4. Verify `make typecheck && make lint && make deadcode && make test` passes before opening a PR.
 
