@@ -85,6 +85,7 @@ lint:                  ## every Python tree, not just apps/ — the SDK, the
 	cd sdks/python && python -m ruff check .
 	cd examples/demo-rag-app && python -m ruff check .
 	cd examples/plugin-example && python -m ruff check .
+	cd examples/fastapi-minimal && python -m ruff check .
 	python -m ruff check scripts
 
 typecheck:
