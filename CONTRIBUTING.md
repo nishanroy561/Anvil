@@ -135,8 +135,10 @@ local-only demo login (`demo@anvil.dev` / `demo1234`).
 Run from the **repository root**:
 
 ```bash
-git clone https://github.com/nishanroy561/Anvil.git
+# 1. Fork https://github.com/nishanroy561/Anvil/fork on GitHub, then clone your fork:
+git clone https://github.com/<your-username>/Anvil.git
 cd Anvil
+git remote add upstream https://github.com/nishanroy561/Anvil.git
 cp .env.example .env
 docker compose up -d --build --wait
 docker compose exec api python -m anvil_api.seed
@@ -235,8 +237,15 @@ infra/            Prometheus / Grafana / Tempo / OTel Collector configs
 
 ### Branching & Commits
 
-- Always branch from `main` using a clear prefix: `feat/...`, `fix/...`,
-  `refactor/...`, `docs/...`, `chore/...`.
+- Always branch from `upstream/main` using a clear prefix: `feat/...`, `fix/...`,
+  `refactor/...`, `docs/...`, `chore/...`, then push to your fork (`origin`) and
+  open a PR targeting `nishanroy561/Anvil:main`:
+  ```bash
+  git fetch upstream
+  git checkout -b feat/your-change upstream/main
+  # ... make changes and commit ...
+  git push -u origin feat/your-change
+  ```
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`,
   `fix:`, `refactor:`, `docs:`, `chore:`).
 
