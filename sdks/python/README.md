@@ -112,3 +112,14 @@ pip install -e .[dev] && python -m pytest -q
 Keyless: LLM calls use LangChain's fake models and the transport is mocked with
 respx. Emitted payloads are validated against `packages/shared/trace-schema.json`,
 the same schema the ingest endpoint enforces.
+
+### Follow project traces
+
+Run `anvil traces tail --project <id> --status error --model <model> --interval 2`.
+Only the project is required. The CLI prints the most recent page, then polls
+every two seconds by default and prints each new trace ID once. Press Ctrl+C to stop.
+
+Trace reads require the dashboard session, unlike eval commands. Set
+`ANVIL_SESSION` privately to the value of your `anvil_session` cookie and use
+only your trusted Anvil instance (`ANVIL_BASE_URL`, default `http://localhost:8000`).
+Use HTTPS outside localhost. Unset the variable when finished.
