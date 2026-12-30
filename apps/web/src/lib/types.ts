@@ -177,7 +177,13 @@ export interface EvalRun {
   dataset_id: string;
   name: string;
   status: EvalRunStatus;
-  target_config: { mode: string; model?: string | null; prompt?: string | null } | null;
+  target_config: {
+    mode: string;
+    model?: string | null;
+    prompt?: string | null;
+    temperature?: number | null;
+    max_tokens?: number | null;
+  } | null;
   grader_config: { graders: { name: string; config: Record<string, unknown> }[] } | null;
   progress: number;
   total: number;
