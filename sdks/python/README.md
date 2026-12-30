@@ -27,6 +27,42 @@ from anvil_sdk.langchain import AnvilCallbackHandler
 chain.invoke(question, config={"callbacks": [AnvilCallbackHandler()]})
 ```
 
+## OpenAI Python client
+
+`openai` is an optional dependency — install it separately (`pip install openai`)
+and wrap your synchronous `OpenAI` client instance:
+
+```python
+import os
+
+import anvil_sdk as anvil
+from anvil_sdk.openai import wrap_openai
+from openai import OpenAI
+
+anvil.init(
+    api_key=os.environ["ANVIL_API_KEY"],
+    base_url=os.environ.get("ANVIL_BASE_URL", "http://localhost:8000"),
+)
+
+client = wrap_openai(OpenAI(api_key=os.environ["OPENAI_API_KEY"]))
+
+response = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+```
+
+- Captures model (preferring `response.model` over the requested `model`),
+  input messages, output text, and available `prompt_tokens` /
+  `completion_tokens` usage.
+- Instruments only the supplied client instance (never patches `OpenAI`
+  globally). Repeated `wrap_openai(client)` calls are safe and idempotent.
+- Supports synchronous, non-streaming `chat.completions.create(...)`.
+  Streaming calls (`stream=True`) and standard async clients (`AsyncOpenAI`)
+  are outside the initial scope and pass through uninstrumented.
+- Configure `redact` on `anvil.init(...)` to scrub sensitive messages before
+  traces leave your process.
+
 ## The guarantee
 
 **This SDK never blocks or crashes your app** ([ADR-0013](../../plan/adr/0013-sdk-never-blocks-host.md)).
