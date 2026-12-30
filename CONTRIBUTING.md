@@ -79,7 +79,7 @@ If you want to contribute without writing application code, pick a bounded task 
 > **`/unassign`** anytime to release, and idle claims with no open PR
 > auto-release after **7 days**).
 
-- Look for issues labeled **`swoc-7`**, **`woc-2027`**, **`good first issue`**,
+- Look for issues labeled **`SWoC27`**, **`woc-2027`**, **`good first issue`**,
   or **`help wanted`** on
   [GitHub Issues](https://github.com/nishanroy561/Anvil/issues).
 - If an issue is unclear, ask specific questions in the issue thread before

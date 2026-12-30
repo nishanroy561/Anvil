@@ -27,7 +27,7 @@
   </p>
 </div>
 
-> **Participating in SWoC Season 7 & ECWoC'27!** Look for issues labeled [`swoc-7`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Aswoc-7) or [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), read [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering wiki](docs/wiki/index.md), and run the entire test suite locally without any LLM API keys (`docker compose up -d postgres redis` + `make test`).
+> **Participating in SWoC Season 7 & ECWoC'27!** Look for issues labeled [`SWoC27`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3ASWoC27) or [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027), read [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering wiki](docs/wiki/index.md), and run the entire test suite locally without any LLM API keys (`docker compose up -d postgres redis` + `make test`).
 
 ---
 
@@ -293,7 +293,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 
 ## Contributing — SWoC Season 7 & ECWoC'27
 
-Anvil is a participating open-source project in **SWoC Season 7 (Social Winter of Code)** and **ECWoC'27 (Elite Coders Winter of Code '27)**. Look for issues labeled [`swoc-7`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Aswoc-7) or [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started, and join the [Anvil Discord](https://discord.gg/H3UG2Uv9C) for questions and discussion; contributions of all sizes are welcome.
+Anvil is a participating open-source project in **SWoC Season 7 (Social Winter of Code)** and **ECWoC'27 (Elite Coders Winter of Code '27)**. Look for issues labeled [`SWoC27`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3ASWoC27) or [`woc-2027`](https://github.com/nishanroy561/Anvil/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027) to get started, and join the [Anvil Discord](https://discord.gg/H3UG2Uv9C) for questions and discussion; contributions of all sizes are welcome.
 
 1. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/wiki/`](docs/wiki/index.md) to understand the codebase invariants.
 2. **Comment `/claim` (or `/assign`) on an unassigned issue** to auto-assign yourself (max **2** open issues at a time; comment `/unclaim` or `/unassign` anytime to release).
