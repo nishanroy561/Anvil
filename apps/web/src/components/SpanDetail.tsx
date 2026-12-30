@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { formatCost, formatDuration, formatTokens, shortId } from "@/lib/format";
 import type { Span } from "@/lib/types";
 import { JsonView } from "./JsonView";
@@ -7,10 +8,27 @@ import { StatusBadge } from "./StatusBadge";
 import { CopyButton } from "./ui";
 import { SPAN_COLORS } from "./spanColors";
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function formatJson(value: unknown): string {
+  return JSON.stringify(value, null, 2) ?? String(value);
+}
+
+function Section({
+  title,
+  children,
+  action,
+}: {
+  title: string;
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) {
   return (
     <section className="border-b border-line px-4 py-3 last:border-b-0">
-      <h3 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">{title}</h3>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h3 className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
+          {title}
+        </h3>
+        {action}
+      </div>
       {children}
     </section>
   );
@@ -96,7 +114,7 @@ function buildCurlSnippet(span: Span): string {
     "curl '" + baseUrl + "/v1/ingest/traces' \\",
     "  --header 'Authorization: Bearer ak_YOUR_API_KEY' \\",
     "  --header 'Content-Type: application/json' \\",
-    "  --data-raw '" + shellPayload + "'"
+    "  --data-raw '" + shellPayload + "'",
   ].join("\n");
 }
 
@@ -104,8 +122,12 @@ export function SpanDetail({ span }: { span: Span }) {
   const attrs = span.attributes ?? {};
   const template = typeof attrs.template === "string" ? attrs.template : null;
   const restAttrs = Object.fromEntries(Object.entries(attrs).filter(([k]) => k !== "template"));
-  const spanJson = JSON.stringify(span, null, 2);
-  const curlSnippet = buildCurlSnippet(span);
+
+  const spanJson = useMemo(() => formatJson(span), [span]);
+  const curlSnippet = useMemo(() => buildCurlSnippet(span), [span]);
+  const inputJson = useMemo(() => formatJson(span.input), [span.input]);
+  const outputJson = useMemo(() => formatJson(span.output), [span.output]);
+  const attrsJson = useMemo(() => formatJson(restAttrs), [restAttrs]);
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
@@ -116,20 +138,32 @@ export function SpanDetail({ span }: { span: Span }) {
             style={{ background: SPAN_COLORS[span.type] ?? SPAN_COLORS.custom }}
             aria-hidden="true"
           />
-          <h2 className="min-w-0 flex-1 truncate font-display text-sm font-semibold">{span.name}</h2>
+          <h2 className="min-w-0 flex-1 truncate font-display text-sm font-semibold">
+            {span.name}
+          </h2>
           <StatusBadge status={span.status} />
         </div>
+
         <div className="mt-1.5 flex items-center gap-2 font-mono text-2xs text-ink-faint">
           <span>{span.type}</span>
           <span>·</span>
           <span title={span.id}>{shortId(span.id)}</span>
-          <CopyButton value={span.id} label="Copy span id" />
+          <CopyButton value={span.id} label="Copy span ID" />
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2">
-          <CopyButton value={span.trace_id} label="Copy trace ID" />
-          <CopyButton value={spanJson} label="Copy span JSON" />
-          <CopyButton value={curlSnippet} label="Copy reproducible cURL" />
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+          <CopyButton
+            value={spanJson}
+            label="Copy span JSON"
+            text="JSON"
+            className="rounded-full border border-line px-2.5 py-1 hover:border-ink-muted"
+          />
+          <CopyButton
+            value={curlSnippet}
+            label="Copy reproducible cURL"
+            text="cURL"
+            className="rounded-full border border-line px-2.5 py-1 hover:border-ink-muted"
+          />
         </div>
       </div>
 
@@ -172,16 +206,25 @@ export function SpanDetail({ span }: { span: Span }) {
         </Section>
       )}
 
-      <Section title="Input">
+      <Section
+        title="Input"
+        action={<CopyButton value={inputJson} label="Copy input" />}
+      >
         <JsonView value={span.input} />
       </Section>
 
-      <Section title={span.type === "retrieval" ? "Retrieved chunks" : "Output"}>
+      <Section
+        title={span.type === "retrieval" ? "Retrieved chunks" : "Output"}
+        action={<CopyButton value={outputJson} label="Copy output" />}
+      >
         {span.type === "retrieval" ? <Chunks output={span.output} /> : <JsonView value={span.output} />}
       </Section>
 
       {Object.keys(restAttrs).length > 0 && (
-        <Section title="Attributes">
+        <Section
+          title="Attributes"
+          action={<CopyButton value={attrsJson} label="Copy attributes" />}
+        >
           <JsonView value={restAttrs} />
         </Section>
       )}

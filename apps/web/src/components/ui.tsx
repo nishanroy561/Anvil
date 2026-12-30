@@ -53,7 +53,17 @@ async function copyText(value: string): Promise<boolean> {
   return copied;
 }
 
-export function CopyButton({ value, label }: { value: string; label: string }) {
+export function CopyButton({
+  value,
+  label,
+  text,
+  className,
+}: {
+  value: string;
+  label: string;
+  text?: string;
+  className?: string;
+}) {
   const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -77,13 +87,59 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
   return (
     <button
       type="button"
-      className="shrink-0 cursor-pointer whitespace-nowrap rounded px-1 font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
+      className={clsx(
+        "inline-flex shrink-0 items-center justify-center gap-1.5 rounded text-ink-faint transition-colors duration-150 hover:text-ink",
+        className,
+      )}
       aria-label={label}
       title={label}
       onClick={handleCopy}
     >
-      <span aria-live="polite">
-        {status === "copied" ? "copied" : status === "failed" ? "failed" : "copy"}
+      {status === "copied" ? (
+        <svg
+          className="h-3.5 w-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m5 12 4 4L19 6" />
+        </svg>
+      ) : status === "failed" ? (
+        <svg
+          className="h-3.5 w-3.5 text-status-error"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="m9 9 6 6m0-6-6 6" />
+        </svg>
+      ) : (
+        <svg
+          className="h-3.5 w-3.5"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="8" y="8" width="13" height="13" rx="2" />
+          <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+        </svg>
+      )}
+
+      {text && <span className="font-mono text-2xs">{text}</span>}
+      <span className="sr-only" aria-live="polite">
+        {status === "copied" ? "Copied successfully" : status === "failed" ? "Copy failed" : ""}
       </span>
     </button>
   );
