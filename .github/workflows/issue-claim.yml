@@ -2,7 +2,7 @@ name: Issue Claims
 
 on:
   issue_comment:
-    types: [created]
+    types: [created, edited]
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:

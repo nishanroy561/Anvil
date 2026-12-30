@@ -10,7 +10,7 @@ async function handleComment({ github, context, core }) {
   const { action, issue, comment } = context.payload;
   const author = comment?.user;
   if (
-    action !== "created" ||
+    (action !== "created" && action !== "edited") ||
     !issue ||
     issue.pull_request ||
     issue.state !== "open" ||
