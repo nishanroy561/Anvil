@@ -1,12 +1,16 @@
 """Alert-rule, alert-event, and webhook APIs (plan/evaluation.md §6)."""
 
+import ipaddress
+import socket
 import uuid
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
+from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import AlertEvent, AlertRule
@@ -136,6 +140,40 @@ async def active_alert_count(
     return {"active": count or 0}
 
 
+def _reject_webhook(message: str) -> HTTPException:
+    return HTTPException(400, detail={"code": "invalid_webhook_url", "message": message})
+
+
+def validate_webhook_url(url: str, *, allow_private: bool = False) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise _reject_webhook("The URL must start with http:// or https://.")
+    if parsed.username is not None or parsed.password is not None:
+        raise _reject_webhook("Webhook URLs must not contain embedded credentials.")
+
+    if not allow_private:
+        host = parsed.hostname.rstrip(".").lower()
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            raise _reject_webhook("Webhook URLs must target a public host.")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            if "." not in host:
+                raise _reject_webhook("Webhook URLs must target a public host.") from None
+            try:
+                infos = socket.getaddrinfo(host, None)
+            except socket.gaierror:
+                infos = []
+            for info in infos:
+                addr = info[4][0].split("%", 1)[0]
+                if not ipaddress.ip_address(addr).is_global:
+                    raise _reject_webhook("Webhook URLs must target a public IP address.") from None
+        else:
+            if not ip.is_global:
+                raise _reject_webhook("Webhook URLs must target a public IP address.")
+    return url
+
+
 @router.patch("/projects/{project_id}/alert-webhook", response_model=WebhookUpdate)
 async def set_alert_webhook(
     project_id: uuid.UUID,
@@ -145,14 +183,8 @@ async def set_alert_webhook(
 ):
     project = await owned_project(project_id, caller, session)
     url = body.alert_webhook_url
-    if url and not url.startswith(("http://", "https://")):
-        raise HTTPException(
-            400,
-            detail={
-                "code": "invalid_webhook_url",
-                "message": "The URL must start with http:// or https://.",
-            },
-        )
+    if url:
+        validate_webhook_url(url, allow_private=get_settings().allow_private_webhooks)
     project.alert_webhook_url = url or None
     await session.commit()
     return WebhookUpdate(alert_webhook_url=project.alert_webhook_url)

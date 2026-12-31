@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     retention_interval_s: int = 24 * 3600
 
     metrics_port: int = 9101
+    allow_private_webhooks: bool = False
 
     @field_validator("retention_days", mode="before")
     @classmethod

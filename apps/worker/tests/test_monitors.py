@@ -500,3 +500,103 @@ async def test_a_project_with_no_webhook_still_fires(project_factory):
 
     assert await evaluate(rule) == "fired"
     assert len(await events_for(rule["id"])) == 1
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://127.0.0.1:8000/hook",
+        "http://169.254.169.254/latest/meta-data",
+        "http://localhost:9000/hook",
+        "http://10.0.0.1/hook",
+        "http://redis:6379/",
+        "https://user:pass@hooks.example/anvil",
+    ],
+)
+async def test_webhook_channel_blocks_private_targets_before_sending(monkeypatch, bad_url):
+    import httpx
+    from anvil_worker.channels import WebhookChannel
+
+    called = False
+
+    def fail_if_called(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("HTTP client should not be called for blocked targets")
+
+    monkeypatch.setattr(httpx, "AsyncClient", fail_if_called)
+
+    channel = WebhookChannel()
+    with pytest.raises(ValueError):
+        await channel.send(
+            {"value": 0.9, "fired_at": None, "resolved_at": None},
+            {"id": "r1", "name": "rule", "metric": "error_rate", "comparison": "gt", "threshold": 0.5, "window_minutes": 5, "project_id": "p1"},
+            {"url": bad_url},
+        )
+    assert called is False
+
+
+async def test_webhook_channel_blocks_dns_rebinding_to_private_ip(monkeypatch):
+    import socket
+
+    from anvil_worker.channels import WebhookChannel
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0))],
+    )
+
+    channel = WebhookChannel()
+    with pytest.raises(ValueError, match="public address"):
+        await channel.send(
+            {"value": 0.9, "fired_at": None, "resolved_at": None},
+            {"id": "r1", "name": "rule", "metric": "error_rate", "comparison": "gt", "threshold": 0.5, "window_minutes": 5, "project_id": "p1"},
+            {"url": "https://rebind.example/secret-token"},
+        )
+
+
+async def test_webhook_channel_never_logs_secret_url(monkeypatch, caplog):
+    import logging
+    import socket
+
+    import httpx
+    from anvil_worker import channels as ch
+
+    secret = "s3cret-webhook-token"
+    url = f"https://hooks.example/services/{secret}"
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+
+    class FakeReply:
+        reply: int | Exception = 204
+
+    state = FakeReply()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if isinstance(state.reply, Exception):
+            raise state.reply
+        return httpx.Response(state.reply)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    rule = {"id": "r1", "name": "rule", "metric": "error_rate", "comparison": "gt", "threshold": 0.5, "window_minutes": 5, "project_id": "p1"}
+    event = {"value": 0.9, "fired_at": None, "resolved_at": None}
+
+    with caplog.at_level(logging.INFO):
+        assert await ch.deliver(event, rule, {"webhook": {"url": url}}) is True
+        state.reply = 500
+        assert await ch.deliver(event, rule, {"webhook": {"url": url}}) is False
+        state.reply = httpx.ConnectError(f"failed: {url}")
+        assert await ch.deliver(event, rule, {"webhook": {"url": url}}) is False
+
+    assert secret not in caplog.text
+    assert logging.getLogger("httpx").filters == []

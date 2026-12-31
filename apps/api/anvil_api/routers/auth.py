@@ -1,5 +1,7 @@
+import ipaddress
 import logging
 import re
+from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
@@ -27,6 +29,32 @@ router = APIRouter(prefix="/v1/auth", tags=["auth"])
 _INVALID = HTTPException(401, detail={"code": "invalid_credentials", "message": "Invalid email or password"})
 
 
+@lru_cache(maxsize=1)
+def _dummy_password_hash() -> str:
+    return hash_password("anvil-timing-equalization-dummy")
+
+
+_PRIVATE_PEER_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+)
+
+
+def _is_private_peer(ip: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip)
+        return any(addr in net for net in _PRIVATE_PEER_NETS)
+    except ValueError:
+        return False
+
+
 def _slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "project"
 
@@ -43,7 +71,7 @@ async def _limit_auth(request: Request, email: str) -> None:
     ip = request.client.host if request.client else "unknown"
 
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded and forwarded.split(",")[0].strip() != ip:
+    if forwarded and forwarded.split(",")[0].strip() != ip and _is_private_peer(ip):
         log.warning(
             "X-Forwarded-For is present but uvicorn did not apply it (peer=%s). "
             "Set FORWARDED_ALLOW_IPS to your proxy's address, or the per-IP login "
@@ -90,7 +118,9 @@ async def login(
     await _limit_auth(request, body.email)
     row = await session.execute(select(User).where(User.email == body.email.lower()))
     user = row.scalar_one_or_none()
-    if user is None or not verify_password(body.password, user.password_hash):
+    target_hash = user.password_hash if user is not None else _dummy_password_hash()
+    password_ok = verify_password(body.password, target_hash)
+    if user is None or not password_ok:
         raise _INVALID
     set_session_cookie(response, user.id)
     return user

@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     retention_days: int | None = None
 
     admin_api_key: str = ""
+    allow_private_webhooks: bool = False
 
     @property
     def cookie_secure(self) -> bool:
