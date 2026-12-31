@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 import { formatAgo, formatCost, formatDuration, formatTime, formatTokens } from "@/lib/format";
@@ -118,6 +119,15 @@ export function TracesTable({
                     <FeedbackBadge counts={t.feedback} />
                   </span>
                 </button>
+                {t.session_id && (
+                  <Link
+                    href={`/p/${t.project_id}/sessions/${encodeURIComponent(t.session_id)}`}
+                    title={`Replay session ${t.session_id}`}
+                    className="shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-2xs text-ink-muted transition-colors duration-150 hover:border-ember/50 hover:text-ink"
+                  >
+                    session
+                  </Link>
+                )}
               </div>
             );
           })}

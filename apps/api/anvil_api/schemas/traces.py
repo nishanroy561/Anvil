@@ -68,6 +68,27 @@ class TraceDetail(TraceSummary):
     feedback_events: list[dict] = []
 
 
+class SessionTurn(TraceSummary):
+    input: Any | None
+    output: Any | None
+
+
+class SessionReplay(BaseModel):
+    project_id: uuid.UUID
+    session_id: str
+    turn_count: int
+    total_cost_usd: float
+    total_latency_ms: int
+    total_tokens_in: int
+    total_tokens_out: int
+    error_count: int
+    feedback_negative: int = 0
+    feedback_positive: int = 0
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    turns: list[SessionTurn]
+
+
 class TimeBucket(BaseModel):
     bucket: datetime
     traces: int

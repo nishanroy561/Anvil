@@ -22,6 +22,8 @@ from ..models import Feedback, Span, Trace, User
 from ..schemas.traces import (
     FeedbackCounts,
     MetricsOverview,
+    SessionReplay,
+    SessionTurn,
     TimeBucket,
     TraceDetail,
     TraceListPage,
@@ -426,6 +428,54 @@ async def get_trace(
         for e in events
     ]
     return TraceDetail.model_validate(detail)
+
+
+@router.get("/projects/{project_id}/sessions/{session_id}", response_model=SessionReplay)
+async def get_session_replay(
+    project_id: uuid.UUID,
+    session_id: str,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return all traces for `session_id` in chronological order (started_at ASC)."""
+    project = await owned_project(project_id, user, session)
+    rows = await session.execute(
+        select(Trace)
+        .where(Trace.project_id == project.id, Trace.session_id == session_id)
+        .order_by(Trace.started_at.asc(), Trace.id.asc())
+        .limit(500)
+    )
+    traces = list(rows.scalars())
+    counts = await feedback_counts(session, [t.id for t in traces])
+
+    turns = []
+    for trace in traces:
+        turn_data = _summary(trace, counts.get(trace.id)).model_dump()
+        turn_data["input"] = trace.input
+        turn_data["output"] = trace.output
+        turns.append(SessionTurn.model_validate(turn_data))
+
+    return SessionReplay(
+        project_id=project.id,
+        session_id=session_id,
+        turn_count=len(turns),
+        total_cost_usd=sum(
+            float(t.total_cost_usd) for t in traces if t.total_cost_usd is not None
+        ),
+        total_latency_ms=sum(t.latency_ms for t in traces if t.latency_ms is not None),
+        total_tokens_in=sum(
+            t.total_tokens_in for t in traces if t.total_tokens_in is not None
+        ),
+        total_tokens_out=sum(
+            t.total_tokens_out for t in traces if t.total_tokens_out is not None
+        ),
+        error_count=sum(1 for t in traces if t.status == "error"),
+        feedback_negative=sum(c.negative for c in counts.values()),
+        feedback_positive=sum(c.positive for c in counts.values()),
+        started_at=traces[0].started_at if traces else None,
+        ended_at=(traces[-1].ended_at or traces[-1].started_at) if traces else None,
+        turns=turns,
+    )
 
 
 @router.get("/projects/{project_id}/metrics/overview", response_model=MetricsOverview)
