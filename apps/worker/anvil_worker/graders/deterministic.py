@@ -1,7 +1,9 @@
 """Deterministic graders (plan/evaluation.md §2). Each returns 0.0/1.0 plus a `detail` dict."""
 
 import json
+import math
 import re
+from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -383,6 +385,36 @@ class NoPii:
         return GradeResult(0.0 if matched else 1.0, {"matched": matched})
 
 
+def _validate_max_usd(raw: Any) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, Decimal)):
+        raise ValueError("missing or invalid 'max_usd': expected a positive number")
+    max_usd = float(raw)
+    if not math.isfinite(max_usd) or max_usd <= 0:
+        raise ValueError(f"invalid 'max_usd' {raw!r}: expected a positive finite number")
+    return max_usd
+
+
+class CostUnder:
+    name = "cost_under"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        max_usd = _validate_max_usd(config.get("max_usd"))
+        raw_cost = context.cost_usd
+        if raw_cost is None:
+            raise ValueError("missing cost_usd on context; cannot evaluate cost_under")
+        if isinstance(raw_cost, bool) or not isinstance(raw_cost, (int, float, Decimal)):
+            raise ValueError(f"invalid cost_usd {raw_cost!r}: expected a non-negative number")
+        cost_usd = float(raw_cost)
+        if not math.isfinite(cost_usd) or cost_usd < 0:
+            raise ValueError(f"invalid cost_usd {raw_cost!r}: expected a finite non-negative number")
+
+        within_budget = cost_usd <= max_usd
+        return GradeResult(
+            1.0 if within_budget else 0.0,
+            {"cost_usd": cost_usd, "max_usd": max_usd, "within_budget": within_budget},
+        )
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -394,4 +426,5 @@ BUILTINS = (
     CitationPresent(),
     RegexMatch(),
     NoPii(),
+    CostUnder(),
 )

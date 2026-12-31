@@ -187,6 +187,24 @@
       }
     },
     {
+      "name": "cost_under",
+      "kind": "deterministic",
+      "description": "Scores 1 when the call's USD cost is at or below max_usd.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "max_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "title": "Max cost (USD)",
+            "description": "Maximum allowed cost in US dollars (must be > 0)."
+          }
+        },
+        "required": ["max_usd"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

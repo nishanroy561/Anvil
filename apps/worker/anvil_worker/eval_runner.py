@@ -111,6 +111,11 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     reasoning: dict[str, str] = {}
     judge_cost = 0.0
 
+    price = resolve_price(target.get("model"))
+    target_cost = None
+    if price and tokens_in is not None and tokens_out is not None:
+        target_cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+
     if error is None:
         meta = item_meta
         # Flag rescore matches where recorded_output == expected_output (ADR-0018).
@@ -121,6 +126,7 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
             chunks=meta.get("chunks"),
             metadata=meta,
             model_factory=model_factory,
+            cost_usd=target_cost,
         )
         for spec in graders:
             name = spec.get("name", "")
@@ -142,10 +148,7 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
                     judge_cost += this_grader
                     scores[name]["cost_usd"] = round(this_grader, 8)
 
-    price = resolve_price(target.get("model"))
-    cost = None
-    if price and tokens_in is not None and tokens_out is not None:
-        cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+    cost = target_cost
     if judge_cost > 0:
         cost = (cost or 0.0) + judge_cost
 

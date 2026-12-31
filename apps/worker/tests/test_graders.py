@@ -285,6 +285,79 @@ def test_regex_match_invalid_config_is_an_item_level_error(config, expected_erro
     assert error is not None and expected_error in error
 
 
+# ---- cost_under -------------------------------------------------------------
+
+
+def test_cost_under_scores_one_when_within_or_equal_to_budget():
+    under = grade("cost_under", "ok", GradeContext(cost_usd=0.01), config={"max_usd": 0.05})
+    assert under.score == 1.0
+    assert under.detail == {"cost_usd": 0.01, "max_usd": 0.05, "within_budget": True}
+
+    exact = grade("cost_under", "ok", GradeContext(cost_usd=0.05), config={"max_usd": 0.05})
+    assert exact.score == 1.0
+    assert exact.detail["within_budget"] is True
+
+    zero = grade("cost_under", "ok", GradeContext(cost_usd=0.0), config={"max_usd": 0.01})
+    assert zero.score == 1.0
+
+
+def test_cost_under_scores_zero_when_over_budget():
+    result = grade("cost_under", "ok", GradeContext(cost_usd=0.06), config={"max_usd": 0.05})
+    assert result.score == 0.0
+    assert result.detail == {"cost_usd": 0.06, "max_usd": 0.05, "within_budget": False}
+
+
+def test_cost_under_accepts_decimal_cost():
+    from decimal import Decimal
+
+    result = grade(
+        "cost_under", "ok", GradeContext(cost_usd=Decimal("0.025")), config={"max_usd": 0.05}
+    )
+    assert result.score == 1.0
+    assert result.detail["cost_usd"] == 0.025
+
+
+def test_cost_under_missing_cost_usd_is_an_item_level_error():
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=None), {"max_usd": 0.05})
+    )
+    assert result is None
+    assert error is not None and "cost_usd" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"max_usd": None},
+        {"max_usd": 0},
+        {"max_usd": -0.01},
+        {"max_usd": "0.05"},
+        {"max_usd": True},
+        {"max_usd": float("nan")},
+        {"max_usd": float("inf")},
+    ],
+)
+def test_cost_under_invalid_max_usd_is_an_item_level_error(config):
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=0.01), config)
+    )
+    assert result is None
+    assert error is not None and "max_usd" in error
+
+
+@pytest.mark.parametrize(
+    "bad_cost",
+    [-0.001, "0.01", True, float("nan"), float("inf")],
+)
+def test_cost_under_invalid_cost_usd_is_an_item_level_error(bad_cost):
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=bad_cost), {"max_usd": 0.05})
+    )
+    assert result is None
+    assert error is not None and "cost_usd" in error
+
+
 # ---- registry & isolation ---------------------------------------------------
 
 
