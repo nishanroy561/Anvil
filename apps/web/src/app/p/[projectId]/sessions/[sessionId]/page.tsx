@@ -26,13 +26,21 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
+function decodeSessionId(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export default function SessionReplayPage({
   params,
 }: {
   params: { projectId: string; sessionId: string };
 }) {
   const { projectId } = params;
-  const sessionId = decodeURIComponent(params.sessionId);
+  const sessionId = decodeSessionId(params.sessionId);
   const [replay, setReplay] = useState<SessionReplay | null>(null);
   const [error, setError] = useState<string | null>(null);
 
