@@ -777,17 +777,17 @@ export function HeroWaterfall() {
       </div>
 
       {/* Split Body: Left Waterfall Table + Proportion Footer | Right Span Inspector */}
-      <div className="grid min-w-0 grid-cols-1 divide-y divide-[#E5E7EB] lg:grid-cols-[minmax(0,1.48fr)_minmax(320px,1fr)] lg:divide-x lg:divide-y-0">
+      <div className="grid min-w-0 grid-cols-1 divide-y divide-[#E5E7EB] lg:grid-cols-[minmax(0,1.62fr)_minmax(300px,1fr)] lg:divide-x lg:divide-y-0">
         {/* Left: Waterfall Pane */}
         <div className="flex min-w-0 flex-col bg-white">
           <div className="flex-1 overflow-x-auto">
-            <div className="min-w-[600px]">
+            <div className="min-w-[480px]">
               {/* Waterfall Header Row */}
               <div
-                className="grid h-8 grid-cols-[248px_minmax(260px,1fr)_74px] items-center border-b border-[#E5E7EB] bg-[#F4F4F6] font-mono text-[10.5px] uppercase tracking-wider text-[#595D60]"
+                className="grid h-8 grid-cols-[200px_minmax(196px,1fr)_68px] items-center border-b border-[#E5E7EB] bg-[#F4F4F6] font-mono text-[10px] uppercase tracking-wider text-[#595D60]"
                 aria-hidden="true"
               >
-                <div className="px-3.5">
+                <div className="px-3">
                   {isFiltering
                     ? `${matchedSpans.length} / ${trace.spans.length} SPANS`
                     : `${trace.spans.length} SPANS`}
@@ -805,7 +805,7 @@ export function HeroWaterfall() {
                     </span>
                   ))}
                 </div>
-                <div className="px-3 text-right">DURATION</div>
+                <div className="px-2.5 text-right">DURATION</div>
               </div>
 
               {/* Waterfall Rows */}
@@ -828,7 +828,7 @@ export function HeroWaterfall() {
                         aria-selected={isSelected}
                         onClick={() => setSelectedSpanId(span.id)}
                         className={clsx(
-                          "relative grid min-h-[41px] w-full grid-cols-[248px_minmax(260px,1fr)_74px] items-center border-b border-[#F3F4F6] text-left transition-colors",
+                          "relative grid min-h-[41px] w-full grid-cols-[200px_minmax(196px,1fr)_68px] items-center border-b border-[#F3F4F6] text-left transition-colors",
                           isSelected ? "bg-[#EEF4FF]/70" : "hover:bg-[#F4F4F6]/60",
                           !isMatch && "opacity-30",
                         )}
@@ -843,10 +843,10 @@ export function HeroWaterfall() {
                         {/* Label Column with Tree Connectors */}
                         <div
                           className={clsx(
-                            "flex min-w-0 items-center gap-1.5 pr-2.5 font-mono text-[11.5px]",
-                            span.depth === 0 && "pl-3.5",
-                            span.depth === 1 && "pl-5",
-                            span.depth === 2 && "pl-8",
+                            "flex min-w-0 items-center gap-1.5 pr-2 font-mono text-[11px]",
+                            span.depth === 0 && "pl-3",
+                            span.depth === 1 && "pl-4",
+                            span.depth === 2 && "pl-6",
                           )}
                         >
                           {branch && (
@@ -904,7 +904,7 @@ export function HeroWaterfall() {
                         {/* Duration Column */}
                         <div
                           className={clsx(
-                            "px-3 text-right font-mono text-[11.5px] tabular-nums whitespace-nowrap",
+                            "px-2.5 text-right font-mono text-[11px] tabular-nums whitespace-nowrap",
                             span.status === "error"
                               ? "font-semibold text-[#D92D20]"
                               : span.isSlowest

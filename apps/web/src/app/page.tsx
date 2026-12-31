@@ -180,7 +180,7 @@ export default function Landing() {
           {/* 00 · Overview Hero with Author-Requested 48px Vertical Fade-Out Square Grid */}
           <section
             id="overview"
-            className="relative overflow-hidden border-b border-[#E5E7EB] bg-white pb-16 pt-10 sm:pb-20 sm:pt-16"
+            className="relative overflow-hidden bg-white pb-16 pt-10 sm:pb-20 sm:pt-16"
           >
             <div aria-hidden="true" className="hero-fade-grid pointer-events-none absolute inset-0" />
 
@@ -236,7 +236,7 @@ export default function Landing() {
           </section>
 
           {/* 01 · Live Trace Proof (Solid #FFFFFF background — grid dissolved cleanly above) */}
-          <section id="trace" className="border-b border-[#E5E7EB] bg-white py-14 sm:py-20">
+          <section id="trace" className="bg-white py-14 sm:py-20">
             <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
               <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
                 01. Trace
@@ -253,7 +253,7 @@ export default function Landing() {
           </section>
 
           {/* 02 · Interactive 3-Beat Narrative: From Failure to CI Gate */}
-          <section id="loop" className="border-b border-[#E5E7EB] bg-white py-14 sm:py-20">
+          <section id="loop" className="bg-white py-14 sm:py-20">
             <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
               <Reveal>
                 <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
@@ -272,7 +272,7 @@ export default function Landing() {
           </section>
 
           {/* 03 · SDK Instrumentation (Solid #FFFFFF card, 4 equal tabs + Copy in filename bar) */}
-          <section id="sdk" className="border-b border-[#E5E7EB] bg-white py-14 sm:py-20">
+          <section id="sdk" className="bg-white py-14 sm:py-20">
             <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
               <Reveal>
                 <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
@@ -296,7 +296,7 @@ export default function Landing() {
           </section>
 
           {/* 04 · Horizontal Editorial Architecture Ledger */}
-          <section id="specs" className="border-b border-[#E5E7EB] bg-white py-14 sm:py-20">
+          <section id="specs" className="bg-white py-14 sm:py-20">
             <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
               <Reveal>
                 <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
@@ -333,7 +333,7 @@ export default function Landing() {
           </section>
 
           {/* Calm Closing CTA */}
-          <section className="border-b border-[#E5E7EB] bg-white py-16 sm:py-20">
+          <section className="bg-white py-16 sm:py-20">
             <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
               <Reveal>
                 <h2 className="m-0 text-[26px] font-medium tracking-[-0.03em] text-[#0B1015] sm:text-[34px]">
