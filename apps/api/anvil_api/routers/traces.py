@@ -88,6 +88,23 @@ def _metadata_filters(request: Request) -> list:
     return clauses
 
 
+def _metadata_value_filters(values: list[str] | None) -> list:
+    """`?metadata=env:prod` (repeatable) → JSONB containment matches, AND-combined."""
+    clauses = []
+    for value in values or []:
+        key, sep, val = value.partition(":")
+        if not sep or not key or not val:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "invalid_metadata_filter",
+                    "message": "Metadata filters must look like key:value",
+                },
+            )
+        clauses.append(Trace.meta.contains({key: val}))
+    return clauses
+
+
 @router.get("/projects/{project_id}/traces", response_model=TraceListPage)
 async def list_traces(
     project_id: uuid.UUID,
@@ -96,6 +113,9 @@ async def list_traces(
     status: str | None = None,
     name: str | None = None,
     model: str | None = None,
+    metadata: list[str] | None = Query(
+        None, description="Repeatable key:value metadata filter, e.g. metadata=env:prod"
+    ),
     feedback: str | None = Query(
         None,
         pattern="^(negative|positive|any|none)$",
@@ -153,6 +173,7 @@ async def list_traces(
     elif feedback == "none":
         filters.append(~_feedback_exists())
     filters.extend(_metadata_filters(request))
+    filters.extend(_metadata_value_filters(metadata))
 
     if cursor is not None:
         cursor_ts, cursor_id = _decode_cursor(cursor)
