@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { listDatasets, listEvalRuns } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
 import type { Dataset, EvalRun } from "@/lib/types";
 import { RunProgress, RunStatus } from "@/components/evals/RunStatus";
-import { ErrorNote, Spinner } from "@/components/ui";
+import { ErrorNote, Spinner, Timestamp } from "@/components/ui";
 
 const GRID =
   "grid grid-cols-[28px_minmax(160px,1fr)_minmax(120px,0.7fr)_110px_minmax(140px,0.8fr)_150px] items-center gap-x-3";
@@ -119,7 +118,7 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
               <RunStatus status={run.status} />
               <RunProgress progress={run.progress} total={run.total} status={run.status} />
               <span className="text-right font-mono text-2xs text-ink-muted">
-                {formatDateTime(run.created_at)}
+                <Timestamp iso={run.created_at} />
               </span>
             </div>
           ))}

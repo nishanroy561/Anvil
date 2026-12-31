@@ -8,7 +8,7 @@ import { formatAgo, formatCost, formatDuration, formatTime, formatTokens } from 
 import type { TraceSummary } from "@/lib/types";
 import { FeedbackBadge } from "./Feedback";
 import { StatusBadge } from "./StatusBadge";
-import { Spinner } from "./ui";
+import { Spinner, Timestamp } from "./ui";
 
 const ROW_H = 36;
 
@@ -95,13 +95,13 @@ export function TracesTable({
                   onClick={() => router.push(`/traces/${t.id}`)}
                   className={`grid min-w-0 flex-1 ${ROW_COLS} cursor-pointer items-center gap-x-2.5 text-left`}
                 >
-                  <span
+                  <Timestamp
+                    iso={t.started_at}
                     className="whitespace-nowrap font-mono text-2xs text-ink-muted"
-                    title={new Date(t.started_at).toISOString()}
                   >
                     {formatTime(t.started_at)}
                     <span className="ml-1 text-ink-faint">{formatAgo(t.started_at)}</span>
-                  </span>
+                  </Timestamp>
                   <span className="truncate text-[13px] text-ink">{t.name}</span>
                   <StatusBadge status={t.status} />
                   <span className="truncate font-mono text-2xs text-ink-muted">{t.model ?? "—"}</span>

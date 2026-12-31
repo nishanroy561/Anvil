@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { useState } from "react";
+import { formatAgo } from "@/lib/format";
 
 export function Spinner({ className }: { className?: string }) {
   return (
@@ -54,5 +55,23 @@ export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () 
         </button>
       )}
     </div>
+  );
+}
+
+/** Relative time (or custom children) with the exact UTC instant on hover. */
+export function Timestamp({
+  iso,
+  className,
+  children,
+}: {
+  iso: string;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const utc = new Date(iso).toISOString();
+  return (
+    <time dateTime={utc} title={utc} className={className}>
+      {children ?? formatAgo(iso)}
+    </time>
   );
 }
