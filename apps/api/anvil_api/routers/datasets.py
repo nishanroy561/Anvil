@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth import Caller, current_caller
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalRun, Trace
+from ..models import Dataset, DatasetItem, EvalRun, EvalSchedule, Trace
 from ..schemas.evaluation import (
     DatasetCreate,
     DatasetItemOut,
@@ -134,6 +134,17 @@ async def delete_dataset(
             detail={
                 "code": "dataset_in_use",
                 "message": "This dataset has eval runs. Delete those runs first.",
+            },
+        )
+    schedule = await session.scalar(
+        select(EvalSchedule.id).where(EvalSchedule.dataset_id == dataset.id).limit(1)
+    )
+    if schedule is not None:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "dataset_in_use",
+                "message": "This dataset has eval schedules. Delete those schedules first.",
             },
         )
     await session.execute(delete(DatasetItem).where(DatasetItem.dataset_id == dataset.id))

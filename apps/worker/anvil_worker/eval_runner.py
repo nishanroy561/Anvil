@@ -247,7 +247,7 @@ class EvalRunner:
             for _stream, messages in batch or []:
                 for message_id, fields in messages:
                     try:
-                        await self.execute(uuid.UUID(fields["run_id"]))
+                        await self.execute(uuid.UUID(fields["run_id"]), skip_live=True)
                     except Exception:
                         log.exception("eval run %s failed", fields.get("run_id"))
                     finally:
@@ -255,25 +255,26 @@ class EvalRunner:
                         await self.redis.xack(EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, message_id)
 
     async def _resume_orphans(self) -> None:
-        """Picks up runs whose heartbeat went stale — a killed runner's work."""
+        """Picks up runs nobody has touched for a while: a killed runner's work, and
+        queued runs whose job never reached the stream or died with its consumer."""
         settings = get_settings()
         cutoff = _now() - timedelta(seconds=settings.eval_stale_run_s)
         async with transaction() as conn:
             rows = await conn.execute(
-                select(eval_runs.c.id).where(
-                    and_(eval_runs.c.status == "running", eval_runs.c.updated_at < cutoff)
-                )
+                select(eval_runs.c.id)
+                .where(and_(eval_runs.c.status.in_(ACTIVE), eval_runs.c.updated_at < cutoff))
+                .order_by(eval_runs.c.created_at)
             )
             orphans = [r.id for r in rows]
         for run_id in orphans:
             log.info("resuming orphaned eval run %s", run_id)
             try:
-                await self.execute(run_id)
+                await self.execute(run_id, skip_live=True)
             except Exception:
                 log.exception("resume of run %s failed", run_id)
 
-    async def execute(self, run_id: uuid.UUID) -> None:
-        run = await self._claim(run_id)
+    async def execute(self, run_id: uuid.UUID, *, skip_live: bool = False) -> None:
+        run = await self._claim(run_id, skip_live=skip_live)
         if run is None:
             return
 
@@ -306,16 +307,25 @@ class EvalRunner:
 
         await self._complete(run_id, run)
 
-    async def _claim(self, run_id: uuid.UUID) -> dict | None:
-        """Mark the run running and freeze its item snapshot, or return None."""
+    async def _claim(self, run_id: uuid.UUID, *, skip_live: bool = False) -> dict | None:
+        """Mark the run running and freeze its item snapshot, or return None.
+
+        `skip_live` refuses a run with a fresh heartbeat. A queued run can be reached
+        through both the stream and the sweep, and scoring it twice pays twice.
+        """
         async with transaction() as conn:
             row = (
-                await conn.execute(select(eval_runs).where(eval_runs.c.id == run_id))
+                await conn.execute(
+                    select(eval_runs).where(eval_runs.c.id == run_id).with_for_update()
+                )
             ).mappings().one_or_none()
             if row is None:
                 log.warning("eval run %s not found", run_id)
                 return None
             if row["status"] not in ACTIVE:
+                return None
+            stale_before = _now() - timedelta(seconds=get_settings().eval_stale_run_s)
+            if skip_live and row["status"] == "running" and row["updated_at"] >= stale_before:
                 return None
 
             run = dict(row)
