@@ -80,3 +80,4 @@ export async function shutdown(): Promise<void> {
 export function stats(): Record<string, number> {
   return client ? { ...client.stats } : {};
 }
+export { wrapAnthropic, type AnthropicClientLike } from "./anthropic.js";
