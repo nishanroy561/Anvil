@@ -2,6 +2,7 @@
 
 import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from redis.exceptions import RedisError
@@ -28,15 +29,10 @@ def _reject(status: int, code: str, message: str, **extra) -> HTTPException:
     return HTTPException(status, detail={"code": code, "message": message, **extra})
 
 
-@router.post("/traces", status_code=202)
-async def ingest_traces(
-    request: Request, context: ApiKeyContext = Depends(current_api_key_context)
-):
+async def _read_json(request: Request, key_id: str) -> Any:
+    """Request rate limit, body-size cap, then JSON parsing."""
     settings = get_settings()
     redis = get_redis()
-    key_id = str(context.api_key.id)
-    project_id = context.project.id
-
     # Per-key noisy-neighbor guard, separate from global backpressure.
     try:
         await enforce_rate_limit(
@@ -61,6 +57,11 @@ async def ingest_traces(
     except json.JSONDecodeError as exc:
         raise _reject(400, "invalid_json", f"Body is not valid JSON: {exc.msg}") from exc
 
+    return payload
+
+
+async def _validate(payload: Any, key_id: str) -> None:
+    redis = get_redis()
     if errors := validate_batch(payload):
         await record_stat(redis, key_id, "invalid")
         # Cap the error list: a batch of 500 malformed traces shouldn't return
@@ -70,7 +71,13 @@ async def ingest_traces(
             errors=errors[:20], error_count=len(errors),
         )
 
-    traces = payload["traces"]
+
+async def _publish(traces: list[dict], context: ApiKeyContext) -> int:
+    """Trace rate limit, backpressure, then XADD."""
+    settings = get_settings()
+    redis = get_redis()
+    key_id = str(context.api_key.id)
+    project_id = context.project.id
 
     try:
         await enforce_rate_limit(
@@ -116,7 +123,17 @@ async def ingest_traces(
         raise _reject(503, "buffer_unavailable", "Ingestion buffer unavailable; retry shortly") from exc
 
     await record_stat(redis, key_id, "accepted")
-    return {"accepted": accepted}
+    return accepted
+
+
+@router.post("/traces", status_code=202)
+async def ingest_traces(
+    request: Request, context: ApiKeyContext = Depends(current_api_key_context)
+):
+    key_id = str(context.api_key.id)
+    payload = await _read_json(request, key_id)
+    await _validate(payload, key_id)
+    return {"accepted": await _publish(payload["traces"], context)}
 
 
 @router.get("/stats")
