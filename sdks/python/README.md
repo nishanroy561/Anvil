@@ -27,6 +27,18 @@ from anvil_sdk.langchain import AnvilCallbackHandler
 chain.invoke(question, config={"callbacks": [AnvilCallbackHandler()]})
 ```
 
+Check API, database, and Redis health without an API key or session:
+
+```bash
+anvil health [--base-url http://localhost:8000]
+```
+
+Check API, database, and Redis health without an API key or session:
+
+```bash
+anvil health [--base-url http://localhost:8000]
+```
+
 ## OpenAI Python client
 
 `openai` is an optional dependency — install it separately (`pip install openai`)
