@@ -13,6 +13,7 @@ class FakeModels:
         self.calls = []
 
     def generate_content(self, model, contents):
+        assert anvil.current_span() is not None
         self.calls.append((model, contents))
         return self.response
 
@@ -71,6 +72,7 @@ def test_aio_generate_content_is_traced_and_returns_original_response(client):
 
     class AsyncModels:
         async def generate_content(self, model, contents):
+            assert anvil.current_span() is not None
             self.call = (model, contents)
             return response
 
@@ -100,7 +102,7 @@ def test_instrumentation_failure_does_not_change_provider_response(monkeypatch):
     assert wrapped.models.generate_content("model", "prompt") is response
 
 
-def test_provider_exceptions_still_propagate():
+def test_provider_exceptions_still_propagate_and_record_error_span(client, validate_batch):
     class FailingModels:
         def generate_content(self, model, contents):
             raise RuntimeError(f"provider error for {model}: {contents}")
@@ -109,5 +111,10 @@ def test_provider_exceptions_still_propagate():
 
     with pytest.raises(RuntimeError, match="provider error"):
         wrapped.models.generate_content("model", "prompt")
+
+    batch = queued(client)
+    validate_batch(batch)
+    assert len(batch) == 1
+    assert batch[0]["spans"][0]["status"] == "error"
 
 

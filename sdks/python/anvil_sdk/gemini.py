@@ -21,36 +21,41 @@ def _argument(args: tuple, kwargs: dict, name: str, position: int) -> Any:
     return args[position] if len(args) > position else None
 
 
-def _record(model: Any, contents: Any, response: Any) -> None:
+def _span_context(model: Any, contents: Any) -> tuple[str | None, Any]:
     model_name = model if isinstance(model, str) else None
-    usage = getattr(response, "usage_metadata", None)
-
-    with span(
+    context = span(
         model_name or "gemini.generate_content",
         type="llm",
         input=contents,
         attributes={"model": model_name} if model_name else None,
-    ) as active:
-        active.output = getattr(response, "text", None)
-        if usage is not None:
-            active.tokens_in = getattr(usage, "prompt_token_count", None)
-            active.tokens_out = getattr(usage, "candidates_token_count", None)
-
-        trace = current_trace()
-        if trace is not None and trace.model is None and model_name:
-            trace.model = model_name
+    )
+    return model_name, context
 
 
-def _record_safely(model: Any, contents: Any, response: Any) -> None:
+def _record(active: Any, model: Any, response: Any) -> None:
+    model_name = model if isinstance(model, str) else None
+    usage = getattr(response, "usage_metadata", None)
+    active.output = getattr(response, "text", None)
+    if usage is not None:
+        active.tokens_in = getattr(usage, "prompt_token_count", None)
+        active.tokens_out = getattr(usage, "candidates_token_count", None)
+
+    trace = current_trace()
+    if trace is not None and trace.model is None and model_name:
+        trace.model = model_name
+
+
+def _record_safely(active: Any, model: Any, response: Any) -> None:
     try:
-        _record(model, contents, response)
+        _record(active, model, response)
     except Exception:  # noqa: BLE001 - instrumentation must not affect host code
         log.debug("anvil: Gemini instrumentation failed", exc_info=True)
 
 
 class _ModelsProxy:
-    def __init__(self, models: Any) -> None:
+    def __init__(self, models: Any, is_async: bool = False) -> None:
         self._models = models
+        self._is_async = is_async
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._models, name)
@@ -58,34 +63,36 @@ class _ModelsProxy:
     def generate_content(self, *args: Any, **kwargs: Any) -> Any:
         model = _argument(args, kwargs, "model", 0)
         contents = _argument(args, kwargs, "contents", 1)
-        response = self._models.generate_content(*args, **kwargs)
-        try:
-            if inspect.isawaitable(response):
+        generate_content = self._models.generate_content
 
-                async def await_and_record() -> Any:
-                    result = await response
-                    _record_safely(model, contents, result)
-                    return result
+        if self._is_async or inspect.iscoroutinefunction(generate_content):
+            async def await_and_record() -> Any:
+                model_name, context = _span_context(model, contents)
+                with context as active:
+                    response = await generate_content(*args, **kwargs)
+                    _record_safely(active, model_name, response)
+                    return response
 
-                return await_and_record()
-        except Exception:  # noqa: BLE001 - instrumentation must not affect host code
-            log.debug("anvil: Gemini instrumentation failed", exc_info=True)
+            return await_and_record()
+
+        model_name, context = _span_context(model, contents)
+        with context as active:
+            response = generate_content(*args, **kwargs)
+            _record_safely(active, model_name, response)
             return response
-
-        _record_safely(model, contents, response)
-        return response
 
 
 class _ClientProxy:
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, is_async: bool = False) -> None:
         self._client = client
+        self._is_async = is_async
 
     def __getattr__(self, name: str) -> Any:
         value = getattr(self._client, name)
         if name == "models":
-            return _ModelsProxy(value)
+            return _ModelsProxy(value, is_async=self._is_async)
         if name == "aio":
-            return _ClientProxy(value)
+            return _ClientProxy(value, is_async=True)
         return value
 
 
