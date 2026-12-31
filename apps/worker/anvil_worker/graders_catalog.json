@@ -4,12 +4,12 @@
     {
       "name": "starts_with_or_ends_with",
       "kind": "deterministic",
-      "description": "Scores 1 when the output starts with the configured prefix or ends with the configured suffix.",
+      "description": "Scores 1 when the output starts with the configured prefix and/or ends with the configured suffix. When both are set, both must match.",
       "config_schema": {
         "type": "object",
         "properties": {
           "prefix": { "type": "string", "title": "Prefix" },
-          "suffix": { "type": "string", "title": "Suffix" }
+          "suffix": { "type": "string", "title": "Suffix" }, "strip": { "type": "boolean", "title": "Strip output first", "default": true }
         },
         "additionalProperties": false
       }
