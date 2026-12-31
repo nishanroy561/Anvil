@@ -192,6 +192,22 @@ class RegexMatch:
         return GradeResult(1.0 if matched else 0.0, detail)
 
 
+class StartsWithOrEndsWith:
+    name = "starts_with_or_ends_with"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        text = _as_text(output)
+        prefix = str(config.get("prefix") or "")
+        suffix = str(config.get("suffix") or "")
+        if not prefix and not suffix:
+            return GradeResult(0.0, {"reason": "no prefix or suffix configured"})
+        if prefix and text.startswith(prefix):
+            return GradeResult(1.0, {"matched": "prefix", "prefix": prefix})
+        if suffix and text.endswith(suffix):
+            return GradeResult(1.0, {"matched": "suffix", "suffix": suffix})
+        return GradeResult(0.0, {"reason": "output does not start or end as configured", "prefix": prefix, "suffix": suffix})
+
+
 BUILTINS = (
     ValidJson(),
     Contains(),
@@ -200,4 +216,5 @@ BUILTINS = (
     ExactMatch(),
     CitationPresent(),
     RegexMatch(),
+    StartsWithOrEndsWith(),
 )
