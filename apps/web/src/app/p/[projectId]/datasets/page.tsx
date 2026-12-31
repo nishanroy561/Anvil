@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -56,8 +57,11 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="font-display text-base font-semibold tracking-tight">Datasets</h1>
-          {datasets && <span className="font-mono text-2xs text-ink-faint">{datasets.length}</span>}
+          {datasets && (
+            <span className="font-mono text-2xs text-ink-faint">{datasets.length}</span>
+          )}
         </div>
+
         <form onSubmit={onCreate} className="flex items-center gap-2">
           <label htmlFor="new-dataset" className="sr-only">
             New dataset name
@@ -86,14 +90,25 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
           <Spinner />
         </div>
       ) : datasets.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center">
-            <h2 className="font-display text-base font-semibold">No datasets yet</h2>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-lg rounded-lg border border-line bg-iron-900 p-6 text-center">
+            <h2 className="font-display text-base font-semibold">
+              Your first dataset starts here
+            </h2>
+
             <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-              A dataset is the ground truth your evals score against. Create one
-              here, then promote real traces into it from the Traces page — or
-              add items by hand.
+              Datasets store examples of your AI application's inputs and outputs.
+              Use them to evaluate your application's quality with different graders.
+              Create your first dataset to get started.
             </p>
+
+            <button
+              type="button"
+              onClick={() => document.getElementById("new-dataset")?.focus()}
+              className="btn-ember mt-5"
+            >
+              Create your first dataset
+            </button>
           </div>
         </div>
       ) : (
@@ -104,6 +119,7 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
             <span className="text-right">Created</span>
             <span />
           </div>
+
           {datasets.map((d) => (
             <div
               key={d.id}
@@ -115,10 +131,15 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
               >
                 {d.name}
               </Link>
-              <span className="text-right font-mono text-2xs text-ink">{d.item_count}</span>
+
+              <span className="text-right font-mono text-2xs text-ink">
+                {d.item_count}
+              </span>
+
               <span className="text-right font-mono text-2xs text-ink-muted">
                 {formatDateTime(d.created_at)}
               </span>
+
               <button
                 type="button"
                 onClick={() => onDelete(d)}

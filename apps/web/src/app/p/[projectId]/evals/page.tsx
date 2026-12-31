@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -54,8 +55,11 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="font-display text-base font-semibold tracking-tight">Evals</h1>
-          {runs && <span className="font-mono text-2xs text-ink-faint">{runs.length} runs</span>}
+          {runs && (
+            <span className="font-mono text-2xs text-ink-faint">{runs.length} runs</span>
+          )}
         </div>
+
         <Link href={`/p/${projectId}/evals/new`} className="btn-ember">
           New eval run
         </Link>
@@ -72,14 +76,33 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
           <Spinner />
         </div>
       ) : runs.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center">
-            <h2 className="font-display text-base font-semibold">No runs yet</h2>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-lg rounded-lg border border-line bg-iron-900 p-6 text-center">
+            <h2 className="font-display text-base font-semibold">
+              Start evaluating your AI application
+            </h2>
+
             <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-              An eval run scores a dataset with the graders you pick — from
-              exact-match checks to LLM judges. Build a dataset first, then
-              start a run here.
+              Evaluation runs score your datasets using graders such as
+              exact-match checks and LLM judges. Compare results to understand
+              how your application performs and identify areas for improvement.
             </p>
+
+            {datasets.size === 0 ? (
+              <Link
+                href={`/p/${projectId}/datasets`}
+                className="btn-ember mt-5 inline-block"
+              >
+                Create your first dataset
+              </Link>
+            ) : (
+              <Link
+                href={`/p/${projectId}/evals/new`}
+                className="btn-ember mt-5 inline-block"
+              >
+                Start your first evaluation
+              </Link>
+            )}
           </div>
         </div>
       ) : (
@@ -95,6 +118,7 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
             <span>Progress</span>
             <span className="text-right">Created</span>
           </div>
+
           {runs.map((run) => (
             <div
               key={run.id}
@@ -107,17 +131,25 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
                 aria-label={`Select ${run.name} for comparison`}
                 className="h-3.5 w-3.5 cursor-pointer accent-ember"
               />
+
               <Link
                 href={`/p/${projectId}/evals/${run.id}`}
                 className="min-w-0 truncate text-[13px] text-ink hover:underline"
               >
                 {run.name}
               </Link>
+
               <span className="min-w-0 truncate font-mono text-2xs text-ink-muted">
                 {datasets.get(run.dataset_id)?.name ?? "—"}
               </span>
+
               <RunStatus status={run.status} />
-              <RunProgress progress={run.progress} total={run.total} status={run.status} />
+              <RunProgress
+                progress={run.progress}
+                total={run.total}
+                status={run.status}
+              />
+
               <span className="text-right font-mono text-2xs text-ink-muted">
                 {formatDateTime(run.created_at)}
               </span>
@@ -135,21 +167,35 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
           <span className="font-mono text-2xs text-ink-muted">
             {selected.length} of 2 runs selected
           </span>
+
           {selected.length === 2 && !sameDataset && (
             <span className="font-mono text-2xs text-status-warn">
               these runs scored different datasets — there are no shared items to pair
             </span>
           )}
+
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" onClick={() => setSelected([])} className="btn-ghost h-7 px-2 text-2xs">
+            <button
+              type="button"
+              onClick={() => setSelected([])}
+              className="btn-ghost h-7 px-2 text-2xs"
+            >
               Clear
             </button>
+
             {selected.length === 2 && sameDataset ? (
-              <Link href={`/p/${projectId}/evals/compare?a=${a}&b=${b}`} className="btn-ember h-7 px-3 text-2xs">
+              <Link
+                href={`/p/${projectId}/evals/compare?a=${a}&b=${b}`}
+                className="btn-ember h-7 px-3 text-2xs"
+              >
                 Compare
               </Link>
             ) : (
-              <button type="button" disabled className="btn-ember h-7 px-3 text-2xs opacity-40">
+              <button
+                type="button"
+                disabled
+                className="btn-ember h-7 px-3 text-2xs opacity-40"
+              >
                 Compare
               </button>
             )}
