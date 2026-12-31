@@ -6,6 +6,11 @@ from pydantic import BaseModel, Field
 
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
+    retention_days: int | None = Field(default=None, ge=1, le=36_500)
+
+
+class ProjectUpdate(BaseModel):
+    retention_days: int | None = Field(default=None, ge=1, le=36_500)
 
 
 class ProjectOut(BaseModel):
@@ -13,8 +18,14 @@ class ProjectOut(BaseModel):
     name: str
     slug: str
     created_at: datetime
+    retention_days: int | None = None
 
     model_config = {"from_attributes": True}
+
+
+class ProjectRetentionPreview(BaseModel):
+    effective_retention_days: int | None
+    traces_to_prune: int
 
 
 class ApiKeyCreate(BaseModel):

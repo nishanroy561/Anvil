@@ -1,8 +1,9 @@
 """Retention sweep and usage rollups (plan/retention.md, ADR-0019/0022).
 
-Retention deletes traces older than `RETENTION_DAYS` in 5k batches (opt-in;
-`None` keeps everything). Usage rollups upsert monthly per-org counts using
-`GREATEST` so retention sweeps never reduce historical counts.
+Retention deletes traces outside each project's override or the global
+`RETENTION_DAYS` window in 5k batches. If neither is set, traces are kept.
+Usage rollups upsert monthly per-org counts using `GREATEST` so retention
+sweeps never reduce historical counts.
 """
 
 import asyncio
@@ -33,15 +34,18 @@ def cutoff(days: int, now: datetime | None = None) -> datetime:
     return (now or _now()) - timedelta(days=days)
 
 
-async def delete_batch(before: datetime, limit: int) -> int:
-    """Delete up to `limit` traces started before `before`.
+async def delete_batch(days: int | None, now: datetime, limit: int) -> int:
+    """Delete up to `limit` traces outside their effective retention windows.
 
     Two-step select+delete because Postgres does not support `DELETE ... LIMIT`.
     """
+    effective_days = func.coalesce(projects.c.retention_days, days)
+    before = now - func.make_interval(0, 0, 0, effective_days)
     async with transaction() as conn:
         ids = (
             await conn.execute(
                 select(traces.c.id)
+                .select_from(traces.join(projects, projects.c.id == traces.c.project_id))
                 .where(traces.c.started_at < before)
                 .order_by(traces.c.started_at)
                 .limit(limit)
@@ -56,21 +60,24 @@ async def delete_batch(before: datetime, limit: int) -> int:
 
 
 async def sweep(days: int | None = None, now: datetime | None = None) -> int:
-    """One retention pass; returns traces deleted (`days=None` deletes nothing)."""
+    """One retention pass; per-project overrides apply even if the global is unset."""
     settings = get_settings()
-    days = settings.retention_days if days is None else days
-    if days is None:
-        return 0
-    if days < 1:
-        log.error("RETENTION_DAYS=%s is not a usable window; nothing deleted", days)
-        return 0
+    use_default = days is None
+    days = settings.retention_days if use_default else days
+    if days is not None and days < 1:
+        if use_default:
+            log.error("RETENTION_DAYS=%s is not a usable window; using project overrides only", days)
+        else:
+            log.error("retention days=%s is not a usable window; nothing deleted", days)
+            return 0
+        days = None
 
-    before = cutoff(days, now)
+    now = now or _now()
     started = asyncio.get_running_loop().time()
     total = 0
 
     while True:
-        deleted = await delete_batch(before, settings.retention_batch_size)
+        deleted = await delete_batch(days, now, settings.retention_batch_size)
         if deleted == 0:
             break
         total += deleted
@@ -80,9 +87,11 @@ async def sweep(days: int | None = None, now: datetime | None = None) -> int:
 
     RETENTION_SWEEP_SECONDS.observe(asyncio.get_running_loop().time() - started)
     if total:
+        fallback = f"{days}-day global window" if days is not None else "project overrides only"
         log.info(
-            "retention deleted %d traces started before %s (%d-day window)",
-            total, before.isoformat(), days,
+            "retention deleted %d traces outside effective windows (%s)",
+            total,
+            fallback,
         )
     return total
 
@@ -203,7 +212,7 @@ class Retention:
         settings = get_settings()
         if settings.retention_days is None:
             log.info(
-                "retention idle (RETENTION_DAYS unset — traces are kept forever); "
+                "retention up (project overrides only; RETENTION_DAYS unset); "
                 "usage rollups still run daily"
             )
         else:

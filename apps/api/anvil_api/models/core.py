@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, String, Text, Uuid, func
+from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, String, Text, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,6 +31,7 @@ class Project(Base, PkUuidMixin, CreatedAtMixin):
     name: Mapped[str] = mapped_column(String(256))
     slug: Mapped[str] = mapped_column(String(256))
     alert_webhook_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ApiKey(Base, PkUuidMixin, CreatedAtMixin):
