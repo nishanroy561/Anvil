@@ -205,19 +205,23 @@ class StartsWithOrEndsWith:
         prefix = prefix or ""
         suffix = suffix or ""
         if not prefix and not suffix:
-            return GradeResult(0.0, {"reason": "no prefix or suffix configured"})
-        if prefix and text.startswith(prefix):
-            return GradeResult(1.0, {"matched": "prefix", "prefix_length": len(prefix)})
-        if suffix and text.endswith(suffix):
-            return GradeResult(1.0, {"matched": "suffix", "suffix_length": len(suffix)})
-        return GradeResult(
-            0.0,
-            {
-                "reason": "output does not start or end as configured",
-                "prefix_length": len(prefix),
-                "suffix_length": len(suffix),
-            },
-        )
+            raise ValueError("at least one of 'prefix' or 'suffix' must be a non-empty string")
+        strip = config.get("strip", True)
+        if not isinstance(strip, bool):
+            raise ValueError(f"'strip' must be a boolean, got {type(strip).__name__}")
+        if strip:
+            text = text.strip()
+        checks: dict[str, bool] = {}
+        if prefix:
+            checks["prefix_matched"] = text.startswith(prefix)
+        if suffix:
+            checks["suffix_matched"] = text.endswith(suffix)
+        detail: dict[str, Any] = {
+            **checks,
+            "prefix_length": len(prefix),
+            "suffix_length": len(suffix),
+        }
+        return GradeResult(1.0 if all(checks.values()) else 0.0, detail)
 
 
 BUILTINS = (
