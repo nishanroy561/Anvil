@@ -65,7 +65,7 @@ flowchart LR
   - Starts Prometheus metrics server (`:9101`), optional OTel tracing, and loads pricing resolvers, graders, and alert channels (built-ins + entry-point plugins unless `DEPLOYMENT_MODE=cloud`, ADR-0012).
   - Runs 8 concurrent asyncio loops with graceful `SIGINT`/`SIGTERM` drain:
     1. `Announcer` (`announce.py`) — publishes installed grader metadata and `judges_available()` to Redis (ADR-0023).
-    2. `IngestConsumer` (`ingest_consumer.py`) — consumes trace batches via shared `StreamGroup` (`streams.py`) and `parse_uuid()` (`derive.py`) with tenant + monotonic completion guards (ADR-0003), pending-entry reclaim, and DLQ after 5 failed deliveries; derives cost via `pricing.py`.
+    2. `IngestConsumer` (`ingest_consumer.py`) — consumes trace batches via shared `StreamGroup` (`streams.py`) and `parse_uuid()` (`derive.py`) with tenant + monotonic completion guards (ADR-0003), merging of traces split over several batches (`merge_traces()` in `derive.py`), pending-entry reclaim, and DLQ after 5 failed deliveries; derives cost via `pricing.py`.
     3. `run_reaper` (`ingest_consumer.py`) — marks stale `in_progress` traces as `abandoned`.
     4. `FeedbackConsumer` (`feedback_consumer.py`) — consumes feedback events via shared `StreamGroup` (`streams.py`) and `parse_uuid()` (`derive.py`), retrying/deferring if the target trace has not yet landed in Postgres, then upserting per `(trace_id, user_ref)`.
     5. `EvalRunner` (`eval_runner.py`) — claims queued eval runs, executes deterministic graders (`graders/deterministic.py`) and LLM judges (`graders/judges.py` via `providers.py`), handles heartbeats/reclaim, and optionally traces judge calls into an internal Anvil project (`dogfood.py`, ADR-0017).
