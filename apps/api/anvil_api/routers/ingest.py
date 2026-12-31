@@ -17,6 +17,7 @@ from ..services.ingest import (
     stream_depth,
     validate_batch,
 )
+from ..services.otlp import OtlpError, otlp_to_traces
 from ..services.rate_limit import enforce_rate_limit
 from ..streams import STATS_KEY
 
@@ -134,6 +135,25 @@ async def ingest_traces(
     payload = await _read_json(request, key_id)
     await _validate(payload, key_id)
     return {"accepted": await _publish(payload["traces"], context)}
+
+
+@router.post("/otlp")
+async def ingest_otlp(
+    request: Request, context: ApiKeyContext = Depends(current_api_key_context)
+):
+    """OTLP/HTTP with JSON encoding. Protobuf is not supported."""
+    key_id = str(context.api_key.id)
+    payload = await _read_json(request, key_id)
+    try:
+        traces = otlp_to_traces(payload)
+    except OtlpError as exc:
+        await record_stat(get_redis(), key_id, "invalid")
+        raise _reject(422, "invalid_payload", str(exc)) from exc
+
+    if traces:  # an empty export is valid OTLP
+        await _validate({"traces": traces}, key_id)
+        await _publish(traces, context)
+    return {"partialSuccess": {}}
 
 
 @router.get("/stats")
