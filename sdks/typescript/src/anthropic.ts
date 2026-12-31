@@ -9,20 +9,20 @@
 import { currentTrace, span } from "./tracer.js";
 import type { Span } from "./wire.js";
 
-export interface AnthropicMessageParams {
+interface AnthropicMessageParams {
   model?: string;
   system?: unknown;
   messages?: unknown;
   [key: string]: unknown;
 }
 
-export interface AnthropicContentBlock {
+interface AnthropicContentBlock {
   type?: string;
   text?: string;
   [key: string]: unknown;
 }
 
-export interface AnthropicMessageResponse {
+interface AnthropicMessageResponse {
   model?: string;
   content?: AnthropicContentBlock[] | unknown;
   usage?: {
@@ -72,55 +72,49 @@ export function wrapAnthropic<T extends AnthropicClientLike>(client: T): T {
       ...(params?.messages !== undefined ? { messages: params.messages } : {}),
     };
 
-    try {
-      return await span(
-        "anthropic.messages.create",
-        {
-          type: "llm",
-          input,
-          attributes: model ? { model } : {},
-        },
-        async (active: Span) => {
-          const response = await originalCreate(params, ...args);
+    return await span(
+      "anthropic.messages.create",
+      {
+        type: "llm",
+        input,
+        attributes: model ? { model } : {},
+      },
+      async (active: Span) => {
+        const response = await originalCreate(params, ...args);
 
-          try {
-            const responseModel = typeof response?.model === "string" ? response.model : model;
-            if (responseModel) {
-              active.attributes.model = responseModel;
-              const parentTrace = currentTrace();
-              if (parentTrace && !parentTrace.model) {
-                parentTrace.model = responseModel;
-              }
+        try {
+          const responseModel = typeof response?.model === "string" ? response.model : model;
+          if (responseModel) {
+            active.attributes.model = responseModel;
+            const parentTrace = currentTrace();
+            if (parentTrace && !parentTrace.model) {
+              parentTrace.model = responseModel;
             }
-
-            const outputText = extractOutputText(response?.content);
-            const tokensIn =
-              typeof response?.usage?.input_tokens === "number"
-                ? response.usage.input_tokens
-                : null;
-            const tokensOut =
-              typeof response?.usage?.output_tokens === "number"
-                ? response.usage.output_tokens
-                : null;
-
-            active.end({
-              output: outputText,
-              tokensIn,
-              tokensOut,
-              status: "ok",
-            });
-          } catch {
-            // ADR-0013: swallow instrumentation errors so the caller's response is untouched.
           }
 
-          return response;
-        },
-      );
-    } catch (error) {
-      // If the underlying Anthropic call itself threw, rethrow it normally.
-      // Only swallow if tracing somehow failed before calling originalCreate.
-      throw error;
-    }
+          const outputText = extractOutputText(response?.content);
+          const tokensIn =
+            typeof response?.usage?.input_tokens === "number"
+              ? response.usage.input_tokens
+              : null;
+          const tokensOut =
+            typeof response?.usage?.output_tokens === "number"
+              ? response.usage.output_tokens
+              : null;
+
+          active.end({
+            output: outputText,
+            tokensIn,
+            tokensOut,
+            status: "ok",
+          });
+        } catch {
+          // ADR-0013: swallow instrumentation errors so the caller's response is untouched.
+        }
+
+        return response;
+      },
+    );
   };
 
   return client;
