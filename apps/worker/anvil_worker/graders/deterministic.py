@@ -197,15 +197,27 @@ class StartsWithOrEndsWith:
 
     async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
         text = _as_text(output)
-        prefix = str(config.get("prefix") or "")
-        suffix = str(config.get("suffix") or "")
+        prefix = config.get("prefix")
+        suffix = config.get("suffix")
+        for field, value in (("prefix", prefix), ("suffix", suffix)):
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"'{field}' must be a string, got {type(value).__name__}")
+        prefix = prefix or ""
+        suffix = suffix or ""
         if not prefix and not suffix:
             return GradeResult(0.0, {"reason": "no prefix or suffix configured"})
         if prefix and text.startswith(prefix):
-            return GradeResult(1.0, {"matched": "prefix", "prefix": prefix})
+            return GradeResult(1.0, {"matched": "prefix", "prefix_length": len(prefix)})
         if suffix and text.endswith(suffix):
-            return GradeResult(1.0, {"matched": "suffix", "suffix": suffix})
-        return GradeResult(0.0, {"reason": "output does not start or end as configured", "prefix": prefix, "suffix": suffix})
+            return GradeResult(1.0, {"matched": "suffix", "suffix_length": len(suffix)})
+        return GradeResult(
+            0.0,
+            {
+                "reason": "output does not start or end as configured",
+                "prefix_length": len(prefix),
+                "suffix_length": len(suffix),
+            },
+        )
 
 
 BUILTINS = (
