@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from datetime import UTC, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
@@ -20,6 +21,8 @@ from ..schemas.feedback import (
     FeedbackAccepted,
     FeedbackCreate,
     FeedbackOut,
+    FeedbackTrend,
+    FeedbackTrendDay,
 )
 from ..services.feedback import count_rejection, publish_feedback
 from ..services.rate_limit import enforce_rate_limit
@@ -165,3 +168,48 @@ async def failure_inbox(
         )
 
     return FailureInboxPage(items=items, total=total or 0)
+
+
+@router.get("/projects/{project_id}/feedback/trend", response_model=FeedbackTrend)
+async def feedback_trend(
+    project_id: uuid.UUID,
+    days: int = Query(30, ge=1, le=90, description="UTC days to return, including today"),
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Daily positive/negative counts, oldest first, with empty days filled in."""
+    project = await owned_project(project_id, user, session)
+    today = datetime.now(UTC).date()
+    first = today - timedelta(days=days - 1)
+    # `timezone('UTC', ...)` so the bucket never depends on the DB session's TimeZone.
+    day = func.date(func.timezone("UTC", Feedback.created_at)).label("day")
+    rows = await session.execute(
+        select(
+            day,
+            func.count().filter(Feedback.rating > 0).label("positive"),
+            func.count().filter(Feedback.rating < 0).label("negative"),
+        )
+        .where(
+            Feedback.project_id == project.id,
+            Feedback.created_at >= datetime.combine(first, time.min, tzinfo=UTC),
+            Feedback.created_at < datetime.combine(today + timedelta(days=1), time.min, tzinfo=UTC),
+        )
+        .group_by(day)
+    )
+    counts = {row.day: (row.positive, row.negative) for row in rows}
+
+    buckets = []
+    for offset in range(days):
+        date_ = first + timedelta(days=offset)
+        positive, negative = counts.get(date_, (0, 0))
+        total = positive + negative
+        buckets.append(
+            FeedbackTrendDay(
+                date=date_,
+                positive=positive,
+                negative=negative,
+                total=total,
+                approval_rate=positive / total if total else None,
+            )
+        )
+    return FeedbackTrend(days=buckets)
