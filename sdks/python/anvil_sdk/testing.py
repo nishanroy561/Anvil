@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Iterator
 from typing import Any
 
 from . import get_client, set_client
@@ -17,7 +18,7 @@ from ._wire import Span, Trace
 
 log = logging.getLogger("anvil_sdk.testing")
 
-__all__ = ["InMemorySpanCollector"]
+__all__ = ["InMemorySpanCollector", "anvil_spans"]
 
 
 class InMemorySpanCollector:
@@ -86,3 +87,21 @@ class InMemorySpanCollector:
         with self._lock:
             prev = self._prev_clients.pop() if self._prev_clients else None
         set_client(prev)
+
+
+def _anvil_spans_fixture() -> Iterator[InMemorySpanCollector]:
+    """Yield a fresh, isolated `InMemorySpanCollector` for one test function.
+
+    Opt-in (`autouse=False`) so tests that do not request the fixture incur no
+    overhead and never touch the global Anvil client.
+    """
+    with InMemorySpanCollector() as collector:
+        yield collector
+
+
+try:
+    import pytest
+except ImportError:  # pragma: no cover - pytest is an optional dev dependency
+    anvil_spans: Any = _anvil_spans_fixture
+else:
+    anvil_spans = pytest.fixture(scope="function", name="anvil_spans")(_anvil_spans_fixture)
