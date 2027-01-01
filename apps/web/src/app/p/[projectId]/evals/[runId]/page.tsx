@@ -8,6 +8,7 @@ import { CompareAgainst } from "@/components/evals/CompareAgainst";
 import { ExportEval } from "@/components/evals/ExportEval";
 import { ResultRow, SummaryCards } from "@/components/evals/RunResults";
 import { RunProgress, RunStatus } from "@/components/evals/RunStatus";
+import { TemperatureNote } from "@/components/evals/TemperatureNote";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 const LIVE = ["queued", "running"];
@@ -62,6 +63,8 @@ export default function EvalRunPage({
     );
   }
 
+  const temperature = run.target_config?.temperature ?? null;
+
   return (
     <div className="flex h-screen flex-col">
       <header className="border-b border-line px-4 py-3">
@@ -79,6 +82,14 @@ export default function EvalRunPage({
               ? `generate · ${run.target_config.model}`
               : "re-score"}
           </span>
+          {run.prompt_version && (
+            <Link
+              href={`/p/${projectId}/prompts/${run.prompt_version.template_id}`}
+              className="min-w-0 font-mono text-2xs text-ember hover:underline [overflow-wrap:anywhere]"
+            >
+              {run.prompt_version.name} v{run.prompt_version.version}
+            </Link>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <CompareAgainst projectId={projectId} run={run} />
             <ExportEval run={run} graderNames={graderNames} />
@@ -109,6 +120,11 @@ export default function EvalRunPage({
         <div className="mt-3 max-w-xl">
           <RunProgress progress={run.progress} total={run.total} status={run.status} />
         </div>
+        {run.target_config?.mode === "generate" && temperature !== null && (
+          <div className="mt-2">
+            <TemperatureNote value={temperature} />
+          </div>
+        )}
       </header>
 
       <div className="flex-1 overflow-y-auto">

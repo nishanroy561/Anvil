@@ -8,43 +8,22 @@ import {
   archivePrompt,
   createPromptVersion,
   getPrompt,
-  getPromptVersion,
   listPromptVersions,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { draftContent, draftFrom, isUnchanged, type PromptDraft } from "@/lib/prompts";
 import type { Prompt, PromptVersion, PromptVersionSummary } from "@/lib/types";
+import { usePromptVersion } from "@/lib/usePromptVersion";
 import { PromptFields } from "@/components/prompts/PromptFields";
 import { PromptVersionDiff, PromptVersionView } from "@/components/prompts/PromptVersionView";
 import { ErrorNote, Spinner } from "@/components/ui";
-
-/** Loads one version's text. Saved versions never change, so only the number matters. */
-function useVersion(promptId: string, number: number) {
-  const [version, setVersion] = useState<PromptVersion | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let stale = false;
-    setFailed(false);
-    getPromptVersion(promptId, number)
-      .then((v) => {
-        if (!stale) setVersion(v);
-      })
-      .catch(() => {
-        if (!stale) setFailed(true);
-      });
-    return () => {
-      stale = true;
-    };
-  }, [promptId, number]);
-  return { version: version?.version === number ? version : null, failed };
-}
 
 function Loading({ failed }: { failed: boolean }) {
   return failed ? <ErrorNote message="Couldn't load this version. Try again." /> : <Spinner />;
 }
 
 function SelectedVersion({ promptId, number }: { promptId: string; number: number }) {
-  const { version, failed } = useVersion(promptId, number);
+  const { version, failed } = usePromptVersion(promptId, number);
   return version ? <PromptVersionView version={version} /> : <Loading failed={failed} />;
 }
 
@@ -80,8 +59,8 @@ function VersionSelect({
 function Compare({ promptId, latest }: { promptId: string; latest: number }) {
   const [from, setFrom] = useState(latest - 1);
   const [to, setTo] = useState(latest);
-  const a = useVersion(promptId, from);
-  const b = useVersion(promptId, to);
+  const a = usePromptVersion(promptId, from);
+  const b = usePromptVersion(promptId, to);
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -155,7 +134,7 @@ function NewVersion({
   latest: number;
   onSaved: () => void;
 }) {
-  const { version, failed } = useVersion(promptId, latest);
+  const { version, failed } = usePromptVersion(promptId, latest);
   return version ? (
     <NewVersionForm promptId={promptId} base={version} onSaved={onSaved} />
   ) : (

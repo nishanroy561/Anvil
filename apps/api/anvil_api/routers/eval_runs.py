@@ -20,6 +20,9 @@ from ..models import (
     DatasetSnapshotItem,
     EvalResult,
     EvalRun,
+    Project,
+    PromptTemplate,
+    PromptVersion,
     Trace,
 )
 from ..redis_client import get_redis
@@ -30,6 +33,7 @@ from ..schemas.evaluation import (
     EvalRunOut,
     GraderConfig,
     GraderInfo,
+    PromptVersionRef,
     RunComparison,
     TargetConfig,
 )
@@ -42,6 +46,7 @@ from ..services.graders_catalog import (
     validate_grader_config,
 )
 from ..streams import EVAL_JOBS_STREAM
+from .prompts import owned_prompt
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +87,64 @@ async def owned_run(run_id: uuid.UUID, caller: Caller, session: AsyncSession) ->
         raise NOT_FOUND
     await owned_project(run.project_id, caller, session)
     return run
+
+
+async def run_outs(runs: list[EvalRun], session: AsyncSession) -> list[EvalRunOut]:
+    """Serializes runs, naming the prompt version of each in one query."""
+    outs = [EvalRunOut.model_validate(run) for run in runs]
+    ids = {out.prompt_version_id for out in outs if out.prompt_version_id is not None}
+    if ids:
+        rows = await session.execute(
+            select(
+                PromptVersion.id,
+                PromptVersion.template_id,
+                PromptVersion.version,
+                PromptTemplate.name,
+            )
+            .join(PromptTemplate, PromptTemplate.id == PromptVersion.template_id)
+            .where(PromptVersion.id.in_(ids))
+        )
+        refs = {row.id: PromptVersionRef.model_validate(row) for row in rows}
+        for out in outs:
+            out.prompt_version = refs.get(out.prompt_version_id)
+    return outs
+
+
+async def run_out(run: EvalRun, session: AsyncSession) -> EvalRunOut:
+    return (await run_outs([run], session))[0]
+
+
+async def usable_prompt_version(
+    version_id: uuid.UUID, project: Project, caller: Caller, session: AsyncSession
+) -> PromptVersion:
+    """The version, if a new run in `project` may use it."""
+    version = await session.get(PromptVersion, version_id)
+    if version is None:
+        raise NOT_FOUND
+    template = await owned_prompt(version.template_id, caller, session)
+    if template.project_id != project.id:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "prompt_project_mismatch",
+                "message": "The prompt version does not belong to the dataset's project.",
+            },
+        )
+    if template.archived_at is not None:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "prompt_archived",
+                "message": "This prompt is archived, so it can't be used for a new run.",
+            },
+        )
+    return version
+
+
+def merge_prompt_version(target: TargetConfig, version: PromptVersion) -> TargetConfig:
+    """The saved text and config, with any config value the request sets taking priority."""
+    overrides = target.model_dump(exclude_none=True)
+    return TargetConfig(**{**version.config, "prompt": version.user_template, **overrides})
 
 
 async def require_free_run_slot(project_id: uuid.UUID, session: AsyncSession) -> None:
@@ -204,19 +267,31 @@ async def create_eval_run(
                 },
             )
 
+    target = body.target
+    version = None
+    if body.prompt_version_id is not None:
+        version = await usable_prompt_version(body.prompt_version_id, project, caller, session)
+        target = merge_prompt_version(target, version)
+
     item_count = await runnable_item_count(dataset, session, snapshot)
 
     await require_free_run_slot(project.id, session)
 
-    validate_run_config(body.target, body.graders)
+    validate_run_config(target, body.graders)
+
+    target_config = target.model_dump()
+    if version is not None:
+        # Not a `TargetConfig` field: that would add it to schedules and unlinked runs too.
+        target_config["system"] = version.system_template
 
     run = EvalRun(
         project_id=project.id,
         dataset_id=dataset.id,
         snapshot_id=body.snapshot_id,
+        prompt_version_id=body.prompt_version_id,
         name=body.name,
         status="queued",
-        target_config=body.target.model_dump(),
+        target_config=target_config,
         grader_config={"graders": [g.model_dump() for g in body.graders]},
         progress=0,
         total=item_count,
@@ -226,7 +301,7 @@ async def create_eval_run(
     await session.refresh(run)
     await enqueue(run.id)
 
-    return EvalRunOut.model_validate(run)
+    return await run_out(run, session)
 
 
 @router.get("/projects/{project_id}/eval-runs", response_model=list[EvalRunOut])
@@ -244,7 +319,7 @@ async def list_eval_runs(
     rows = await session.execute(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
-    return [EvalRunOut.model_validate(r) for r in rows.scalars()]
+    return await run_outs(list(rows.scalars()), session)
 
 
 @router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)
@@ -361,7 +436,7 @@ async def get_eval_run(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    return EvalRunOut.model_validate(await owned_run(run_id, caller, session))
+    return await run_out(await owned_run(run_id, caller, session), session)
 
 
 @router.get("/eval-runs/{run_id}/results", response_model=EvalResultPage)
@@ -405,7 +480,7 @@ async def cancel_run(run: EvalRun, session: AsyncSession) -> EvalRunOut:
     run.completed_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(run)
-    return EvalRunOut.model_validate(run)
+    return await run_out(run, session)
 
 
 @router.post("/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
@@ -489,4 +564,4 @@ async def retry_eval_errors(
     await session.commit()
     await session.refresh(run)
     await enqueue(run.id)
-    return EvalRunOut.model_validate(run)
+    return await run_out(run, session)

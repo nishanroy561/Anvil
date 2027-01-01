@@ -1,7 +1,5 @@
 import type { EvalRun } from "@/lib/types";
 
-type Target = EvalRun["target_config"];
-
 const FIELDS = [
   ["Mode", "mode"],
   ["Model", "model"],
@@ -27,9 +25,10 @@ function promptRanges(a: string, b: string) {
 }
 
 function Prompt({
-  label, lines, defined, first, tail, side,
+  label, lines, defined, missing, first, tail, side,
 }: {
   label: string;
+  missing: string;
   lines: string[];
   defined: boolean;
   first: number;
@@ -54,25 +53,38 @@ function Prompt({
           {after.length > 0 && after.join("\n")}
         </pre>
       ) : (
-        <p className="mt-1 text-2xs text-ink-faint">{defined ? "Empty prompt" : "Prompt not recorded"}</p>
+        <p className="mt-1 text-2xs text-ink-faint">{defined ? "Empty prompt" : missing}</p>
       )}
     </div>
   );
 }
 
-export function TargetConfigComparison({ a, b, nameA, nameB }: {
-  a: Target;
-  b: Target;
+const versionLabel = ({ prompt_version: v }: EvalRun) => (v ? `${v.name} v${v.version}` : null);
+
+export function TargetConfigComparison({ a: runA, b: runB, nameA, nameB }: {
+  a: EvalRun;
+  b: EvalRun;
   nameA: string;
   nameB: string;
 }) {
+  const a = runA.target_config;
+  const b = runB.target_config;
   const promptA = a?.prompt ?? null;
   const promptB = b?.prompt ?? null;
-  const rows = FIELDS.map(([label, key]) => ({
-    label, a: a?.[key] ?? null, b: b?.[key] ?? null,
-  }));
+  // An empty system text is never sent, so it counts as none.
+  const systemA = a?.system || null;
+  const systemB = b?.system || null;
+  const rows = FIELDS.map(([label, key]) => {
+    const values = { a: a?.[key] ?? null, b: b?.[key] ?? null };
+    return { label, ...values, changed: values.a !== values.b };
+  });
   const promptChanged = promptA !== promptB;
-  const changed = promptChanged || rows.some((row) => row.a !== row.b);
+  const systemChanged = systemA !== systemB;
+  const linked = Boolean(runA.prompt_version_id || runB.prompt_version_id);
+  // By id: an archived prompt's name can be reused, so two labels can match.
+  const versionChanged = runA.prompt_version_id !== runB.prompt_version_id;
+  const changed =
+    promptChanged || systemChanged || versionChanged || rows.some((row) => row.changed);
 
   return (
     <section aria-labelledby="target-config-title" className="min-w-0 border-b border-line px-4 py-3">
@@ -90,11 +102,24 @@ export function TargetConfigComparison({ a, b, nameA, nameB }: {
           <span />
           <p className="font-medium text-ink">{nameA}</p>
           <p className="font-medium text-ink">{nameB}</p>
+          {linked && (
+            <div className="contents">
+              <p className="text-ink-muted">
+                Prompt version
+                {versionChanged && <span className="block text-status-warn">Changed</span>}
+              </p>
+              <p className="font-mono text-ink">{versionLabel(runA) ?? "None"}</p>
+              <p className="font-mono text-ink">{versionLabel(runB) ?? "None"}</p>
+            </div>
+          )}
           {rows.map((row) => (
             <div key={row.label} className="contents">
               <p className="text-ink-muted">
                 {row.label}
-                {row.a !== row.b && <span className="block text-status-warn">Changed</span>}
+                {row.changed && <span className="block text-status-warn">Changed</span>}
+                {row.label === "Temperature" && (row.a !== null || row.b !== null) && (
+                  <span className="block">Saved, not sent</span>
+                )}
               </p>
               <p className="font-mono text-ink">{row.a ?? "Not recorded"}</p>
               <p className="font-mono text-ink">{row.b ?? "Not recorded"}</p>
@@ -103,8 +128,27 @@ export function TargetConfigComparison({ a, b, nameA, nameB }: {
         </div>
       )}
 
+      {systemChanged ? (
+        <PromptDiff
+          title="Show changed system text"
+          missing="No system text"
+          a={systemA}
+          b={systemB}
+          nameA={nameA}
+          nameB={nameB}
+        />
+      ) : systemA !== null ? (
+        <p className="mt-2 text-2xs text-ink-muted">System text unchanged.</p>
+      ) : null}
       {promptChanged ? (
-        <PromptDiff a={promptA} b={promptB} nameA={nameA} nameB={nameB} />
+        <PromptDiff
+          title="Show changed prompt templates"
+          missing="Prompt not recorded"
+          a={promptA}
+          b={promptB}
+          nameA={nameA}
+          nameB={nameB}
+        />
       ) : promptA !== null ? (
         <p className="mt-2 text-2xs text-ink-muted">Prompt template unchanged.</p>
       ) : null}
@@ -112,7 +156,9 @@ export function TargetConfigComparison({ a, b, nameA, nameB }: {
   );
 }
 
-function PromptDiff({ a, b, nameA, nameB }: {
+function PromptDiff({ title, missing, a, b, nameA, nameB }: {
+  title: string;
+  missing: string;
   a: string | null;
   b: string | null;
   nameA: string;
@@ -121,10 +167,10 @@ function PromptDiff({ a, b, nameA, nameB }: {
   const { left, right, first, tail } = promptRanges(a ?? "", b ?? "");
   return (
     <details className="mt-2">
-      <summary className="cursor-pointer text-[13px] text-ember">Show changed prompt templates</summary>
+      <summary className="cursor-pointer text-[13px] text-ember">{title}</summary>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
-        <Prompt label={nameA} lines={left} defined={a !== null} first={first} tail={tail} side="a" />
-        <Prompt label={nameB} lines={right} defined={b !== null} first={first} tail={tail} side="b" />
+        <Prompt label={nameA} lines={left} defined={a !== null} missing={missing} first={first} tail={tail} side="a" />
+        <Prompt label={nameB} lines={right} defined={b !== null} missing={missing} first={first} tail={tail} side="b" />
       </div>
     </details>
   );

@@ -120,8 +120,8 @@ function CompareView({ projectId }: { projectId: string }) {
       </div>
 
       <TargetConfigComparison
-        a={runs.a.target_config}
-        b={runs.b.target_config}
+        a={runs.a}
+        b={runs.b}
         nameA={nameA}
         nameB={nameB}
       />
