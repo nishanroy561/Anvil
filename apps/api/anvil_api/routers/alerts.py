@@ -19,8 +19,10 @@ from ..schemas.monitoring import (
     AlertRuleCreate,
     AlertRuleOut,
     AlertRuleUpdate,
+    ChannelTestResult,
     WebhookUpdate,
 )
+from ..services.alert_test import sample_payload, send_test
 
 router = APIRouter(prefix="/v1", tags=["alerts"])
 
@@ -198,3 +200,34 @@ async def get_alert_webhook(
 ):
     project = await owned_project(project_id, caller, session)
     return WebhookUpdate(alert_webhook_url=project.alert_webhook_url)
+
+
+@router.post(
+    "/projects/{project_id}/alert-channels/{channel_id}/test", response_model=ChannelTestResult
+)
+async def test_alert_channel(
+    project_id: uuid.UUID,
+    channel_id: str,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Sends a synthetic alert to a configured channel. A failed delivery is a
+    normal 200 answer with `delivered: false`; errors never include the URL."""
+    project = await owned_project(project_id, caller, session)
+    # The webhook is the only channel a project can configure today.
+    if channel_id != "webhook":
+        raise NOT_FOUND
+    if not project.alert_webhook_url:
+        raise HTTPException(
+            400,
+            detail={"code": "no_webhook", "message": "Save a webhook URL before testing it."},
+        )
+    payload = sample_payload(project.id)
+    status, error = await send_test(
+        project.alert_webhook_url,
+        payload,
+        allow_private=get_settings().allow_private_webhooks,
+    )
+    return ChannelTestResult(
+        delivered=error is None, status_code=status, error=error, payload=payload
+    )

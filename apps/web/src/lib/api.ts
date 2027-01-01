@@ -312,6 +312,18 @@ export const listAlertEvents = (projectId: string, activeOnly = false) =>
 export const getAlertWebhook = (projectId: string) =>
   request<{ alert_webhook_url: string | null }>(`/v1/projects/${projectId}/alert-webhook`);
 
+export type ChannelTestResult = {
+  delivered: boolean;
+  status_code: number | null;
+  error: string | null;
+  payload: Record<string, unknown>;
+};
+
+export const testAlertChannel = (projectId: string, channelId: string) =>
+  request<ChannelTestResult>(`/v1/projects/${projectId}/alert-channels/${channelId}/test`, {
+    method: "POST",
+  });
+
 export const setAlertWebhook = (projectId: string, url: string | null) =>
   request<{ alert_webhook_url: string | null }>(`/v1/projects/${projectId}/alert-webhook`, {
     method: "PATCH",

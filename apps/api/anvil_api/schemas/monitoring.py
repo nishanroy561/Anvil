@@ -118,3 +118,11 @@ class AlertEventOut(BaseModel):
 
 class WebhookUpdate(BaseModel):
     alert_webhook_url: str | None = None
+
+
+class ChannelTestResult(BaseModel):
+    delivered: bool
+    status_code: int | None
+    error: str | None
+    # What was sent, so the dashboard can show it.
+    payload: dict
