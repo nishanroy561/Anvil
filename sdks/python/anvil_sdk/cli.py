@@ -160,6 +160,25 @@ class Api:
     def compare(self, a: str, b: str) -> dict:
         return self._check(self._client.get("/v1/eval-runs/compare", params={"a": a, "b": b}))
 
+    def list_datasets(self, project_id: str) -> list[dict]:
+        return self._check(self._client.get(f"/v1/projects/{project_id}/datasets"))
+
+    def list_eval_runs(
+        self,
+        project_id: str,
+        *,
+        dataset_id: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict]:
+        params: dict[str, Any] = {}
+        if dataset_id is not None:
+            params["dataset_id"] = dataset_id
+        if limit is not None:
+            params["limit"] = limit
+        return self._check(
+            self._client.get(f"/v1/projects/{project_id}/eval-runs", params=params or None)
+        )
+
     def close(self) -> None:
         self._client.close()
 
@@ -180,6 +199,29 @@ def wait_for(api: Api, run_id: str, timeout_s: float, out) -> dict:
 
 def _fmt(value: float | None, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
+
+
+def _fmt_ts(value: str | None) -> str:
+    if not value:
+        return "-"
+    return value[:19].replace("T", " ")
+
+
+def _print_table(headers: list[str], rows: list[list[str]], out) -> None:
+    """Render an ASCII table with column widths fitted to headers and rows."""
+    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
+    print("  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)), file=out)
+    print("  ".join("-" * w for w in widths), file=out)
+    for row in rows:
+        print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)), file=out)
+
+
+def _resolve_api_config(args: argparse.Namespace) -> tuple[str, str]:
+    api_key = args.api_key or os.getenv("ANVIL_API_KEY")
+    if not api_key:
+        raise CliError("no API key: set ANVIL_API_KEY or pass --api-key")
+    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    return base_url, api_key
 
 
 def _health_status(value: Any) -> str:
@@ -258,10 +300,7 @@ def check_regressions(comparison: dict, out) -> list[str]:
 
 
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
-    api_key = args.api_key or os.getenv("ANVIL_API_KEY")
-    if not api_key:
-        raise CliError("no API key: set ANVIL_API_KEY or pass --api-key")
-    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    base_url, api_key = _resolve_api_config(args)
 
     config = load_config(args.config)
     dataset_id = args.dataset or config.get("dataset")
@@ -359,6 +398,71 @@ def cmd_traces_tail(args: argparse.Namespace, out) -> int:
         api.close()
 
 
+def cmd_datasets_list(args: argparse.Namespace, out) -> int:
+    base_url, api_key = _resolve_api_config(args)
+    api = Api(base_url, api_key)
+    try:
+        datasets = api.list_datasets(args.project)
+    finally:
+        api.close()
+
+    if args.json:
+        print(json.dumps(datasets, indent=2), file=out)
+        return EXIT_OK
+
+    if not datasets:
+        print("no datasets found", file=out)
+        return EXIT_OK
+
+    rows = [
+        [
+            str(d.get("id", "-")),
+            str(d.get("name", "-")),
+            str(d.get("item_count", 0)),
+            _fmt_ts(d.get("created_at")),
+        ]
+        for d in datasets
+    ]
+    _print_table(["id", "name", "items", "created"], rows, out)
+    return EXIT_OK
+
+
+def cmd_evals_list(args: argparse.Namespace, out) -> int:
+    base_url, api_key = _resolve_api_config(args)
+    api = Api(base_url, api_key)
+    try:
+        runs = api.list_eval_runs(args.project, dataset_id=args.dataset, limit=args.limit)
+    finally:
+        api.close()
+
+    if args.json:
+        print(json.dumps(runs, indent=2), file=out)
+        return EXIT_OK
+
+    if not runs:
+        print("no eval runs found", file=out)
+        return EXIT_OK
+
+    rows = [
+        [
+            str(r.get("id", "-")),
+            str(r.get("name", "-")),
+            str(r.get("status", "-")),
+            f"{r.get('progress', 0)}/{r.get('total', 0)}",
+            str(r.get("dataset_id", "-")),
+            _fmt_ts(r.get("created_at")),
+        ]
+        for r in runs
+    ]
+    _print_table(["id", "name", "status", "progress", "dataset_id", "created"], rows, out)
+    return EXIT_OK
+
+
+def _add_connection_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
+    subparser.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+
+
 def cmd_health(args: argparse.Namespace, out) -> int:
     import httpx
 
@@ -430,8 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="fail if any grader significantly regressed against this run",
     )
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds to wait")
-    run.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
-    run.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+    _add_connection_args(run)
     run.set_defaults(func=cmd_eval_run)
     traces = sub.add_parser("traces", help="trace commands").add_subparsers(
         dest="command", required=True
@@ -445,6 +548,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tail.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
     tail.set_defaults(func=cmd_traces_tail)
+
+    datasets = sub.add_parser("datasets", help="dataset commands").add_subparsers(
+        dest="command", required=True
+    )
+    datasets_list = datasets.add_parser("list", help="list datasets in a project")
+    datasets_list.add_argument("--project", required=True, help="project id")
+    datasets_list.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(datasets_list)
+    datasets_list.set_defaults(func=cmd_datasets_list)
+
+    evals = sub.add_parser("evals", help="eval run commands").add_subparsers(
+        dest="command", required=True
+    )
+    evals_list = evals.add_parser("list", help="list recent eval runs in a project")
+    evals_list.add_argument("--project", required=True, help="project id")
+    evals_list.add_argument("--dataset", help="filter by dataset id")
+    evals_list.add_argument("--limit", type=int, help="max number of runs to return")
+    evals_list.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(evals_list)
+    evals_list.set_defaults(func=cmd_evals_list)
     return parser
 
 

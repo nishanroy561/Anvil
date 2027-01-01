@@ -204,6 +204,24 @@ something that isn't JSON, the trace is dropped and a warning is logged.
 Fields over 100 KB are truncated to a preview before sending, mirroring the
 server-side policy so large payloads degrade instead of 413ing.
 
+## CLI
+
+Install with `pip install 'anvil-sdk[cli]'` (PyYAML optional if `eval.yaml` is JSON).
+Set `ANVIL_API_KEY` (and optionally `ANVIL_BASE_URL`, defaulting to `http://localhost:8000`)
+or pass `--api-key` and `--base-url`:
+
+```bash
+# Discover dataset IDs and recent eval run IDs for a project
+anvil datasets list --project <project-id>
+anvil datasets list --project <project-id> --json
+
+anvil evals list --project <project-id>
+anvil evals list --project <project-id> --dataset <dataset-id> --limit 10 --json
+
+# Run an evaluation and gate CI on thresholds / baseline regression
+anvil eval run --dataset <dataset-id> --config eval.yaml --wait --min-score accuracy=0.8
+```
+
 ## Tests
 
 ```bash
