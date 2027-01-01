@@ -7,6 +7,7 @@ statistics module that only proves it can find an effect is half-tested, and
 the half it skipped is the half this product exists for.
 """
 
+import math
 import uuid
 
 import numpy as np
@@ -133,15 +134,43 @@ def test_mcnemar_matches_hand_computed_values():
     assert _mcnemar_exact(5, 5) == 1.0
 
 
-def test_mcnemar_only_runs_for_binary_graders():
-    """Continuous scores get a CI but no McNemar p-value — the test is defined
-    on discordant pairs, which graded 0.4 vs 0.7 does not have."""
+def test_binary_uses_mcnemar_and_continuous_uses_wilcoxon():
+    """Binary graders keep exact McNemar; continuous scores use signed ranks."""
     binary = compare_grader("g", pairs([(0, 1)] * 20 + [(1, 1)] * 20))
     continuous = compare_grader("g", pairs([(0.4, 0.7)] * 40))
 
-    assert binary["p_value"] is not None
-    assert continuous["p_value"] is None
+    assert binary["p_value"] == pytest.approx(2 / 2**20)
+    assert continuous["p_value"] is not None
+    assert 0.0 <= continuous["p_value"] <= 1.0
     assert continuous["ci"] is not None
+
+
+def test_continuous_signed_rank_detects_clear_directional_change():
+    result = compare_grader("g", pairs([(0.1, 0.1 + i * 0.01) for i in range(1, 41)]))
+
+    assert result["p_value"] is not None
+    assert result["p_value"] < 0.001
+
+
+def test_continuous_signed_rank_uses_average_ranks_for_ties():
+    result = compare_grader("g", pairs([(0.0, 0.25), (0.0, 0.25), (0.0, 0.25), (0.0, 0.75)]))
+
+    expected = math.erfc((4.5 / math.sqrt(7)) / math.sqrt(2))
+    assert result["p_value"] == pytest.approx(expected)
+
+
+def test_continuous_signed_rank_all_zero_deltas_return_one():
+    result = compare_grader("g", pairs([(0.4, 0.4)] * 4))
+
+    assert result["p_value"] == 1.0
+
+
+def test_continuous_signed_rank_handles_small_and_empty_samples():
+    small = compare_grader("g", pairs([(0.4, 0.7)]))
+    empty = compare_grader("g", [])
+
+    assert small["p_value"] == 1.0
+    assert empty["p_value"] is None
 
 
 def test_mcnemar_is_exact_not_approximated():

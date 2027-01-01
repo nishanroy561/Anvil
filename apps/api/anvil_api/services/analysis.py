@@ -53,6 +53,34 @@ def _mcnemar_exact(only_a: int, only_b: int) -> float:
     return min(1.0, 2.0 * tail / (2**n))
 
 
+def _wilcoxon_signed_rank_normal(deltas: Sequence[float]) -> float:
+    """Tie-corrected, two-sided normal approximation for paired signed ranks."""
+    nonzero = [delta for delta in deltas if delta != 0.0]
+    if not nonzero:
+        return 1.0
+
+    ordered = sorted((abs(delta), delta) for delta in nonzero)
+    positive_rank_sum = 0.0
+    squared_rank_sum = 0.0
+    start = 0
+    while start < len(ordered):
+        end = start + 1
+        while end < len(ordered) and ordered[end][0] == ordered[start][0]:
+            end += 1
+
+        # Average ranks handle ties; their squared sum gives the tie-corrected variance.
+        average_rank = ((start + 1) + end) / 2.0
+        squared_rank_sum += (end - start) * average_rank**2
+        positive_rank_sum += sum(average_rank for _, delta in ordered[start:end] if delta > 0.0)
+        start = end
+
+    mean_rank_sum = len(ordered) * (len(ordered) + 1) / 4.0
+    standard_deviation = math.sqrt(squared_rank_sum / 4.0)
+    distance = max(0.0, abs(positive_rank_sum - mean_rank_sum) - 0.5)
+    p_value = math.erfc(distance / (standard_deviation * math.sqrt(2.0)))
+    return min(1.0, max(0.0, p_value))
+
+
 def _bootstrap_ci(deltas: np.ndarray) -> tuple[float, float]:
     """Percentile CI of the mean paired delta, over `BOOTSTRAP_RESAMPLES`."""
     rng = np.random.default_rng(BOOTSTRAP_SEED)
@@ -207,12 +235,15 @@ def compare_grader(
     result["ci"] = [lo, hi]
 
     has_repeated_units = cluster_count is not None and cluster_count < n
-    # Infer binary from data so 0/1 plugin graders get exact McNemar automatically.
-    # Omit McNemar when clusters repeat because it assumes independent paired items.
-    if not has_repeated_units and all(s in (0.0, 1.0) for s in scores_a + scores_b):
-        only_a = sum(1 for a, b, _ in pairs if a == 1.0 and b == 0.0)
-        only_b = sum(1 for a, b, _ in pairs if a == 0.0 and b == 1.0)
-        result["p_value"] = _mcnemar_exact(only_a, only_b)
+    # Both tests assume independent pairs, so omit them when cluster IDs repeat.
+    if not has_repeated_units:
+        # Infer binary from data so 0/1 plugin graders keep exact McNemar.
+        if all(s in (0.0, 1.0) for s in scores_a + scores_b):
+            only_a = sum(1 for a, b, _ in pairs if a == 1.0 and b == 0.0)
+            only_b = sum(1 for a, b, _ in pairs if a == 0.0 and b == 1.0)
+            result["p_value"] = _mcnemar_exact(only_a, only_b)
+        else:
+            result["p_value"] = _wilcoxon_signed_rank_normal(deltas.tolist())
 
     ci_spans_zero = lo <= 0.0 <= hi
     effective_n = cluster_count if cluster_count is not None else n
