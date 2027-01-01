@@ -11,6 +11,7 @@ import type {
   FailureInboxPage,
   GraderInfo,
   MetricsOverview,
+  ModelUsageBreakdown,
   Monitor,
   MonitorSample,
   MonitorScoreSeries,
@@ -215,6 +216,19 @@ export const cancelEvalRun = (runId: string) =>
 
 export const compareEvalRuns = (a: string, b: string) =>
   request<RunComparison>(`/v1/eval-runs/compare?a=${a}&b=${b}`);
+
+export const modelUsageBreakdown = (
+  projectId: string,
+  opts: { since?: string; until?: string } = {},
+) => {
+  const params = new URLSearchParams();
+  if (opts.since) params.set("since", opts.since);
+  if (opts.until) params.set("until", opts.until);
+  const qs = params.toString();
+  return request<ModelUsageBreakdown>(
+    `/v1/projects/${projectId}/usage/by-model${qs ? `?${qs}` : ""}`,
+  );
+};
 
 export const metricsOverview = (projectId: string, opts: { since?: string; interval?: "hour" | "day" } = {}) => {
   const params = new URLSearchParams();

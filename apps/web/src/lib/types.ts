@@ -109,6 +109,20 @@ export interface UsageSummary {
   current_month: UsageMonth | null;
 }
 
+interface ModelUsage {
+  model: string | null;
+  trace_count: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+}
+
+export interface ModelUsageBreakdown {
+  models: ModelUsage[];
+  since: string;
+  until: string | null;
+}
+
 interface TimeBucket {
   bucket: string;
   traces: number;
