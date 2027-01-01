@@ -8,7 +8,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import ApiKeyContext, current_api_key_context, current_user
+from ..auth import ApiKeyContext, current_ingest_key_context, current_user
 from ..config import get_settings
 from ..db import get_session
 from ..deps import owned_project
@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 @router.post("/feedback", status_code=202, response_model=FeedbackAccepted)
 async def submit_feedback(
     body: FeedbackCreate,
-    context: ApiKeyContext = Depends(current_api_key_context),
+    context: ApiKeyContext = Depends(current_ingest_key_context),
 ):
     """Queue feedback (202). Trace existence is checked asynchronously by the worker."""
     settings = get_settings()

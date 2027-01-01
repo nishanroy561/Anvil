@@ -95,7 +95,12 @@ async function handleComment({ github, context, core }) {
 
     const params = { ...context.repo, issue_number: issue.number };
     const { data: current } = await github.rest.issues.get(params);
-    if (current.state !== "open" || (current.assignees ?? []).length > 0) {
+    if (current.state !== "open") {
+      return;
+    }
+
+    const assignees = current.assignees ?? [];
+    if (assignees.some((a) => a.login === author.login)) {
       return;
     }
 
@@ -107,9 +112,24 @@ async function handleComment({ github, context, core }) {
       (c) =>
         c.user?.type === "Bot" &&
         c.body?.includes(`@${author.login}`) &&
-        c.body?.includes("/claim")
+        (c.body?.includes("/claim") || c.body?.includes("already assigned"))
     );
     if (alreadyNudged) {
+      return;
+    }
+
+    if (assignees.length > 0) {
+      const holders = assignees.map((a) => `@${a.login}`).join(", ");
+      const openIssuesUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee`;
+      await github.rest.issues.createComment({
+        ...params,
+        body: [
+          `Hi @${author.login}, this issue is already assigned to ${holders}.`,
+          "",
+          `- Browse [unassigned open issues](${openIssuesUrl}) and comment \`/claim\` on one you'd like to pick up!`,
+          `- Join the [Anvil Discord](${DISCORD_URL}) for help and updates.`,
+        ].join("\n"),
+      });
       return;
     }
 

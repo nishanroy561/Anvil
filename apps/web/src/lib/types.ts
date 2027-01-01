@@ -14,10 +14,14 @@ export interface Project {
   created_at: string;
 }
 
+export type ApiKeyScope = "ingest" | "read" | "full";
+
 export interface ApiKey {
   id: string;
   key_prefix: string;
   name: string;
+  scope: ApiKeyScope;
+  expires_at: string | null;
   created_at: string;
   revoked_at: string | null;
 }
@@ -84,6 +88,27 @@ export interface TraceDetail extends TraceSummary {
   feedback_events: FeedbackEvent[];
 }
 
+interface SessionTurn extends TraceSummary {
+  input: unknown;
+  output: unknown;
+}
+
+export interface SessionReplay {
+  project_id: string;
+  session_id: string;
+  turn_count: number;
+  total_cost_usd: number;
+  total_latency_ms: number;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  error_count: number;
+  feedback_negative: number;
+  feedback_positive: number;
+  started_at: string | null;
+  ended_at: string | null;
+  turns: SessionTurn[];
+}
+
 export interface FailureInboxItem {
   trace: TraceSummary;
   feedback: FeedbackEvent[];
@@ -107,6 +132,20 @@ export interface UsageSummary {
   months: UsageMonth[];
   retention_days: number | null;
   current_month: UsageMonth | null;
+}
+
+interface ModelUsage {
+  model: string | null;
+  trace_count: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+}
+
+export interface ModelUsageBreakdown {
+  models: ModelUsage[];
+  since: string;
+  until: string | null;
 }
 
 interface TimeBucket {

@@ -32,6 +32,36 @@
       }
     },
     {
+      "name": "valid_markdown_links",
+      "kind": "deterministic",
+      "description": "Scores 1 when Markdown links use well-formed URLs with allowed schemes. Does not check network reachability.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "allowed_schemes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "default": ["https", "http"],
+            "title": "Allowed URL schemes",
+            "description": "URL schemes accepted in Markdown links."
+          },
+          "require_at_least_one": {
+            "type": "boolean",
+            "default": false,
+            "title": "Require a link",
+            "description": "Fail when the output contains no Markdown links."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "contains",
       "kind": "deterministic",
       "description": "Scores 1 when the output contains the given text or matches the regex.",
@@ -139,6 +169,24 @@
       }
     },
     {
+      "name": "no_pii",
+      "kind": "deterministic",
+      "description": "Scores 1 when the output contains no PII or secrets.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["email", "phone", "ssn", "credit_card", "api_key"] },
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Categories"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",
@@ -152,6 +200,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "additionalProperties": false
@@ -171,6 +227,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "additionalProperties": false
@@ -195,6 +259,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "additionalProperties": false
@@ -219,6 +291,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "required": ["rubric"],

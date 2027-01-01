@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from redis.exceptions import RedisError
 
-from ..auth import ApiKeyContext, current_api_key_context
+from ..auth import ApiKeyContext, current_api_key_context, current_ingest_key_context
 from ..config import get_settings
 from ..redis_client import get_redis
 from ..services.ingest import (
@@ -30,7 +30,7 @@ def _reject(status: int, code: str, message: str, **extra) -> HTTPException:
 
 @router.post("/traces", status_code=202)
 async def ingest_traces(
-    request: Request, context: ApiKeyContext = Depends(current_api_key_context)
+    request: Request, context: ApiKeyContext = Depends(current_ingest_key_context)
 ):
     settings = get_settings()
     redis = get_redis()

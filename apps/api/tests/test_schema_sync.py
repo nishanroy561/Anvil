@@ -44,3 +44,13 @@ def test_json_schema_config_validation():
     assert validate_grader_config("json_schema", {"schema": {"type": "object"}}) is None
     for config in ({}, {"schema": False}, {"schema": {"type": "bogus"}}):
         assert "schema" in validate_grader_config("json_schema", config)
+
+
+def test_no_pii_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    assert "no_pii" in builtin_names()
+    assert validate_grader_config("no_pii", {}) is None
+    assert validate_grader_config("no_pii", {"categories": ["email"]}) is None
+    assert validate_grader_config("no_pii", {"categories": []}) is not None
+    assert validate_grader_config("no_pii", {"categories": ["bogus"]}) is not None
