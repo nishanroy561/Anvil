@@ -36,6 +36,8 @@ export type {
   GeminiLike,
   GeminiUsageMetadata,
 } from "./gemini.js";
+export { wrapOpenAI } from "./openai.js";
+export type { OpenAIClientLike } from "./openai.js";
 export { MAX_FIELD_BYTES, Span, Trace } from "./wire.js";
 export type { RedactHook, SpanType, Status } from "./wire.js";
 
