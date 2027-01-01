@@ -332,16 +332,18 @@ async def test_no_route_open_to_a_read_key_returns_the_webhook_url(tenant):
     )
     assert run.status_code == 201, run.text
     rule = (await tenant.client.post(f"{project}/alert-rules", json=RULE)).json()
+    event_id = uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO alert_events (id, rule_id, fired_at, value, notified) "
                 "VALUES (:id, :rule_id, now(), 1, true)"
             ),
-            {"id": uuid.uuid4(), "rule_id": uuid.UUID(rule["id"])},
+            {"id": event_id, "rule_id": uuid.UUID(rule["id"])},
         )
     ids = {
         "project_id": tenant.project_id,
+        "event_id": str(event_id),
         "dataset_id": schedule["dataset_id"],
         "schedule_id": schedule["id"],
         "run_id": run.json()["id"],
@@ -421,6 +423,7 @@ KEY_ROUTES = {
     "DELETE /v1/alert-rules/{rule_id}": FULL,
     "GET /v1/projects/{project_id}/alert-events": READ,
     "GET /v1/projects/{project_id}/alert-events/count": READ,
+    "GET /v1/projects/{project_id}/alert-events/{event_id}/deliveries": READ,
     "PATCH /v1/projects/{project_id}/alert-webhook": FULL,
     "GET /v1/projects/{project_id}/alert-webhook": FULL,
     "POST /v1/projects/{project_id}/alert-channels/{channel_id}/test": FULL,
