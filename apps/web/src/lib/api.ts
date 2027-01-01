@@ -1,6 +1,7 @@
 import type {
   AlertEvent,
   AlertComparison,
+  AlertDelivery,
   AlertMetric,
   AlertRule,
   ApiKey,
@@ -360,6 +361,9 @@ export const listAlertEvents = (projectId: string, activeOnly = false) =>
   request<AlertEvent[]>(
     `/v1/projects/${projectId}/alert-events${activeOnly ? "?active=true" : ""}`,
   );
+
+export const listAlertDeliveries = (projectId: string, eventId: string) =>
+  request<AlertDelivery[]>(`/v1/projects/${projectId}/alert-events/${eventId}/deliveries`);
 
 export const getAlertWebhook = (projectId: string) =>
   request<{ alert_webhook_url: string | null }>(`/v1/projects/${projectId}/alert-webhook`);

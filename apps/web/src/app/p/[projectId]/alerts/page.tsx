@@ -144,7 +144,7 @@ export default function AlertsPage({ params }: { params: { projectId: string } }
                 </thead>
                 <tbody>
                   {events.map((e) => (
-                    <EventRow key={e.id} event={e} />
+                    <EventRow key={e.id} projectId={projectId} event={e} />
                   ))}
                 </tbody>
               </table>

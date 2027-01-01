@@ -386,6 +386,17 @@ export interface AlertRule {
   created_at: string;
 }
 
+export interface AlertDelivery {
+  id: string;
+  channel: string;
+  kind: "fired" | "resolved";
+  attempt: number;
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  attempted_at: string;
+}
+
 export interface AlertEvent {
   id: string;
   rule_id: string;
