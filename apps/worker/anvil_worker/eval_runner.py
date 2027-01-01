@@ -87,6 +87,46 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
     return output, usage.get("input_tokens"), usage.get("output_tokens")
 
 
+async def _grade(
+    item: dict, output: Any, graders: list[dict], generating: bool, model_factory: Any
+) -> tuple[dict[str, Any], dict[str, str], float]:
+    """Run `graders` over one output. Returns (scores, reasoning, judge cost)."""
+    scores: dict[str, Any] = {}
+    reasoning: dict[str, str] = {}
+    judge_cost = 0.0
+
+    meta = item.get("metadata") or {}
+    # Flag rescore matches where recorded_output == expected_output (ADR-0018).
+    self_referential = not generating and _as_text(output) == _as_text(item["expected_output"])
+    context = GradeContext(
+        input=item["input"],
+        expected_output=item["expected_output"],
+        chunks=meta.get("chunks"),
+        metadata=meta,
+        model_factory=model_factory,
+    )
+    for spec in graders:
+        name = spec.get("name", "")
+        result, grader_error = await run_grader(name, output, context, spec.get("config") or {})
+        if grader_error is not None:
+            scores[name] = {"error": grader_error}
+            continue
+        scores[name] = {"score": result.score, "detail": result.detail}
+        if self_referential and compares_expected(name):
+            scores[name]["tautological"] = True
+        if result.reasoning:
+            reasoning[name] = result.reasoning
+        if result.tokens_in is not None and result.tokens_out is not None:
+            judge_price = resolve_price(result.model)
+            if judge_price:
+                this_grader = (result.tokens_in / 1_000_000) * judge_price[0] + (
+                    result.tokens_out / 1_000_000
+                ) * judge_price[1]
+                judge_cost += this_grader
+                scores[name]["cost_usd"] = round(this_grader, 8)
+    return scores, reasoning, judge_cost
+
+
 async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     """Score one item. Never raises — failures become the row's `error`."""
     started = time.perf_counter()
@@ -112,35 +152,7 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     judge_cost = 0.0
 
     if error is None:
-        meta = item_meta
-        # Flag rescore matches where recorded_output == expected_output (ADR-0018).
-        self_referential = not generating and _as_text(output) == _as_text(item["expected_output"])
-        context = GradeContext(
-            input=item["input"],
-            expected_output=item["expected_output"],
-            chunks=meta.get("chunks"),
-            metadata=meta,
-            model_factory=model_factory,
-        )
-        for spec in graders:
-            name = spec.get("name", "")
-            result, grader_error = await run_grader(name, output, context, spec.get("config") or {})
-            if grader_error is not None:
-                scores[name] = {"error": grader_error}
-                continue
-            scores[name] = {"score": result.score, "detail": result.detail}
-            if self_referential and compares_expected(name):
-                scores[name]["tautological"] = True
-            if result.reasoning:
-                reasoning[name] = result.reasoning
-            if result.tokens_in is not None and result.tokens_out is not None:
-                judge_price = resolve_price(result.model)
-                if judge_price:
-                    this_grader = (result.tokens_in / 1_000_000) * judge_price[0] + (
-                        result.tokens_out / 1_000_000
-                    ) * judge_price[1]
-                    judge_cost += this_grader
-                    scores[name]["cost_usd"] = round(this_grader, 8)
+        scores, reasoning, judge_cost = await _grade(item, output, graders, generating, model_factory)
 
     price = resolve_price(target.get("model"))
     cost = None
