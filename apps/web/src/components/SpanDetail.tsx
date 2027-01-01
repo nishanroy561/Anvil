@@ -7,6 +7,7 @@ import { JsonView } from "./JsonView";
 import { StatusBadge } from "./StatusBadge";
 import { CopyButton } from "./ui";
 import { SPAN_COLORS } from "./spanColors";
+import { SpanTypeBadge } from "./SpanTypeBadge";
 
 function formatJson(value: unknown): string {
   return JSON.stringify(value, null, 2) ?? String(value);
@@ -144,8 +145,8 @@ export function SpanDetail({ span }: { span: Span }) {
           <StatusBadge status={span.status} />
         </div>
 
-        <div className="mt-1.5 flex items-center gap-2 font-mono text-2xs text-ink-faint">
-          <span>{span.type}</span>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-2xs text-ink-faint">
+          <SpanTypeBadge type={span.type} />
           <span>·</span>
           <span title={span.id}>{shortId(span.id)}</span>
           <CopyButton value={span.id} label="Copy span ID" />

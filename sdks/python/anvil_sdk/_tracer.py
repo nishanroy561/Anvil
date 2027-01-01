@@ -34,6 +34,27 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"[:2000]
 
 
+def _capture_otel_metadata(obj: Trace) -> None:
+    """Correlate the finishing trace with the caller's active OTel span, if any."""
+    try:
+        if "otel" in obj.metadata:
+            return
+
+        from opentelemetry.trace import get_current_span
+
+        context = get_current_span().get_span_context()
+        if context.is_valid:
+            obj.metadata = {
+                **obj.metadata,
+                "otel": {
+                    "trace_id": f"{context.trace_id:032x}",
+                    "span_id": f"{context.span_id:016x}",
+                },
+            }
+    except Exception:  # noqa: BLE001 - optional OTel failures must not interrupt tracing.
+        pass
+
+
 @contextmanager
 def trace(
     name: str,
@@ -70,6 +91,7 @@ def trace(
         try:
             if obj.ended_at is None:
                 obj.end(status=obj.status if obj.status == "error" else "ok")
+            _capture_otel_metadata(obj)
             target = client or get_client()
             if target is not None:
                 target.submit(obj)
@@ -137,6 +159,7 @@ def start_trace(name: str, **kwargs: Any) -> Trace:
         except ValueError:
             # Ended in a different context; contextvar will go out of scope, still submit.
             pass
+        _capture_otel_metadata(obj)
         target = get_client()
         if target is not None:
             target.submit(obj)

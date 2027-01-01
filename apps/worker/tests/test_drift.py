@@ -1,0 +1,234 @@
+"""Drift detection, attribution, and session coherence. Pure functions: no services, no keys."""
+
+import itertools
+import math
+import random
+
+import pytest
+from anvil_worker.drift import classify_drift, compute_session_coherence
+
+
+def noisy(rng, mean, n, spread=8):
+    """Scores between 0 and 1 around `mean`."""
+    return [rng.betavariate(mean * spread, (1 - mean) * spread) for _ in range(n)]
+
+
+def anchors(rng, n, change=0.0):
+    """Two scorings of the same items, with the second one moved by `change`."""
+    quality = [rng.uniform(0.35, 0.9) for _ in range(n)]
+    baseline = [q + rng.uniform(-0.05, 0.05) for q in quality]
+    live = [q + change + rng.uniform(-0.05, 0.05) for q in quality]
+    return live, baseline
+
+
+@pytest.mark.parametrize("mean", [0.1, 0.5, 0.9])
+@pytest.mark.parametrize("alpha", [0.05, 0.4])
+def test_the_false_alarm_limit_holds_exactly(mean, alpha):
+    """Go through every pass/fail stream of 12 scores instead of sampling some.
+
+    Under the null, a fair bet has an expected value of exactly 1.
+    """
+    expected = alarms = 0.0
+    for stream in itertools.product((0.0, 1.0), repeat=12):
+        probability = math.prod(mean if score else 1 - mean for score in stream)
+        result = classify_drift(stream, mean, alpha=alpha)
+        expected += probability * result.e_value
+        alarms += probability * (result.verdict != "no_drift")
+    assert expected == pytest.approx(1.0)
+    assert alarms <= alpha
+
+
+@pytest.mark.parametrize("mean", [0.5, 0.8, 0.95])
+def test_stationary_streams_rarely_alarm_when_checked_after_every_score(mean):
+    rng = random.Random(7)
+    streams = 200
+    alarms = sum(
+        classify_drift(noisy(rng, mean, 600), mean).verdict != "no_drift" for _ in range(streams)
+    )
+    # At the 5% limit, more than 20 alarms in 200 streams would happen about once in 1,000 runs.
+    assert alarms <= 20
+
+
+@pytest.mark.parametrize("before", [0, 500])
+@pytest.mark.parametrize("change", [-0.15, 0.15])
+def test_a_shift_is_found_within_100_scores(before, change):
+    rng = random.Random(11)
+    found = 0
+    for _ in range(100):
+        steady = noisy(rng, 0.7, before)
+        shifted = noisy(rng, 0.7 + change, 100)
+        found += (
+            classify_drift(steady, 0.7).verdict == "no_drift"
+            and classify_drift(steady + shifted, 0.7).verdict == "system_drift"
+        )
+    assert found >= 90
+
+
+def test_a_drop_with_steady_anchors_is_the_system():
+    rng = random.Random(1)
+    live, baseline = anchors(rng, 100)
+    result = classify_drift(noisy(rng, 0.6, 100), 0.8, live, baseline)
+    assert result.verdict == "system_drift"
+    assert result.e_value >= 20
+    assert result.anchor_e_value < 20
+
+
+def test_a_drop_with_moved_anchors_is_the_judge():
+    rng = random.Random(2)
+    live, baseline = anchors(rng, 100, change=-0.2)
+    result = classify_drift(noisy(rng, 0.6, 100), 0.8, live, baseline)
+    assert result.verdict == "judge_drift"
+    assert result.e_value >= 20
+    assert result.anchor_e_value >= 20
+
+
+def test_moved_anchors_are_the_judge_even_when_live_scores_hold():
+    rng = random.Random(3)
+    live, baseline = anchors(rng, 100, change=-0.2)
+    result = classify_drift([0.8] * 100, 0.8, live, baseline)
+    assert result.verdict == "judge_drift"
+
+
+def test_without_anchors_a_drop_is_reported_as_the_system():
+    result = classify_drift([0.5] * 50, 0.9)
+    assert result.verdict == "system_drift"
+    assert result.anchor_e_value is None
+
+
+def test_no_scores_are_no_evidence():
+    result = classify_drift([], 0.9, [], [])
+    assert (result.verdict, result.e_value, result.anchor_e_value) == ("no_drift", 1.0, 1.0)
+
+
+@pytest.mark.parametrize("mean", [0.0, 0.5, 1.0])
+def test_long_constant_streams_on_the_baseline_stay_quiet(mean):
+    assert classify_drift([mean] * 50_000, mean).verdict == "no_drift"
+
+
+@pytest.mark.parametrize("mean", [0.0, 1.0])
+def test_a_shift_away_from_either_end_is_found(mean):
+    assert classify_drift([abs(mean - 0.3)] * 100, mean).verdict == "system_drift"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"live_scores": [0.5, 1.2]}, "live_scores"),
+        ({"live_scores": [math.nan]}, "live_scores"),
+        ({"baseline_mean": -0.1}, "baseline_mean"),
+        ({"alpha": 0}, "alpha"),
+        ({"alpha": 1}, "alpha"),
+        ({"anchor_live_scores": [0.5]}, "go together"),
+        ({"anchor_baseline_scores": [0.5]}, "go together"),
+        ({"anchor_live_scores": [0.5], "anchor_baseline_scores": []}, "length"),
+        ({"anchor_live_scores": [2], "anchor_baseline_scores": [1]}, "anchor_live_scores"),
+        ({"anchor_live_scores": [1], "anchor_baseline_scores": [2]}, "anchor_baseline_scores"),
+    ],
+)
+def test_bad_input_is_refused(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        classify_drift(**{"live_scores": [0.5], "baseline_mean": 0.5, **kwargs})
+
+
+def _turn(inp, out=None, status="ok"):
+    return {"input": inp, "output": out, "status": status}
+
+
+def test_coherent_beats_context_loss_and_reask_loops_when_status_ok():
+    coherent = compute_session_coherence(
+        [
+            _turn("Where is order ORD-1234?", "Order ORD-1234 shipped via UPS."),
+            _turn("Update delivery for ord-1234.", "ord-1234 delivery updated."),
+            _turn("Keep ord-1234 delivery updated.", "Confirmed ord-1234."),
+        ]
+    )
+    context_loss = compute_session_coherence(
+        [
+            _turn("Where is order ORD-1234?", "Order ORD-1234 shipped via UPS."),
+            _turn("What is the weather in Tokyo?", "Tokyo is sunny."),
+            _turn("Reset database node pg-42.", "Node pg-42 reset."),
+        ]
+    )
+    reask_loop = compute_session_coherence(
+        [
+            _turn("Cancel invoice INV-900.", "Invoice INV-900 is active."),
+            _turn("No, I meant cancel invoice INV-900.", "Invoice INV-900 is active."),
+            _turn("Try again, cancel invoice INV-900.", "Invoice INV-900 is active."),
+        ]
+    )
+    assert coherent["coherence_score"] > 0.8 and coherent["reask_rate"] == 0.0
+    assert coherent["error_cascade_count"] == 0 and context_loss["communication_closure"] == 0.0
+    assert context_loss["coherence_score"] < coherent["coherence_score"]
+    assert reask_loop["reask_rate"] == 1.0
+    assert all(r["is_reask"] and r["is_correction"] for r in reask_loop["turns"][1:])
+    assert reask_loop["coherence_score"] < coherent["coherence_score"]
+
+
+def test_repeat_reask_and_error_cascades():
+    repeat = compute_session_coherence(
+        [
+            _turn("Reset password for acct-9", "General FAQ link."),
+            _turn("Please reset password for acct-9", "General FAQ link."),
+            _turn("Reset password for acct-9", "General FAQ link."),
+        ]
+    )
+    isolated = compute_session_coherence(
+        [
+            _turn("Step one", "Failed", "error"),
+            _turn("Step one retry", "Ok", "ok"),
+            _turn("Step two", "Failed", "error"),
+        ]
+    )
+    cascade = compute_session_coherence(
+        [
+            _turn("Step one", "Failed", "error"),
+            _turn("Step two", "Failed", "ERROR"),
+            _turn("Step three", "Failed", "timeout"),
+            _turn("Step four", "Recovered", "ok"),
+        ]
+    )
+    assert repeat["reask_rate"] == 1.0 and isolated["error_cascade_count"] == 0
+    assert cascade["error_cascade_count"] == 2
+    assert [t["error_streak"] for t in cascade["turns"]] == [1, 2, 3, 0]
+    assert cascade["coherence_score"] < isolated["coherence_score"]
+
+
+def test_mappings_case_folding_safe_defaults_and_no_pii():
+    nested = compute_session_coherence(
+        [
+            _turn({"query": "Check INV-42"}, {"messages": [{"content": "Invoice INV-42 open"}]}),
+            _turn({"content": "Close inv-42 invoice"}, {"response": "inv-42 closed"}),
+        ]
+    )
+    assert nested["turns"][1]["identifier_overlap"] == 1.0
+    assert nested["turns"][1]["transition_closure"] > 0.7
+    empty = compute_session_coherence([])
+    assert empty["coherence_score"] == 0.5 and empty["turn_count"] == 0 and empty["turns"] == []
+    assert empty["communication_closure"] is None
+    messy = compute_session_coherence([{}, _turn(None, None), "bad"])  # type: ignore[list-item]
+    assert 0.0 <= messy["coherence_score"] <= 1.0
+    assert all(t["transition_closure"] is None for t in messy["turns"])
+    pii = compute_session_coherence(
+        [
+            _turn("Email alice@example.com key ak_secret1234567890", "Sent to 555-0199"),
+            _turn("Confirm alice@example.com", "Done"),
+        ]
+    )
+    assert all(s not in str(pii) for s in ("alice@example.com", "ak_secret1234567890", "555-0199"))
+
+
+def test_consecutive_errors_lower_score_even_without_text():
+    turns = [_turn(None, status="error") for _ in range(3)]
+    report = compute_session_coherence(turns)
+    assert report["error_cascade_count"] == 2
+    assert report["communication_closure"] is None
+    assert report["coherence_score"] == 0.3
+
+
+def test_distinct_ticket_identifiers_break_continuity():
+    first = _turn("Where is my parcel?", "Ticket CASE-33")
+    same = compute_session_coherence([first, _turn("Ticket case-33")])
+    other = compute_session_coherence([first, _turn("Ticket CASE-75")])
+    assert same["coherence_score"] == 1.0
+    assert other["turns"][1]["identifier_overlap"] == 0.0
+    assert other["coherence_score"] < same["coherence_score"]

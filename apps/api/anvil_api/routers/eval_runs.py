@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
@@ -23,6 +23,7 @@ from ..models import (
     Project,
     PromptTemplate,
     PromptVersion,
+    Trace,
 )
 from ..redis_client import get_redis
 from ..schemas.evaluation import (
@@ -36,7 +37,7 @@ from ..schemas.evaluation import (
     RunComparison,
     TargetConfig,
 )
-from ..services.analysis import compare_runs
+from ..services.analysis import ClusterBy, compare_runs
 from ..services.graders_catalog import (
     announced_judges_available,
     announced_plugins,
@@ -350,14 +351,22 @@ async def delete_eval_run(
     await session.commit()
 
 
-@router.get("/eval-runs/compare", response_model=RunComparison)
+@router.get("/eval-runs/compare", response_model=RunComparison, response_model_exclude_unset=True)
 async def compare_eval_runs(
     a: uuid.UUID = Query(..., description="Baseline run"),
     b: uuid.UUID = Query(..., description="Run being judged against the baseline"),
+    cluster_by: ClusterBy | None = Query(
+        None, description="Resample source sessions or dataset metadata.cluster_id as blocks."
+    ),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
     """Paired comparison of two runs over the same dataset (ADR-0008).
+
+    Use cluster_by=session_id for source trace sessions or cluster_by=cluster_id
+    for dataset item metadata. Missing keys form single-item groups. The baseline
+    key takes precedence when both snapshots provide a key. Each grader reports
+    its usable group count and requires at least 30 groups for a verdict.
 
     Declared before `/eval-runs/{run_id}` so FastAPI does not match "compare" as a run_id.
     """
@@ -377,16 +386,27 @@ async def compare_eval_runs(
         )
 
     async def _rows(run: EvalRun) -> list[dict]:
-        result = await session.execute(select(EvalResult).where(EvalResult.run_id == run.id))
-        return [
-            {
-                "item_id": r.item_id,
-                "scores": r.scores,
-                "latency_ms": r.latency_ms,
-                "cost_usd": r.cost_usd,
-            }
-            for r in result.scalars()
-        ]
+        stmt = select(
+            EvalResult.item_id, EvalResult.scores, EvalResult.latency_ms, EvalResult.cost_usd
+        ).where(EvalResult.run_id == run.id)
+        if cluster_by:
+            # Snapshot results retain the source item ID, even after the live item is gone.
+            if run.snapshot_id is not None:
+                item = DatasetSnapshotItem
+                match = and_(
+                    item.snapshot_id == run.snapshot_id, item.source_item_id == EvalResult.item_id
+                )
+            else:
+                item = DatasetItem
+                match = and_(item.dataset_id == run.dataset_id, item.id == EvalResult.item_id)
+            stmt = stmt.outerjoin(item, match)
+            if cluster_by == "session_id":
+                stmt = stmt.outerjoin(
+                    Trace, and_(Trace.id == item.source_trace_id, Trace.project_id == run.project_id)
+                ).add_columns(Trace.session_id)
+            else:
+                stmt = stmt.add_columns(item.meta.label("metadata"))
+        return [dict(row) for row in (await session.execute(stmt)).mappings()]
 
     rows_a, rows_b = await _rows(run_a), await _rows(run_b)
 
@@ -405,6 +425,7 @@ async def compare_eval_runs(
         },
         rows_a,
         rows_b,
+        cluster_by=cluster_by,
     )
     return RunComparison(**comparison)
 

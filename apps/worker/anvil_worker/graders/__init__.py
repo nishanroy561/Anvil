@@ -41,6 +41,7 @@ class GradeContext:
     metadata: dict | None = None
     model_factory: Any = None
     cost_usd: float | None = None
+    spans: list[dict[str, Any]] | None = None
 
 
 class Grader(Protocol):

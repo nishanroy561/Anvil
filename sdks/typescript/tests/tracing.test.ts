@@ -1,6 +1,6 @@
 /** Trace/span shape: nesting, status, observe(), schema conformance. */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as anvil from "../src/index.js";
 import { MAX_FIELD_BYTES } from "../src/wire.js";
@@ -193,5 +193,137 @@ describe("tracing", () => {
     const batch = queued(server);
     validateBatch(batch);
     expect(batch[0].spans).toHaveLength(1000);
+  });
+});
+
+describe("OpenTelemetry metadata capture", () => {
+  const TRACE_ID = "0123456789abcdef0123456789abcdef";
+  const SPAN_ID = "0123456789abcdef";
+
+  afterEach(() => {
+    vi.doUnmock("node:module");
+    vi.resetModules();
+  });
+
+  async function loadWithOtel(requireImpl: (id: string) => unknown) {
+    vi.resetModules();
+    vi.doMock("node:module", () => ({
+      createRequire: () => requireImpl,
+    }));
+    const mod = await import("../src/index.js");
+    const captured: Record<string, unknown>[] = [];
+    mod.setClient({
+      submit: (traceObj) => {
+        captured.push(traceObj.toWire());
+      },
+    } as unknown as Parameters<typeof mod.setClient>[0]);
+    return { mod, captured };
+  }
+
+  it("attaches metadata.otel for trace(), startTrace(), and standalone span()", async () => {
+    const otelApi = {
+      trace: {
+        getActiveSpan: () => ({
+          spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID }),
+        }),
+      },
+      isSpanContextValid: () => true,
+    };
+    const { mod, captured } = await loadWithOtel((id) => {
+      if (id === "@opentelemetry/api") return otelApi;
+      throw new Error(`unexpected module: ${id}`);
+    });
+
+    await mod.trace("traced", async () => "ok");
+    const manual = mod.startTrace("manual");
+    manual.end({ output: "done" });
+    await mod.span("standalone", () => "val");
+    mod.setClient(null);
+
+    expect(captured).toHaveLength(3);
+    validateBatch(captured);
+    for (const row of captured) {
+      expect((row.metadata as Record<string, unknown>).otel).toEqual({
+        trace_id: TRACE_ID,
+        span_id: SPAN_ID,
+      });
+    }
+  });
+
+  it("preserves caller-provided metadata.otel", async () => {
+    const otelApi = {
+      trace: {
+        getActiveSpan: () => ({
+          spanContext: () => ({ traceId: TRACE_ID, spanId: SPAN_ID }),
+        }),
+      },
+    };
+    const { mod, captured } = await loadWithOtel(() => otelApi);
+    const custom = { trace_id: "custom-trace", span_id: "custom-span" };
+
+    await mod.trace("custom", { metadata: { otel: custom } }, () => "ok");
+    mod.setClient(null);
+
+    validateBatch(captured);
+    expect((captured[0].metadata as Record<string, unknown>).otel).toEqual(custom);
+  });
+
+  it("skips invalid or all-zero span contexts", async () => {
+    let current = { traceId: "0".repeat(32), spanId: SPAN_ID };
+    let valid = true;
+    const otelApi = {
+      trace: {
+        getActiveSpan: () => ({ spanContext: () => current }),
+      },
+      isSpanContextValid: () => valid,
+    };
+    const { mod, captured } = await loadWithOtel(() => otelApi);
+
+    await mod.trace("zero-trace", () => "ok");
+    current = { traceId: TRACE_ID, spanId: "0".repeat(16) };
+    await mod.trace("zero-span", () => "ok");
+    current = { traceId: TRACE_ID, spanId: SPAN_ID };
+    valid = false;
+    await mod.trace("invalid-flag", () => "ok");
+    mod.setClient(null);
+
+    validateBatch(captured);
+    for (const row of captured) {
+      expect((row.metadata as Record<string, unknown>).otel).toBeUndefined();
+    }
+  });
+
+  it("falls back silently when @opentelemetry/api is absent", async () => {
+    const { mod, captured } = await loadWithOtel(() => {
+      const err = new Error("Cannot find module '@opentelemetry/api'");
+      (err as NodeJS.ErrnoException).code = "MODULE_NOT_FOUND";
+      throw err;
+    });
+
+    await mod.trace("no-otel", () => "ok");
+    mod.setClient(null);
+
+    validateBatch(captured);
+    expect((captured[0].metadata as Record<string, unknown>).otel).toBeUndefined();
+  });
+
+  it("swallows exceptions thrown by getActiveSpan() or spanContext()", async () => {
+    const otelApi = {
+      trace: {
+        getActiveSpan: () => ({
+          spanContext: () => {
+            throw new Error("otel exploded");
+          },
+        }),
+      },
+    };
+    const { mod, captured } = await loadWithOtel(() => otelApi);
+
+    const result = await mod.trace("safe", () => "still-works");
+    mod.setClient(null);
+
+    expect(result).toBe("still-works");
+    validateBatch(captured);
+    expect((captured[0].metadata as Record<string, unknown>).otel).toBeUndefined();
   });
 });

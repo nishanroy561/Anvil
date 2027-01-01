@@ -1,5 +1,14 @@
 export type TraceStatus = "ok" | "error" | "in_progress" | "abandoned";
-export type SpanType = "llm" | "retrieval" | "tool" | "embedding" | "chain" | "custom";
+export type SpanType =
+  | "llm"
+  | "retrieval"
+  | "tool"
+  | "embedding"
+  | "chain"
+  | "custom"
+  | "agent"
+  | "handoff"
+  | "guardrail";
 
 export interface UserOut {
   id: string;

@@ -6,9 +6,72 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createRequire } from "node:module";
 
 import { Span, Trace, type SpanType, type TraceInit } from "./wire.js";
 import { getClient } from "./index.js";
+
+const INVALID_TRACE_ID = "0".repeat(32);
+const INVALID_SPAN_ID = "0".repeat(16);
+
+interface OtelSpanContext {
+  traceId?: unknown;
+  spanId?: unknown;
+}
+
+interface OtelApi {
+  trace?: {
+    getActiveSpan?: () => { spanContext?: () => OtelSpanContext | undefined } | undefined;
+  };
+  isSpanContextValid?: (ctx: OtelSpanContext) => boolean;
+}
+
+let cachedOtelApi: OtelApi | null | undefined;
+
+function loadOtelApi(): OtelApi | null {
+  if (cachedOtelApi !== undefined) return cachedOtelApi;
+  try {
+    const require = createRequire(import.meta.url);
+    cachedOtelApi = (require("@opentelemetry/api") as OtelApi) ?? null;
+  } catch {
+    cachedOtelApi = null;
+  }
+  return cachedOtelApi;
+}
+
+function readOtelContext(): { trace_id: string; span_id: string } | null {
+  try {
+    const api = loadOtelApi();
+    const ctx = api?.trace?.getActiveSpan?.()?.spanContext?.();
+    if (!ctx) return null;
+    if (typeof api?.isSpanContextValid === "function" && !api.isSpanContextValid(ctx)) {
+      return null;
+    }
+    const { traceId, spanId } = ctx;
+    if (
+      typeof traceId !== "string" ||
+      typeof spanId !== "string" ||
+      traceId.length === 0 ||
+      spanId.length === 0 ||
+      traceId === INVALID_TRACE_ID ||
+      spanId === INVALID_SPAN_ID
+    ) {
+      return null;
+    }
+    return { trace_id: traceId, span_id: spanId };
+  } catch {
+    return null;
+  }
+}
+
+function attachOtelMetadata(traceObj: Trace): void {
+  try {
+    if (traceObj.metadata.otel !== undefined) return;
+    const otel = readOtelContext();
+    if (otel) traceObj.metadata.otel = otel;
+  } catch {
+  }
+}
 
 interface Scope {
   trace: Trace | null;
@@ -63,6 +126,7 @@ export async function trace<T>(
   const options = typeof optionsOrFn === "function" ? {} : optionsOrFn;
   const fn = (typeof optionsOrFn === "function" ? optionsOrFn : maybeFn)!;
   const obj = new Trace({ name, ...options });
+  attachOtelMetadata(obj);
 
   return storage.run({ trace: obj, span: null }, async () => {
     try {
@@ -129,6 +193,7 @@ export async function span<T>(
  */
 export function startTrace(name: string, options: TraceOptions = {}): Trace {
   const obj = new Trace({ name, ...options });
+  attachOtelMetadata(obj);
   obj.onEnd = ship;
   return obj;
 }

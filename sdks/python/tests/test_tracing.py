@@ -1,6 +1,11 @@
 """Trace/span shape: nesting, status, the decorator, and schema conformance."""
 
 import asyncio
+import builtins
+import sys
+from contextlib import contextmanager
+from types import SimpleNamespace
+from uuid import uuid4
 
 import anvil_sdk as anvil
 import pytest
@@ -9,6 +14,155 @@ from anvil_sdk._wire import MAX_FIELD_BYTES, TRUNCATED_FLAG
 
 def queued(client) -> list:
     return list(client._queue)
+
+
+@pytest.fixture(params=["managed", "manual"])
+def trace_scope(request):
+    if request.param == "managed":
+        return anvil.trace
+
+    @contextmanager
+    def manual(name, metadata):
+        trace = anvil.start_trace(name, metadata=metadata)
+        try:
+            yield trace
+        finally:
+            trace.end()
+
+    return manual
+
+
+@pytest.fixture
+def otel_api(monkeypatch):
+    api = SimpleNamespace()
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace", api)
+    api.get_current_span = lambda: _otel_span()
+    return api
+
+
+def _otel_span(*, is_valid=True, trace_id=0xAB, span_id=0xCD):
+    context = SimpleNamespace(is_valid=is_valid, trace_id=trace_id, span_id=span_id)
+    return SimpleNamespace(get_span_context=lambda: context)
+
+
+def test_trace_finishes_with_otel_absent(client, trace_scope, monkeypatch):
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace", None)
+    with trace_scope("answer", metadata={"source": "test"}):
+        pass
+    (payload,) = queued(client)
+    assert payload["metadata"] == {"source": "test"}
+    assert payload["status"] == "ok"
+
+
+def test_trace_captures_valid_otel_span_at_completion(client, trace_scope, otel_api, validate_batch):
+    metadata = {"source": "test"}
+    otel_api.get_current_span = lambda: _otel_span(trace_id=1, span_id=2)
+    with trace_scope("answer", metadata=metadata) as trace:
+        assert "otel" not in trace.metadata
+        otel_api.get_current_span = _otel_span
+
+    batch = queued(client)
+    validate_batch(batch)
+    (payload,) = batch
+    assert payload["id"] == trace.id
+    assert payload["metadata"] == {
+        "source": "test",
+        "otel": {"trace_id": "0" * 30 + "ab", "span_id": "0" * 14 + "cd"},
+    }
+    assert metadata == {"source": "test"}
+
+
+def test_trace_skips_invalid_span_at_completion(client, trace_scope, otel_api):
+    with trace_scope("answer", metadata={}) as trace:
+        otel_api.get_current_span = lambda: _otel_span(is_valid=False, trace_id=0, span_id=0)
+    (payload,) = queued(client)
+    assert payload["metadata"] == trace.metadata == {}
+
+
+@pytest.mark.parametrize("failure", ["import", "lookup", "context", "format"])
+def test_otel_failures_leave_completed_trace_intact(
+    client, trace_scope, otel_api, monkeypatch, failure
+):
+    def broken():
+        raise RuntimeError("OTel failed")
+
+    if failure == "import":
+        original_import = builtins.__import__
+
+        def broken_otel_import(name, *args, **kwargs):
+            if name == "opentelemetry.trace":
+                broken()
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", broken_otel_import)
+    elif failure == "lookup":
+        otel_api.get_current_span = broken
+    elif failure == "context":
+        otel_api.get_current_span = lambda: SimpleNamespace(get_span_context=broken)
+    else:
+        otel_api.get_current_span = lambda: _otel_span(span_id=object())
+
+    with trace_scope("answer", metadata={"source": "test"}) as trace:
+        trace.output = "done"
+    (payload,) = queued(client)
+    assert payload["metadata"] == {"source": "test"}
+    assert payload["output"] == "done"
+    assert payload["status"] == "ok"
+
+
+@pytest.mark.parametrize("existing", [None, {}, {"trace_id": "user-id"}])
+def test_trace_preserves_existing_otel_without_lookup(client, trace_scope, otel_api, existing):
+    calls = []
+    otel_api.get_current_span = lambda: calls.append("lookup")
+    metadata = {"otel": existing}
+    with trace_scope("answer", metadata=metadata):
+        pass
+    (payload,) = queued(client)
+    assert payload["metadata"] == metadata == {"otel": existing}
+    assert calls == []
+
+
+def test_manual_trace_preserves_otel_passed_to_end(client, otel_api):
+    trace = anvil.start_trace("manual")
+    trace.end(otel={"span_id": "user-span"})
+    trace.end()
+    (payload,) = queued(client)
+    assert payload["metadata"]["otel"] == {"span_id": "user-span"}
+
+
+def test_standalone_observe_correlates_its_implicit_trace(client, otel_api):
+    @anvil.observe
+    def answer():
+        return "done"
+
+    assert answer() == "done"
+    (payload,) = queued(client)
+    assert payload["metadata"]["otel"]["span_id"] == "0" * 14 + "cd"
+
+
+def test_otel_failure_does_not_mask_host_exception(client, otel_api):
+    def broken():
+        raise RuntimeError("OTel failed")
+
+    otel_api.get_current_span = broken
+    with pytest.raises(ValueError, match="host error"), anvil.trace("failing"):
+        raise ValueError("host error")
+
+    (payload,) = queued(client)
+    assert payload["status"] == "error"
+    assert "otel" not in payload["metadata"]
+
+
+def test_langchain_correlates_at_callback_completion(client, otel_api):
+    from anvil_sdk.langchain import AnvilCallbackHandler
+
+    handler = AnvilCallbackHandler()
+    run_id = uuid4()
+    handler.on_chain_start({"name": "chain"}, {}, run_id=run_id)
+    otel_api.get_current_span = lambda: _otel_span(span_id=0xEF)
+    handler.on_chain_end({"answer": "done"}, run_id=run_id)
+    (payload,) = queued(client)
+    assert payload["metadata"]["otel"] == {"trace_id": "0" * 30 + "ab", "span_id": "0" * 14 + "ef"}
 
 
 def test_nesting_parentage_and_schema(client, validate_batch):

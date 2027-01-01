@@ -245,6 +245,7 @@ class GraderComparison(BaseModel):
 
     grader: str
     n: int
+    cluster_count: int | None = None
     mean_a: float | None
     mean_b: float | None
     delta: float | None

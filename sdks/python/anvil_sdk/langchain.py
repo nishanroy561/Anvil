@@ -12,6 +12,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
+from ._tracer import _capture_otel_metadata
 from ._wire import Span, Trace
 
 log = logging.getLogger("anvil_sdk")
@@ -162,6 +163,7 @@ class AnvilCallbackHandler(BaseCallbackHandler):
         trace.end(output=output, status="error" if error else "ok")
         if error:
             trace.metadata["error"] = error
+        _capture_otel_metadata(trace)
         target = self._client or get_client()
         if target is not None:
             target.submit(trace)
