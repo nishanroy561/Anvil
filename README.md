@@ -68,6 +68,7 @@ Anvil closes that loop: **trace → user complaint → dataset → score & compa
 | **Honest Comparisons** | Paired bootstrap and exact McNemar — explicitly reports `inconclusive` when *n* < 30 or confidence intervals cross zero ([ADR-0008](plan/adr/0008-small-n-statistics.md)) |
 | **CI Gate** | `anvil eval run` CLI with threshold exit codes for GitHub Actions ([example workflow](examples/ci-gate/)) |
 | **Scheduled Evals** | Re-run a dataset eval on a UTC cron or every *n* hours (`/v1/eval-schedules`) to catch silent upstream model drift |
+| **Prompt Registry** | Named prompts with immutable numbered versions and a diff between any two (`/v1/projects/{id}/prompts`) |
 | **Live Monitors** | Sample and score live traffic on a cron schedule; alert on drift, cost, or latency via webhooks |
 | **Self-Observability** | Built-in Prometheus metrics, Grafana dashboards, and OpenTelemetry tracing into Tempo |
 
