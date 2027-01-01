@@ -88,7 +88,12 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
 
 
 async def _grade(
-    item: dict, output: Any, graders: list[dict], generating: bool, model_factory: Any
+    item: dict,
+    output: Any,
+    graders: list[dict],
+    generating: bool,
+    model_factory: Any,
+    cost_usd: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], float]:
     """Run `graders` over one output. Returns (scores, reasoning, judge cost)."""
     scores: dict[str, Any] = {}
@@ -104,6 +109,7 @@ async def _grade(
         chunks=meta.get("chunks"),
         metadata=meta,
         model_factory=model_factory,
+        cost_usd=cost_usd,
     )
     for spec in graders:
         name = spec.get("name", "")
@@ -173,13 +179,17 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     reasoning: dict[str, str] = {}
     judge_cost = 0.0
 
-    if error is None:
-        scores, reasoning, judge_cost = await _grade(item, output, graders, generating, model_factory)
-
     price = resolve_price(target.get("model"))
-    cost = None
+    target_cost = None
     if price and tokens_in is not None and tokens_out is not None:
-        cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+        target_cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+
+    if error is None:
+        scores, reasoning, judge_cost = await _grade(
+            item, output, graders, generating, model_factory, cost_usd=target_cost
+        )
+
+    cost = target_cost
     if judge_cost > 0:
         cost = (cost or 0.0) + judge_cost
 

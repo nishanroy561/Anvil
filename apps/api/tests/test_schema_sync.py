@@ -56,6 +56,20 @@ def test_no_pii_config_validation():
     assert validate_grader_config("no_pii", {"categories": ["bogus"]}) is not None
 
 
+def test_cost_under_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    assert "cost_under" in builtin_names()
+    assert validate_grader_config("cost_under", {"max_usd": 0.05}) is None
+    assert validate_grader_config("cost_under", {"max_usd": 1}) is None
+    assert validate_grader_config("cost_under", {}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": 0}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": -0.01}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": "0.05"}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": True}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": 0.05, "extra": 1}) is not None
+
+
 def test_not_contains_config_validation():
     from anvil_api.services.graders_catalog import validate_grader_config
 
