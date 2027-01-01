@@ -32,6 +32,36 @@
       }
     },
     {
+      "name": "valid_markdown_links",
+      "kind": "deterministic",
+      "description": "Scores 1 when Markdown links use well-formed URLs with allowed schemes. Does not check network reachability.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "allowed_schemes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "default": ["https", "http"],
+            "title": "Allowed URL schemes",
+            "description": "URL schemes accepted in Markdown links."
+          },
+          "require_at_least_one": {
+            "type": "boolean",
+            "default": false,
+            "title": "Require a link",
+            "description": "Fail when the output contains no Markdown links."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "contains",
       "kind": "deterministic",
       "description": "Scores 1 when the output contains the given text or matches the regex.",

@@ -3,11 +3,15 @@
 import json
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator, SchemaError
 from referencing import Registry
 
 from . import GradeContext, GradeResult
+
+MARKDOWN_LINK_START = re.compile(r"(?<!!)\[([^\]\n]*)\]\(")
+URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*$")
 
 
 def _as_text(value: Any) -> str:
@@ -70,6 +74,134 @@ class ValidJson:
                 return GradeResult(0.0, {"reason": "missing keys", "missing": missing})
 
         return GradeResult(1.0, {"reason": "parsed"})
+
+
+def _markdown_links(text: str) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+    links: list[tuple[str, str]] = []
+    malformed: list[dict[str, str]] = []
+    position = 0
+
+    while match := MARKDOWN_LINK_START.search(text, position):
+        start = match.start()
+        backslashes = 0
+        preceding = start - 1
+        while preceding >= 0 and text[preceding] == "\\":
+            backslashes += 1
+            preceding -= 1
+        if backslashes % 2:
+            position = match.end()
+            continue
+
+        url_start = match.end()
+        depth = 0
+        escaped = False
+        close = None
+        cursor = url_start
+        while cursor < len(text):
+            char = text[cursor]
+            if char == "\n" and depth == 0:
+                break
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                if depth:
+                    depth -= 1
+                else:
+                    close = cursor
+                    break
+            cursor += 1
+
+        label = match.group(1)
+        if close is None:
+            malformed.append(
+                {
+                    "label": label,
+                    "url": text[url_start:cursor],
+                    "reason": "missing closing ')' in Markdown link",
+                }
+            )
+            position = max(cursor + 1, match.end())
+            continue
+
+        links.append((label, text[url_start:close]))
+        position = close + 1
+
+    return links, malformed
+
+
+def _invalid_link_reason(url: str, allowed_schemes: set[str]) -> str | None:
+    if not url:
+        return "URL is empty"
+    if any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in url):
+        return "URL contains whitespace or control characters"
+    if "\\" in url:
+        return "URL contains an unescaped backslash"
+    if re.search(r"%(?![0-9A-Fa-f]{2})", url):
+        return "URL contains an invalid percent escape"
+
+    try:
+        parsed = urlsplit(url)
+    except ValueError as exc:
+        return f"URL is malformed: {exc}"
+
+    scheme = parsed.scheme.lower()
+    if not scheme:
+        return "URL must be absolute and include an allowed scheme"
+    if scheme not in allowed_schemes:
+        return f"scheme {scheme!r} is not allowed"
+
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        return f"URL has an invalid port: {exc}"
+
+    if scheme in {"http", "https"}:
+        if not parsed.netloc or not parsed.hostname:
+            return f"{scheme.upper()} URL must include a host"
+    elif parsed.netloc and not parsed.hostname:
+        return "URL must include a host after '//'"
+    elif not parsed.netloc and not parsed.path:
+        return "URL has no target"
+
+    return None
+
+
+class ValidMarkdownLinks:
+    name = "valid_markdown_links"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        raw_schemes = config.get("allowed_schemes", ["https", "http"])
+        if not isinstance(raw_schemes, list) or not raw_schemes:
+            raise ValueError("'allowed_schemes' must be a non-empty list of URL schemes")
+
+        allowed_schemes: set[str] = set()
+        for scheme in raw_schemes:
+            if not isinstance(scheme, str) or not URL_SCHEME.fullmatch(scheme):
+                raise ValueError(f"invalid URL scheme {scheme!r}")
+            allowed_schemes.add(scheme.lower())
+
+        require_at_least_one = config.get("require_at_least_one", False)
+        if not isinstance(require_at_least_one, bool):
+            raise ValueError("'require_at_least_one' must be a boolean")
+
+        links, malformed = _markdown_links(_as_text(output))
+        invalid = list(malformed)
+        for label, url in links:
+            reason = _invalid_link_reason(url, allowed_schemes)
+            if reason is not None:
+                invalid.append({"label": label, "url": url, "reason": reason})
+
+        if require_at_least_one and not links and not malformed:
+            invalid.append({"label": "", "url": "", "reason": "no Markdown links found"})
+
+        return GradeResult(
+            0.0 if invalid else 1.0,
+            {"links_found": len(links), "invalid_links": invalid},
+        )
 
 
 def _matches(text: str, config: dict) -> tuple[bool, dict]:
@@ -254,6 +386,7 @@ class NoPii:
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
+    ValidMarkdownLinks(),
     Contains(),
     NotContains(),
     LengthBounds(),
