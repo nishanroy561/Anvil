@@ -9,8 +9,12 @@ the half it skipped is the half this product exists for.
 
 import uuid
 
+import numpy as np
 import pytest
 from anvil_api.services.analysis import (
+    BOOTSTRAP_RESAMPLES,
+    BOOTSTRAP_SEED,
+    CI_PERCENTILES,
     MIN_N,
     _mcnemar_exact,
     compare_grader,
@@ -167,6 +171,10 @@ def _result(item_id, score, **kw):
         "cost_usd": kw.get("cost_usd", 0.001),
     }
     row["scores"].update(kw.get("extra_scores", {}))
+    if "session_id" in kw:
+        row["session_id"] = kw["session_id"]
+    if "metadata" in kw:
+        row["metadata"] = kw["metadata"]
     return row
 
 
@@ -274,3 +282,77 @@ def test_the_interval_is_stable_across_calls():
     first = compare_grader("g", data)["ci"]
     second = compare_grader("g", data)["ci"]
     assert first == second
+
+
+# ---- clustered (block) bootstrap --------------------------------------------
+
+
+def test_cluster_bootstrap_widens_ci_for_correlated_pairs():
+    items = [uuid.UUID(int=i) for i in range(60)]
+    a = [_result(i, 0.0, session_id=str(n // 2)) for n, i in enumerate(items)]
+    b = [_result(i, float(n < 30)) for n, i in enumerate(items)]
+    args = (_run("a", items), _run("b", items), a, b)
+    default = compare_runs(*args)["graders"][0]
+    grouped = compare_runs(*args, cluster_by="session_id")["graders"][0]
+    assert "cluster_count" not in default
+    assert default["p_value"] is not None
+    assert grouped == compare_runs(*args, cluster_by="session_id")["graders"][0]
+    assert grouped["cluster_count"] == MIN_N
+    assert grouped["n"] == 60
+    assert grouped["delta"] == default["delta"]
+    assert grouped["p_value"] is None
+    assert grouped["ci"][0] < default["ci"][0] < default["ci"][1] < grouped["ci"][1]
+
+
+@pytest.mark.parametrize("count", [1, MIN_N - 1, MIN_N])
+def test_clustered_verdict_requires_enough_independent_units(count):
+    data = pairs([(0, 1)] * 60)
+    stats = compare_grader("g", data, cluster_ids=[i % count for i in range(60)])
+    assert stats["cluster_count"] == count
+    assert stats["verdict"] == ("improved" if count == MIN_N else "inconclusive")
+
+
+def test_cluster_count_uses_only_valid_pairs_and_keeps_missing_keys_separate():
+    items = [uuid.uuid4() for _ in range(6)]
+    keys = [str(items[2]), str(items[2]), None, " ", {}, "excluded"]
+    a = [_result(i, 0.0, metadata={"cluster_id": k}) for i, k in zip(items, keys, strict=True)]
+    b = [_result(i, 1.0) for i in items]
+    b[-1]["scores"] = {"accuracy": {"error": "timeout"}}
+    b[0]["metadata"] = {"cluster_id": "other"}
+    b[1]["metadata"] = a[1].pop("metadata")
+    args = (_run("a", items), _run("b", items), a, b)
+    stats = compare_runs(*args, cluster_by="cluster_id")["graders"][0]
+    assert stats["n"] == 5
+    assert stats["cluster_count"] == 4
+    empty = compare_runs(*args[:2], [], [], cluster_by="cluster_id")["graders"][0]
+    assert empty["cluster_count"] == 0
+    with pytest.raises(ValueError, match="cluster_by"):
+        compare_runs(*args, cluster_by="user_id")
+
+
+def test_unequal_cluster_bootstrap_matches_explicit_item_resampling():
+    """Group sum/count resampling matches concatenating sampled whole clusters."""
+    clusters = [
+        [0.0],
+        [0.2, 0.8],
+        [-0.5, 0.5, 1.0],
+        [1.0, 1.0, 0.5, 0.5, 1.0],
+    ]
+    data = [(0.0, d, False) for group in clusters for d in group]
+    cluster_ids = [f"c-{g}" for g, group in enumerate(clusters) for _ in group]
+
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    draws = rng.integers(0, len(clusters), size=(BOOTSTRAP_RESAMPLES, len(clusters)))
+    expected_means = np.asarray(
+        [
+            sum(d for g in row for d in clusters[g]) / sum(len(clusters[g]) for g in row)
+            for row in draws
+        ],
+        dtype=float,
+    )
+    expected_lo, expected_hi = np.percentile(expected_means, CI_PERCENTILES)
+
+    result = compare_grader("score", data, cluster_ids=cluster_ids)
+    assert result["cluster_count"] == len(clusters)
+    assert result["ci"] == pytest.approx([float(expected_lo), float(expected_hi)])
+    assert result["p_value"] is None
