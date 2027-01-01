@@ -3,7 +3,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Integer, column, delete, func, literal, select, values
+from sqlalchemy import Integer, Text, cast, column, delete, func, literal, or_, select, values
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -178,16 +178,36 @@ async def list_items(
     dataset_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    q: str | None = Query(None, max_length=200),
+    edited: bool | None = Query(None),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
+    filters = [DatasetItem.dataset_id == dataset.id]
+    term = q.strip() if q else ""
+    if term:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        filters.append(
+            or_(
+                cast(DatasetItem.input, Text).ilike(pattern, escape="\\"),
+                cast(DatasetItem.expected_output, Text).ilike(pattern, escape="\\"),
+            )
+        )
+    if edited is True:
+        filters.append(DatasetItem.meta["expected_output_edited"].astext == "true")
+    elif edited is False:
+        filters.append(
+            func.coalesce(DatasetItem.meta["expected_output_edited"].astext, "false") != "true"
+        )
+
     total = await session.scalar(
-        select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
+        select(func.count()).select_from(DatasetItem).where(*filters)
     )
     rows = await session.execute(
         select(DatasetItem)
-        .where(DatasetItem.dataset_id == dataset.id)
+        .where(*filters)
         .order_by(DatasetItem.id)
         .limit(limit)
         .offset(offset)

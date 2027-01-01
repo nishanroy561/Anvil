@@ -529,3 +529,79 @@ async def test_an_unknown_grader_is_not_config_validated(tenant):
         ),
     )
     assert res.status_code == 201, res.text
+
+
+async def test_list_dataset_items_filters_by_query_and_edited_status(tenant, tenant_factory):
+    dataset = await make_dataset(tenant, name="Filter set")
+    t1 = await insert_trace(
+        tenant.project_id,
+        input_json='{"q": "reset password"}',
+        output_json='"click forgot password"',
+    )
+    t2 = await insert_trace(
+        tenant.project_id,
+        input_json='{"q": "billing invoice"}',
+        output_json='"download pdf"',
+    )
+    promote = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/promote",
+        json={"trace_ids": [t1, t2]},
+    )
+    assert promote.status_code == 200
+
+    # Add a manual item (no expected_output_edited key in metadata)
+    manual = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items",
+        json={"items": [{"input": {"q": "refund policy"}, "expected_output": "30 days"}]},
+    )
+    assert manual.status_code == 201
+
+    all_items = (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()
+    assert all_items["total"] == 3
+    by_trace = {item["source_trace_id"]: item for item in all_items["items"]}
+
+    # Mark t1's expected_output as edited
+    patch = await tenant.client.patch(
+        f"/v1/dataset-items/{by_trace[t1]['id']}",
+        json={"expected_output": "use reset link"},
+    )
+    assert patch.status_code == 200
+
+    # Text search matches input or expected_output case-insensitively
+    q_res = (
+        await tenant.client.get(f"/v1/datasets/{dataset['id']}/items", params={"q": "BILLING"})
+    ).json()
+    assert q_res["total"] == 1
+    assert q_res["items"][0]["source_trace_id"] == t2
+
+    # Edited filter
+    edited_res = (
+        await tenant.client.get(f"/v1/datasets/{dataset['id']}/items", params={"edited": "true"})
+    ).json()
+    assert edited_res["total"] == 1
+    assert edited_res["items"][0]["source_trace_id"] == t1
+
+    # Unedited filter includes both promoted unedited (t2) and manual items
+    unedited_res = (
+        await tenant.client.get(f"/v1/datasets/{dataset['id']}/items", params={"edited": "false"})
+    ).json()
+    assert unedited_res["total"] == 2
+    assert t1 not in {i["source_trace_id"] for i in unedited_res["items"]}
+
+    # Combined q + edited + pagination
+    combo_res = (
+        await tenant.client.get(
+            f"/v1/datasets/{dataset['id']}/items",
+            params={"q": "days", "edited": "false", "limit": 1, "offset": 0},
+        )
+    ).json()
+    assert combo_res["total"] == 1
+    assert combo_res["items"][0]["expected_output"] == "30 days"
+
+    # Tenancy remains 404 with filters
+    other = await tenant_factory()
+    assert (
+        await other.client.get(
+            f"/v1/datasets/{dataset['id']}/items", params={"q": "reset", "edited": "true"}
+        )
+    ).status_code == 404
