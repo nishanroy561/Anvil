@@ -495,3 +495,195 @@ def test_tail_requires_session_and_positive_interval(monkeypatch):
     assert "ANVIL_SESSION" in out.getvalue()
     for interval in ("0", "-1", "nan", "inf"):
         assert tail(monkeypatch, "--interval", interval)[0] == cli.EXIT_USAGE
+
+
+# ---- datasets list & evals list ---------------------------------------------
+
+
+PROJECT_ID = "44444444-4444-4444-4444-444444444444"
+
+
+def dataset_row(dataset_id=DATASET_ID, name="rag-golden", item_count=25):
+    return {
+        "id": dataset_id,
+        "project_id": PROJECT_ID,
+        "name": name,
+        "description": "Golden QA set",
+        "created_at": "2027-01-01T10:00:00+00:00",
+        "item_count": item_count,
+    }
+
+
+def eval_list_row(run_id=RUN_ID, name="ci-main", status="completed", progress=3, total=3):
+    return {
+        "id": run_id,
+        "project_id": PROJECT_ID,
+        "dataset_id": DATASET_ID,
+        "name": name,
+        "status": status,
+        "progress": progress,
+        "total": total,
+        "created_at": "2027-01-01T11:30:00+00:00",
+    }
+
+
+@respx.mock
+def test_datasets_list_table_output():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(200, json=[dataset_row()])
+    )
+    out = cp1252_stream()
+    code = cli.main(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE],
+        out=out,
+    )
+    out.flush()
+    written = out.buffer.getvalue().decode("cp1252")
+    assert code == cli.EXIT_OK
+    assert DATASET_ID in written
+    assert "rag-golden" in written
+    assert "25" in written
+    assert "2027-01-01 10:00:00" in written
+
+
+@respx.mock
+def test_datasets_list_json_output():
+    payload = [dataset_row()]
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(200, json=payload)
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--json", "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_OK
+    assert json.loads(out) == payload
+
+
+@respx.mock
+def test_datasets_list_empty():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_OK
+    assert "no datasets found" in out
+
+
+def test_datasets_list_missing_api_key_exits_usage(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    code, out = invoke(["datasets", "list", "--project", PROJECT_ID, "--base-url", BASE])
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in out
+
+
+@respx.mock
+def test_datasets_list_api_error_exits_usage():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(404, json={"detail": {"message": "Not found"}})
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "404" in out
+    assert "Traceback" not in out
+
+
+@respx.mock
+def test_datasets_list_network_error_exits_usage():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "ConnectError" in out
+    assert "Traceback" not in out
+
+
+@respx.mock
+def test_evals_list_table_output():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(200, json=[eval_list_row()])
+    )
+    out = cp1252_stream()
+    code = cli.main(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE],
+        out=out,
+    )
+    out.flush()
+    written = out.buffer.getvalue().decode("cp1252")
+    assert code == cli.EXIT_OK
+    assert RUN_ID in written
+    assert "ci-main" in written
+    assert "completed" in written
+    assert "3/3" in written
+    assert DATASET_ID in written
+
+
+@respx.mock
+def test_evals_list_json_output_with_filters():
+    payload = [eval_list_row()]
+    route = respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(200, json=payload)
+    )
+    code, out = invoke(
+        [
+            "evals", "list",
+            "--project", PROJECT_ID,
+            "--dataset", DATASET_ID,
+            "--limit", "10",
+            "--json",
+            "--api-key", KEY,
+            "--base-url", BASE,
+        ]
+    )
+    assert code == cli.EXIT_OK
+    assert json.loads(out) == payload
+    assert route.calls[0].request.url.params["dataset_id"] == DATASET_ID
+    assert route.calls[0].request.url.params["limit"] == "10"
+
+
+@respx.mock
+def test_evals_list_empty():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    code, out = invoke(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_OK
+    assert "no eval runs found" in out
+
+
+def test_evals_list_missing_api_key_exits_usage(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    code, out = invoke(["evals", "list", "--project", PROJECT_ID, "--base-url", BASE])
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in out
+
+
+@respx.mock
+def test_evals_list_api_and_network_errors_exit_usage():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(401, json={"error": {"message": "Invalid API key"}})
+    )
+    code, out = invoke(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "Invalid API key" in out
+    assert "Traceback" not in out
+
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
+    code, out = invoke(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "ConnectError" in out
+    assert "Traceback" not in out
