@@ -91,3 +91,22 @@ async def test_limiter_fails_open_when_redis_is_down(client_for_ip, monkeypatch)
     async with client_for_ip("192.0.2.7") as c:
         for _ in range(get_settings().auth_ip_limit_pm + 5):
             assert (await _login(c, "target@example.com")).status_code == 401
+
+
+async def test_spoofed_forwarded_for_does_not_bypass_per_ip_limit(client_for_ip):
+    limit = get_settings().auth_ip_limit_pm
+    async with client_for_ip("203.0.113.77") as attacker:
+        for i in range(limit):
+            res = await attacker.post(
+                "/v1/auth/login",
+                json={"email": f"v{i}@example.com", "password": "wrong-password"},
+                headers={"X-Forwarded-For": f"198.51.100.{i}"},
+            )
+            assert res.status_code == 401
+
+        blocked = await attacker.post(
+            "/v1/auth/login",
+            json={"email": f"v{limit}@example.com", "password": "wrong-password"},
+            headers={"X-Forwarded-For": "198.51.100.250"},
+        )
+        assert blocked.status_code == 429

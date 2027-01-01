@@ -1,7 +1,18 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, Numeric, String, Text, Uuid, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    Uuid,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -48,6 +59,31 @@ class EvalRun(Base, PkUuidMixin, CreatedAtMixin):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class EvalSchedule(Base, PkUuidMixin, CreatedAtMixin):
+    __tablename__ = "eval_schedules"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(schedule_cron, interval_hours) = 1", name="ck_eval_schedules_cadence"
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
+    dataset_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("datasets.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    target_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    grader_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    schedule_cron: Mapped[str | None] = mapped_column(String(64), nullable=True)  # UTC
+    interval_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Null while disabled; the worker advances it in the transaction that creates the run.
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("eval_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    # Why the latest due slot started no run (e.g. `empty_dataset`); null after a success.
+    last_error: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class EvalResult(Base, PkUuidMixin, CreatedAtMixin):

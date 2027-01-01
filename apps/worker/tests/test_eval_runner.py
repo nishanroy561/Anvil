@@ -224,6 +224,29 @@ async def test_cancellation_stops_the_run_between_items(project_factory, redis_c
     assert run["summary"] is None
 
 
+async def test_deleted_run_is_cancelled_and_drops_late_results(project_factory, redis_client):
+    project_id = await project_factory()
+    dataset_id, item_ids = await _make_dataset(project_id, n=1)
+    run_id = await _make_run(project_id, dataset_id)
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM eval_runs WHERE id = :id"), {"id": run_id})
+
+    runner = EvalRunner(redis_client)
+    assert await runner._is_cancelled(run_id) is True
+    await runner._persist(
+        run_id,
+        [
+            {
+                "id": uuid.uuid4(),
+                "run_id": run_id,
+                "item_id": item_ids[0],
+                "output": {"value": "late"},
+            }
+        ],
+    )
+    assert await _results(run_id) == []
+
+
 async def test_rescore_mode_needs_no_model(project_factory, redis_client):
     project_id = await project_factory()
     dataset_id, _ = await _make_dataset(project_id, n=3)

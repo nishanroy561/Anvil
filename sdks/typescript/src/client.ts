@@ -6,7 +6,7 @@
  * wedged server never holds the Node event loop open.
  */
 
-import { Trace, applyRedact, type RedactHook } from "./wire.js";
+import { Trace, runRedact, type RedactHook } from "./wire.js";
 
 const DEFAULT_BASE_URL = "http://localhost:8000";
 /** Wire schema caps batches at 500 traces. */
@@ -113,8 +113,9 @@ export class AnvilClient {
   /** Queue a finished trace. Never blocks, never throws. */
   submit(trace: Trace): void {
     try {
-      if (!applyRedact(trace, this.redact)) return;
-      this.queue.push(trace.toWire());
+      const scrubbed = runRedact(trace, this.redact);
+      if (!scrubbed) return;
+      this.queue.push(scrubbed.toWire());
       while (this.queue.length > this.maxQueue) {
         // Shed oldest so recent traces survive during backlogs.
         this.queue.shift();

@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
 import { formatAgo, formatCost, formatDuration, formatTime, formatTokens } from "@/lib/format";
@@ -90,9 +91,16 @@ export function TracesTable({
                   aria-label={`Select trace ${t.name}`}
                   className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[#3B76FF]"
                 />
-                <button
-                  type="button"
+                <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => router.push(`/traces/${t.id}`)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      router.push(`/traces/${t.id}`);
+                    }
+                  }}
                   className={`grid min-w-0 flex-1 ${ROW_COLS} cursor-pointer items-center gap-x-2.5 text-left`}
                 >
                   <span
@@ -102,7 +110,19 @@ export function TracesTable({
                     {formatTime(t.started_at)}
                     <span className="ml-1 text-ink-faint">{formatAgo(t.started_at)}</span>
                   </span>
-                  <span className="truncate text-[13px] text-ink">{t.name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-[13px] text-ink">{t.name}</span>
+                    {t.session_id && (
+                      <Link
+                        href={`/p/${t.project_id}/sessions/${encodeURIComponent(t.session_id)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        title={`Replay session ${t.session_id}`}
+                        className="shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-2xs text-ink-muted transition-colors duration-150 hover:border-ember/50 hover:text-ink"
+                      >
+                        session
+                      </Link>
+                    )}
+                  </span>
                   <StatusBadge status={t.status} />
                   <span className="truncate font-mono text-2xs text-ink-muted">{t.model ?? "—"}</span>
                   <span className="text-right font-mono text-2xs text-ink">
@@ -117,7 +137,7 @@ export function TracesTable({
                   <span className="flex justify-end">
                     <FeedbackBadge counts={t.feedback} />
                   </span>
-                </button>
+                </div>
               </div>
             );
           })}

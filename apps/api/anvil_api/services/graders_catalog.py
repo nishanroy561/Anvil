@@ -111,6 +111,11 @@ def validate_grader_config(name: str, config: dict | None) -> str | None:
     except jsonschema.ValidationError as exc:
         where = ".".join(str(p) for p in exc.absolute_path)
         return f"{where}: {exc.message}" if where else exc.message
+    if name == "json_schema":
+        try:
+            jsonschema.Draft202012Validator.check_schema((config or {})["schema"])
+        except jsonschema.SchemaError as exc:
+            return f"schema: {exc.message}"
     if name == "regex_match":
         pattern = (config or {}).get("pattern")
         if isinstance(pattern, str):

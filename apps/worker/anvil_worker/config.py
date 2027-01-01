@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     reaper_interval_s: int = 300
     stale_trace_minutes: int = 30
 
+    # Spend guards for scheduled runs; same env vars and defaults as the API's.
+    max_eval_items: int = 500
+    max_concurrent_runs: int = 3
+
     eval_item_concurrency: int = 5
     # Judges get a separate timeout because LLM calls routinely exceed grader_timeout_s.
     grader_timeout_s: int = 30
@@ -46,6 +50,7 @@ class Settings(BaseSettings):
     retention_interval_s: int = 24 * 3600
 
     metrics_port: int = 9101
+    allow_private_webhooks: bool = False
 
     @field_validator("retention_days", mode="before")
     @classmethod

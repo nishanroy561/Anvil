@@ -8,6 +8,7 @@
     "build:cf": "node scripts/build-cf-landing.mjs",
     "deploy:cf": "npm run build:cf && npx wrangler deploy",
     "start": "next start",
+    "test:waterfall": "node --test tests/waterfall.test.mjs",
     "typecheck": "tsc --noEmit",
     "deadcode": "knip"
   },

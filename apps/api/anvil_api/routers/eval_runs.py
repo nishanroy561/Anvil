@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
@@ -20,8 +20,10 @@ from ..schemas.evaluation import (
     EvalResultPage,
     EvalRunCreate,
     EvalRunOut,
+    GraderConfig,
     GraderInfo,
     RunComparison,
+    TargetConfig,
 )
 from ..services.analysis import compare_runs
 from ..services.graders_catalog import (
@@ -74,19 +76,9 @@ async def owned_run(run_id: uuid.UUID, caller: Caller, session: AsyncSession) ->
     return run
 
 
-@router.post("/eval-runs", response_model=EvalRunOut, status_code=201)
-async def create_eval_run(
-    body: EvalRunCreate,
-    caller: Caller = Depends(current_caller),
-    session: AsyncSession = Depends(get_session),
-):
+async def runnable_item_count(dataset: Dataset, session: AsyncSession) -> int:
+    """Item count of a dataset a run may cover; 400 when it is empty or over the limit."""
     settings = get_settings()
-
-    dataset = await session.get(Dataset, body.dataset_id)
-    if dataset is None:
-        raise NOT_FOUND
-    project = await owned_project(dataset.project_id, caller, session)
-
     item_count = await session.scalar(
         select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
     ) or 0
@@ -106,6 +98,52 @@ async def create_eval_run(
                 ),
             },
         )
+    return item_count
+
+
+def validate_run_config(target: TargetConfig, graders: list[GraderConfig]) -> None:
+    """Checks shared by manual runs and schedules, so a bad config fails at save time."""
+    unknown = [g.name for g in graders if g.name not in builtin_names()]
+    if unknown:
+        # Not an error: the worker may have plugins the API can't see.
+        log.info("eval run requests non-builtin graders %s (plugin?)", unknown)
+
+    # Validate built-in grader configs upfront so missing keys (e.g. empty contains) don't silently pass.
+    for grader in graders:
+        problem = validate_grader_config(grader.name, grader.config)
+        if problem:
+            raise HTTPException(
+                400,
+                detail={
+                    "code": "invalid_grader_config",
+                    "message": f"Config for grader '{grader.name}' is invalid — {problem}",
+                },
+            )
+
+    if target.mode == "generate" and not target.model:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "target_model_required",
+                "message": "Generate mode needs a target model. Use rescore mode to grade existing outputs.",
+            },
+        )
+
+
+@router.post("/eval-runs", response_model=EvalRunOut, status_code=201)
+async def create_eval_run(
+    body: EvalRunCreate,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    settings = get_settings()
+
+    dataset = await session.get(Dataset, body.dataset_id)
+    if dataset is None:
+        raise NOT_FOUND
+    project = await owned_project(dataset.project_id, caller, session)
+
+    item_count = await runnable_item_count(dataset, session)
 
     active = await session.scalar(
         select(func.count())
@@ -124,31 +162,7 @@ async def create_eval_run(
             },
         )
 
-    unknown = [g.name for g in body.graders if g.name not in builtin_names()]
-    if unknown:
-        # Not an error: the worker may have plugins the API can't see.
-        log.info("eval run requests non-builtin graders %s (plugin?)", unknown)
-
-    # Validate built-in grader configs upfront so missing keys (e.g. empty contains) don't silently pass.
-    for grader in body.graders:
-        problem = validate_grader_config(grader.name, grader.config)
-        if problem:
-            raise HTTPException(
-                400,
-                detail={
-                    "code": "invalid_grader_config",
-                    "message": f"Config for grader '{grader.name}' is invalid — {problem}",
-                },
-            )
-
-    if body.target.mode == "generate" and not body.target.model:
-        raise HTTPException(
-            400,
-            detail={
-                "code": "target_model_required",
-                "message": "Generate mode needs a target model. Use rescore mode to grade existing outputs.",
-            },
-        )
+    validate_run_config(body.target, body.graders)
 
     run = EvalRun(
         project_id=project.id,
@@ -190,6 +204,35 @@ async def list_eval_runs(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
     return [EvalRunOut.model_validate(r) for r in rows.scalars()]
+
+
+@router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)
+async def delete_eval_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await owned_project(project_id, caller, session)
+    run = await session.scalar(
+        select(EvalRun)
+        .where(EvalRun.id == run_id, EvalRun.project_id == project.id)
+        .with_for_update()
+    )
+    if run is None:
+        raise NOT_FOUND
+    if run.status in ACTIVE_STATUSES:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_active",
+                "message": "Cancel the queued or running eval run before deleting it.",
+            },
+        )
+
+    await session.execute(delete(EvalResult).where(EvalResult.run_id == run.id))
+    await session.delete(run)
+    await session.commit()
 
 
 @router.get("/eval-runs/compare", response_model=RunComparison)

@@ -15,6 +15,12 @@ export const VERSION = "0.1.0";
 export { AnvilClient } from "./client.js";
 export type { ClientOptions, FeedbackInput, Stats } from "./client.js";
 export {
+  composeRedactors,
+  createKeyRedactor,
+  createPiiRedactor,
+} from "./redact.js";
+export type { PiiRedactorOptions } from "./redact.js";
+export {
   currentSpan,
   currentTrace,
   observe,
@@ -23,6 +29,13 @@ export {
   startTrace,
   trace,
 } from "./tracer.js";
+export { wrapGemini } from "./gemini.js";
+export type {
+  GeminiGenerateContentParameters,
+  GeminiGenerateContentResponse,
+  GeminiLike,
+  GeminiUsageMetadata,
+} from "./gemini.js";
 export { MAX_FIELD_BYTES, Span, Trace } from "./wire.js";
 export type { RedactHook, SpanType, Status } from "./wire.js";
 
@@ -80,3 +93,4 @@ export async function shutdown(): Promise<void> {
 export function stats(): Record<string, number> {
   return client ? { ...client.stats } : {};
 }
+export { wrapAnthropic, type AnthropicClientLike } from "./anthropic.js";

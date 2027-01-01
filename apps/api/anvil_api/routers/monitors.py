@@ -38,7 +38,7 @@ def validate_cron(expression: str) -> None:
                 "code": "cron_validation_unavailable",
                 "message": (
                     "The server cannot validate cron expressions right now, so it "
-                    "will not create a monitor that might never run."
+                    "will not save a schedule that might never run."
                 ),
             },
         ) from exc
@@ -48,8 +48,8 @@ def validate_cron(expression: str) -> None:
             detail={
                 "code": "invalid_cron",
                 "message": (
-                    f"{expression!r} is not a valid cron expression. A monitor with an "
-                    "unparseable schedule would never run and would look healthy doing it."
+                    f"{expression!r} is not a valid cron expression. An unparseable "
+                    "schedule would never run and would look healthy doing it."
                 ),
             },
         )
