@@ -14,10 +14,14 @@ export interface Project {
   created_at: string;
 }
 
+export type ApiKeyScope = "ingest" | "read" | "full";
+
 export interface ApiKey {
   id: string;
   key_prefix: string;
   name: string;
+  scope: ApiKeyScope;
+  expires_at: string | null;
   created_at: string;
   revoked_at: string | null;
 }
@@ -116,6 +120,14 @@ export interface FailureInboxPage {
   total: number;
 }
 
+export interface FeedbackTrendDay {
+  date: string;
+  positive: number;
+  negative: number;
+  total: number;
+  approval_rate: number | null;
+}
+
 interface UsageMonth {
   month: string;
   traces_ingested: number;
@@ -128,6 +140,20 @@ export interface UsageSummary {
   months: UsageMonth[];
   retention_days: number | null;
   current_month: UsageMonth | null;
+}
+
+interface ModelUsage {
+  model: string | null;
+  trace_count: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+}
+
+export interface ModelUsageBreakdown {
+  models: ModelUsage[];
+  since: string;
+  until: string | null;
 }
 
 interface TimeBucket {
@@ -178,6 +204,32 @@ export interface DatasetImportResult {
   duplicates: number;
   errors: Array<{ row: number; message: string }>;
 }
+
+export interface PromptContent {
+  system_template: string | null;
+  user_template: string;
+  config: { model: string | null; temperature: number | null; max_tokens: number | null };
+}
+
+export interface Prompt {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string | null;
+  latest_version: number;
+  created_at: string;
+  archived_at: string | null;
+}
+
+export interface PromptVersionSummary {
+  id: string;
+  template_id: string;
+  version: number;
+  config: PromptContent["config"];
+  created_at: string;
+}
+
+export type PromptVersion = PromptVersionSummary & PromptContent;
 
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -358,6 +410,17 @@ export interface AlertRule {
   window_minutes: number;
   enabled: boolean;
   created_at: string;
+}
+
+export interface AlertDelivery {
+  id: string;
+  channel: string;
+  kind: "fired" | "resolved";
+  attempt: number;
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  attempted_at: string;
 }
 
 export interface AlertEvent {

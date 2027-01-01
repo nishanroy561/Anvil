@@ -12,7 +12,14 @@ import uuid
 import pytest
 from anvil_worker.db import engine
 from anvil_worker.eval_runner import EvalRunner, summarize
-from anvil_worker.tables import dataset_items, datasets, eval_results, eval_runs
+from anvil_worker.tables import (
+    dataset_items,
+    dataset_snapshot_items,
+    dataset_snapshots,
+    datasets,
+    eval_results,
+    eval_runs,
+)
 from sqlalchemy import insert, select, text
 
 from .conftest import requires_services
@@ -72,7 +79,9 @@ async def _make_dataset(
     return dataset_id, item_ids
 
 
-async def _make_run(project_id: uuid.UUID, dataset_id: uuid.UUID, graders=None, target=None):
+async def _make_run(
+    project_id: uuid.UUID, dataset_id: uuid.UUID, graders=None, target=None, snapshot_id=None
+):
     run_id = uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
@@ -80,6 +89,7 @@ async def _make_run(project_id: uuid.UUID, dataset_id: uuid.UUID, graders=None, 
                 id=run_id,
                 project_id=project_id,
                 dataset_id=dataset_id,
+                snapshot_id=snapshot_id,
                 name="run",
                 status="queued",
                 target_config=target or {"mode": "generate", "model": "fake-model", "prompt": "{{question}}"},
@@ -155,6 +165,57 @@ async def test_item_snapshot_is_frozen_at_run_start(project_factory, redis_clien
     rows = await _results(run_id)
     assert len(rows) == 3
     assert {r["item_id"] for r in rows} == set(item_ids)
+
+
+async def test_run_uses_immutable_snapshot_after_source_items_are_deleted(
+    project_factory, redis_client
+):
+    project_id = await project_factory()
+    dataset_id, item_ids = await _make_dataset(project_id, n=2)
+    snapshot_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            insert(dataset_snapshots).values(
+                id=snapshot_id, dataset_id=dataset_id, version=1
+            )
+        )
+        await conn.execute(
+            insert(dataset_snapshot_items).values(
+                [
+                    {
+                        "id": uuid.uuid4(),
+                        "snapshot_id": snapshot_id,
+                        "source_item_id": item_id,
+                        "input": {"question": f"frozen-{i}"},
+                        "expected_output": "an answer",
+                        "metadata": None,
+                        "source_trace_id": None,
+                    }
+                    for i, item_id in enumerate(item_ids)
+                ]
+            )
+        )
+        await conn.execute(
+            text(
+                """UPDATE dataset_items SET expected_output = '"changed"'::jsonb
+                WHERE dataset_id = :id"""
+            ),
+            {"id": dataset_id},
+        )
+        await conn.execute(
+            text("DELETE FROM dataset_items WHERE dataset_id = :id"), {"id": dataset_id}
+        )
+
+    run_id = await _make_run(project_id, dataset_id, snapshot_id=snapshot_id)
+    runner = EvalRunner(redis_client, model_factory=lambda _m: FakeModel())
+    await runner.execute(run_id)
+
+    run = await _run_row(run_id)
+    rows = await _results(run_id)
+    assert run["status"] == "completed"
+    assert run["total"] == 2
+    assert {row["item_id"] for row in rows} == set(item_ids)
+    assert all(row["scores"]["exact_match"]["score"] == 1.0 for row in rows)
 
 
 async def test_one_failing_item_does_not_fail_the_run(project_factory, redis_client):
@@ -465,3 +526,66 @@ def test_summary_counts_tautological_scores_without_excluding_them():
     assert acc["scored_items"] == 2
     assert acc["tautological_items"] == 1
     assert acc["mean"] == pytest.approx(0.75)
+
+
+async def _requeue(run_id: uuid.UUID) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE eval_runs SET status = 'queued' WHERE id = :id"), {"id": run_id})
+
+
+async def test_retrying_runs_only_the_item_whose_result_was_removed(project_factory, redis_client):
+    """What the retry endpoint does to a failed target call."""
+    project_id = await project_factory()
+    dataset_id, _ = await _make_dataset(project_id, n=5)
+    run_id = await _make_run(project_id, dataset_id)
+    await EvalRunner(redis_client, model_factory=lambda _m: FakeModel(fail_on="q3")).execute(run_id)
+    before = {r["item_id"]: r["id"] for r in await _results(run_id) if not r["error"]}
+
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM eval_results WHERE error IS NOT NULL"))
+    await _requeue(run_id)
+    model = FakeModel()
+    await EvalRunner(redis_client, model_factory=lambda _m: model).execute(run_id)
+
+    assert model.calls == 1
+    after = {r["item_id"]: r["id"] for r in await _results(run_id)}
+    assert len(after) == 5
+    assert all(after[item] == result for item, result in before.items())
+    summary = (await _run_row(run_id))["summary"]
+    assert summary["failed_items"] == 0
+    assert summary["graders"]["exact_match"]["mean"] == 1.0
+
+
+async def test_retrying_a_failed_grader_keeps_the_output_and_other_scores(
+    project_factory, redis_client
+):
+    """What the retry endpoint does to a failed grader: its entry is removed."""
+    project_id = await project_factory()
+    dataset_id, _ = await _make_dataset(project_id, n=3)
+    graders = [
+        {"name": "exact_match", "config": {}},
+        {"name": "contains", "config": {"value": "answer"}},
+    ]
+    run_id = await _make_run(project_id, dataset_id, graders=graders)
+    await EvalRunner(redis_client, model_factory=lambda _m: FakeModel()).execute(run_id)
+
+    async with engine.begin() as conn:
+        # Marks the surviving score so a re-grade of it would show.
+        await conn.execute(
+            text(
+                "UPDATE eval_results SET scores = jsonb_set(scores, '{exact_match,score}', '0.25') "
+                "- 'contains'"
+            )
+        )
+    await _requeue(run_id)
+    model = FakeModel("something else")
+    await EvalRunner(redis_client, model_factory=lambda _m: model).execute(run_id)
+
+    assert model.calls == 0
+    for row in await _results(run_id):
+        assert row["scores"]["exact_match"]["score"] == 0.25
+        assert row["scores"]["contains"]["score"] == 1.0
+        assert row["output"] == {"value": "an answer"}
+    run = await _run_row(run_id)
+    assert run["status"] == "completed"
+    assert run["summary"]["graders"]["contains"]["scored_items"] == 3

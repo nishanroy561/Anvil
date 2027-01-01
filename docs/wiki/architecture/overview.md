@@ -41,10 +41,11 @@ flowchart LR
   - `auth.py` (signup, login, logout, `/auth/me`; signed `itsdangerous` session cookie + `bcrypt` password hash)
   - `projects.py` (projects + `ak_...` API key lifecycle)
   - `ingest.py` (`POST /v1/ingest` batch validation, normalization, rate-limiting, `XADD` to Redis)
-  - `traces.py` (keyset-paginated trace list, `pg_trgm` free-text search with 3-char minimum, trace detail + spans, overview metrics)
+  - `traces.py` (keyset-paginated trace list, `pg_trgm` free-text search with 3-char minimum, trace detail + spans, batched trace deletion, overview metrics)
   - `datasets.py` (datasets, trace promotion copying payloads per ADR-0018, item CRUD)
   - `eval_runs.py` (grader catalog from `graders_catalog.json` + Redis worker announcement & `announced_judges_available`, run creation/cancel/results, statistical comparison via `services/analysis.py`)
   - `eval_schedules.py` (recurring dataset eval runs: UTC cron or `interval_hours`, `enabled`, `next_run_at`; shares run validation with `eval_runs.py`)
+  - `prompts.py` (prompt registry: templates are archived, never deleted; versions are immutable and numbered under a row lock on the template)
   - `monitors.py` (cron-validated scheduled monitors, monitor scores/samples)
   - `alerts.py` (alert rules, webhook config, alert event history)
   - `feedback.py` (`POST /v1/feedback` queued to Redis, failure inbox query)
@@ -53,9 +54,11 @@ flowchart LR
   - **Core:** `organizations`, `users`, `projects`, `api_keys`, `org_usage`
   - **Tracing:** `traces`, `spans`, `feedback`
   - **Evaluation:** `datasets`, `dataset_items`, `eval_runs`, `eval_schedules`, `eval_results`
+  - **Prompts:** `prompt_templates`, `prompt_versions`
   - **Monitoring:** `alert_rules`, `alert_events`, `monitor_configs`, `monitor_scores`
 - **Auth & Tenancy (`auth.py`, `deps.py`):**
   - Evaluates either session cookie or `Authorization: Bearer ak_...` (ADR-0021). `project_id` is always derived from the credential; cross-tenant access returns `404`.
+  - API keys carry a scope (`ingest`, `read` or `full`) and an optional `expires_at`, both enforced in `auth.py`: an expired key returns `401`, a wrong scope returns `403`. Reading the alert webhook URL needs a `full` key or a session.
   - Fixed-window Redis rate limiting (`services/rate_limit.py`, ADR-0007) across auth, ingest, feedback, and dashboard reads.
 
 ---

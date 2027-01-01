@@ -1,7 +1,9 @@
 """Deterministic graders (plan/evaluation.md §2). Each returns 0.0/1.0 plus a `detail` dict."""
 
 import json
+import math
 import re
+from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -227,11 +229,38 @@ class Contains:
         return GradeResult(1.0 if hit else 0.0, {**detail, "found": hit})
 
 
+def _find_substrings(output: Any, config: dict) -> list[str]:
+    substrings = config["substrings"]
+    if not isinstance(substrings, list) or not substrings:
+        raise ValueError("'substrings' must be a non-empty list of strings")
+    if not all(isinstance(s, str) and s for s in substrings):
+        raise ValueError("every item in 'substrings' must be a non-empty string")
+    if not isinstance(output, str):
+        raise ValueError(f"'substrings' needs a string output, got {type(output).__name__}")
+
+    if config.get("case_sensitive"):
+        return [s for s in substrings if s in output]
+    text = output.lower()
+    return [s for s in substrings if s.lower() in text]
+
+
 class NotContains:
     name = "not_contains"
 
     async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
-        hit, detail = _matches(_as_text(output), config)
+        if "substrings" not in config:
+            if "value" not in config:
+                raise ValueError("missing 'value' or 'substrings'")
+            hit, detail = _matches(_as_text(output), config)
+            return GradeResult(0.0 if hit else 1.0, {**detail, "found": hit})
+
+        matched = _find_substrings(output, config)
+        hit, detail = bool(matched), {"matched_substrings": matched}
+        # The eval form sends value="" once the field has been cleared.
+        if config.get("value"):
+            value_hit, value_detail = _matches(output, config)
+            hit = hit or value_hit
+            detail.update(value_detail)
         return GradeResult(0.0 if hit else 1.0, {**detail, "found": hit})
 
 
@@ -352,6 +381,67 @@ class RegexMatch:
         return GradeResult(1.0 if matched else 0.0, detail)
 
 
+PII_PATTERNS: dict[str, re.Pattern[str]] = {
+    "email": re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"),
+    "phone": re.compile(
+        r"(?<![\w-])(?:\+\d{1,3}[ -]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}(?![\w-])"
+        r"|(?<![\w-])(?:\+91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?![\w-])"
+    ),
+    "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    "credit_card": re.compile(r"(?<![\w-])(?:\d[ -]?){12,18}\d(?![\w-])"),
+    "api_key": re.compile(r"\b(?:sk-|ak_)[A-Za-z0-9_-]{16,}"),
+}
+
+
+class NoPii:
+    name = "no_pii"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        categories = config.get("categories")
+        if categories is None:
+            categories = list(PII_PATTERNS)
+        if not isinstance(categories, list) or not categories:
+            raise ValueError("'categories' must be a non-empty list")
+        unknown = [c for c in categories if not isinstance(c, str) or c not in PII_PATTERNS]
+        if unknown:
+            raise ValueError(f"unknown categories: expected one of {sorted(PII_PATTERNS)}")
+
+        text = _as_text(output)
+        counts = {c: len(PII_PATTERNS[c].findall(text)) for c in categories}
+        matched = {c: n for c, n in counts.items() if n}
+        return GradeResult(0.0 if matched else 1.0, {"matched": matched})
+
+
+def _validate_max_usd(raw: Any) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, Decimal)):
+        raise ValueError("missing or invalid 'max_usd': expected a positive number")
+    max_usd = float(raw)
+    if not math.isfinite(max_usd) or max_usd <= 0:
+        raise ValueError(f"invalid 'max_usd' {raw!r}: expected a positive finite number")
+    return max_usd
+
+
+class CostUnder:
+    name = "cost_under"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        max_usd = _validate_max_usd(config.get("max_usd"))
+        raw_cost = context.cost_usd
+        if raw_cost is None:
+            raise ValueError("missing cost_usd on context; cannot evaluate cost_under")
+        if isinstance(raw_cost, bool) or not isinstance(raw_cost, (int, float, Decimal)):
+            raise ValueError(f"invalid cost_usd {raw_cost!r}: expected a non-negative number")
+        cost_usd = float(raw_cost)
+        if not math.isfinite(cost_usd) or cost_usd < 0:
+            raise ValueError(f"invalid cost_usd {raw_cost!r}: expected a finite non-negative number")
+
+        within_budget = cost_usd <= max_usd
+        return GradeResult(
+            1.0 if within_budget else 0.0,
+            {"cost_usd": cost_usd, "max_usd": max_usd, "within_budget": within_budget},
+        )
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -362,4 +452,6 @@ BUILTINS = (
     ExactMatch(),
     CitationPresent(),
     RegexMatch(),
+    NoPii(),
+    CostUnder(),
 )

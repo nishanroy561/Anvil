@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -22,6 +22,7 @@ class DatasetOut(BaseModel):
     description: str | None
     created_at: datetime
     item_count: int = 0
+    last_run_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -69,6 +70,14 @@ class DatasetItemPage(BaseModel):
     total: int
 
 
+class DatasetSnapshotOut(BaseModel):
+    id: uuid.UUID
+    dataset_id: uuid.UUID
+    version: int
+    created_at: datetime
+    item_count: int
+
+
 class PromoteRequest(BaseModel):
     trace_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
 
@@ -78,14 +87,19 @@ class PromoteResult(BaseModel):
     skipped: int  # traces not found in this project, or already promoted here
 
 
+# Shared with `schemas/prompts.py`, so a saved prompt always fits an eval target.
+Temperature = Annotated[float, Field(ge=0, le=2)]
+MaxTokens = Annotated[int, Field(ge=1, le=32_000)]
+
+
 class TargetConfig(BaseModel):
     """How to produce the output being graded (`rescore` grades existing item output)."""
 
     mode: Literal["generate", "rescore"] = "generate"
     model: str | None = None
     prompt: str | None = None  # supports {{variable}} filled from item input
-    temperature: float | None = Field(default=None, ge=0, le=2)
-    max_tokens: int | None = Field(default=None, ge=1, le=32_000)
+    temperature: Temperature | None = None
+    max_tokens: MaxTokens | None = None
 
 
 class GraderConfig(BaseModel):
@@ -95,6 +109,7 @@ class GraderConfig(BaseModel):
 
 class EvalRunCreate(BaseModel):
     dataset_id: uuid.UUID
+    snapshot_id: uuid.UUID | None = None
     name: str = Field(min_length=1, max_length=256)
     target: TargetConfig = Field(default_factory=TargetConfig)
     graders: list[GraderConfig] = Field(min_length=1, max_length=20)
@@ -104,6 +119,7 @@ class EvalRunOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     dataset_id: uuid.UUID
+    snapshot_id: uuid.UUID | None
     name: str
     status: str
     target_config: dict | None

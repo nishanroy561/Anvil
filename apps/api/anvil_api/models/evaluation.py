@@ -10,6 +10,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
 )
@@ -40,11 +41,44 @@ class DatasetItem(Base, PkUuidMixin):
     )
 
 
+class DatasetSnapshot(Base, PkUuidMixin, CreatedAtMixin):
+    __tablename__ = "dataset_snapshots"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "version", name="uq_dataset_snapshots_dataset_version"),
+    )
+
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("datasets.id", ondelete="CASCADE")
+    )
+    version: Mapped[int] = mapped_column(Integer)
+
+
+class DatasetSnapshotItem(Base, PkUuidMixin):
+    __tablename__ = "dataset_snapshot_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "snapshot_id", "source_item_id", name="uq_dataset_snapshot_items_source"
+        ),
+    )
+
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("dataset_snapshots.id", ondelete="CASCADE")
+    )
+    source_item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    input: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    expected_output: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    meta: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
+    source_trace_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+
 class EvalRun(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "eval_runs"
 
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
     dataset_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("datasets.id"))
+    snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("dataset_snapshots.id"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(256))
     status: Mapped[str] = mapped_column(String(16), default="queued")
     target_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -90,7 +124,7 @@ class EvalResult(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "eval_results"
 
     run_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("eval_runs.id"))
-    item_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("dataset_items.id"))
+    item_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     output: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     scores: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     judge_reasoning: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

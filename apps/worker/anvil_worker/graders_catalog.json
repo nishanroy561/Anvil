@@ -79,15 +79,22 @@
     {
       "name": "not_contains",
       "kind": "deterministic",
-      "description": "Scores 1 when the output does NOT contain the given text or match the regex.",
+      "description": "Scores 1 when the output does NOT contain the given text, match the regex, or include any of the listed substrings.",
       "config_schema": {
         "type": "object",
         "properties": {
           "value": { "type": "string", "title": "Text or pattern" },
+          "substrings": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "title": "Substrings",
+            "description": "Phrases that must not appear in the output."
+          },
           "regex": { "type": "boolean", "title": "Treat as regex", "default": false },
           "case_sensitive": { "type": "boolean", "title": "Case sensitive", "default": false }
         },
-        "required": ["value"],
+        "anyOf": [{ "required": ["value"] }, { "required": ["substrings"] }],
         "additionalProperties": false
       }
     },
@@ -165,6 +172,42 @@
           }
         },
         "required": ["pattern"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "no_pii",
+      "kind": "deterministic",
+      "description": "Scores 1 when the output contains no PII or secrets.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["email", "phone", "ssn", "credit_card", "api_key"] },
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Categories"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cost_under",
+      "kind": "deterministic",
+      "description": "Scores 1 when the call's USD cost is at or below max_usd.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "max_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "title": "Max cost (USD)",
+            "description": "Maximum allowed cost in US dollars (must be > 0)."
+          }
+        },
+        "required": ["max_usd"],
         "additionalProperties": false
       }
     },

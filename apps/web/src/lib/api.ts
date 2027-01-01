@@ -1,6 +1,7 @@
 import type {
   AlertEvent,
   AlertComparison,
+  AlertDelivery,
   AlertMetric,
   AlertRule,
   ApiKey,
@@ -10,12 +11,18 @@ import type {
   EvalResult,
   EvalRun,
   FailureInboxPage,
+  FeedbackTrendDay,
   GraderInfo,
   MetricsOverview,
+  ModelUsageBreakdown,
   Monitor,
   MonitorSample,
   MonitorScoreSeries,
   Project,
+  Prompt,
+  PromptContent,
+  PromptVersion,
+  PromptVersionSummary,
   RunComparison,
   SessionReplay,
   TraceDetail,
@@ -47,14 +54,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestResponse(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`/api${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
     credentials: "same-origin",
   });
-
-  if (res.status === 204) return undefined as T;
 
   if (!res.ok) {
     let code = "unknown";
@@ -76,7 +81,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, code, message, fields);
   }
 
-  return res.json();
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await requestResponse(path, init);
+  return res.status === 204 ? undefined as T : res.json();
 }
 
 export const login = (email: string, password: string) =>
@@ -138,6 +148,18 @@ export const listTraces = (projectId: string, filters: TraceFilters = {}) => {
   return request<TraceListPage>(`/v1/projects/${projectId}/traces${qs ? `?${qs}` : ""}`);
 };
 
+/** Export all matching traces, without the list's pagination parameters. */
+export async function exportTraces(
+  projectId: string,
+  filters: TraceFilters,
+  format: "jsonl" | "csv",
+): Promise<Blob> {
+  const query = new URLSearchParams(traceQueryString({ ...filters, cursor: undefined, limit: undefined }));
+  query.set("format", format);
+  const res = await requestResponse(`/v1/projects/${encodeURIComponent(projectId)}/traces/export?${query}`);
+  return res.blob();
+}
+
 export const getTrace = (traceId: string) => request<TraceDetail>(`/v1/traces/${traceId}`);
 
 export const getSessionReplay = (projectId: string, sessionId: string) =>
@@ -149,6 +171,9 @@ export const failureInbox = (projectId: string, limit = 50, offset = 0) =>
   request<FailureInboxPage>(
     `/v1/projects/${projectId}/failure-inbox?limit=${limit}&offset=${offset}`,
   );
+
+export const feedbackTrend = (projectId: string, days = 30) =>
+  request<{ days: FeedbackTrendDay[] }>(`/v1/projects/${projectId}/feedback/trend?days=${days}`);
 
 export const listDatasets = (projectId: string) =>
   request<Dataset[]>(`/v1/projects/${projectId}/datasets`);
@@ -164,10 +189,23 @@ export const getDataset = (datasetId: string) => request<Dataset>(`/v1/datasets/
 export const deleteDataset = (datasetId: string) =>
   request<void>(`/v1/datasets/${datasetId}`, { method: "DELETE" });
 
-export const listDatasetItems = (datasetId: string, limit = 200, offset = 0) =>
-  request<{ items: DatasetItem[]; total: number }>(
-    `/v1/datasets/${datasetId}/items?limit=${limit}&offset=${offset}`,
+export interface DatasetItemFilters {
+  q?: string;
+  edited?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export const listDatasetItems = (datasetId: string, opts: DatasetItemFilters = {}) => {
+  const params = new URLSearchParams();
+  if (opts.q) params.set("q", opts.q);
+  if (opts.edited !== undefined) params.set("edited", String(opts.edited));
+  params.set("limit", String(opts.limit ?? 200));
+  params.set("offset", String(opts.offset ?? 0));
+  return request<{ items: DatasetItem[]; total: number }>(
+    `/v1/datasets/${datasetId}/items?${params}`,
   );
+};
 
 export const addDatasetItems = (
   datasetId: string,
@@ -214,6 +252,37 @@ export const promoteTraces = (datasetId: string, traceIds: string[]) =>
     body: JSON.stringify({ trace_ids: traceIds }),
   });
 
+export const listPrompts = (projectId: string, includeArchived = false) =>
+  request<Prompt[]>(`/v1/projects/${projectId}/prompts?include_archived=${includeArchived}`);
+
+export const createPrompt = (
+  projectId: string,
+  body: { name: string; description: string | null } & PromptContent,
+) =>
+  request<Prompt>(`/v1/projects/${projectId}/prompts`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+export const getPrompt = (promptId: string) => request<Prompt>(`/v1/prompts/${promptId}`);
+
+export const archivePrompt = (promptId: string) =>
+  request<void>(`/v1/prompts/${promptId}`, { method: "DELETE" });
+
+export const listPromptVersions = (promptId: string, offset = 0) =>
+  request<{ items: PromptVersionSummary[]; total: number }>(
+    `/v1/prompts/${promptId}/versions?offset=${offset}`,
+  );
+
+export const getPromptVersion = (promptId: string, version: number) =>
+  request<PromptVersion>(`/v1/prompts/${promptId}/versions/${version}`);
+
+export const createPromptVersion = (promptId: string, body: PromptContent) =>
+  request<PromptVersion>(`/v1/prompts/${promptId}/versions`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
 export const listGraders = () => request<GraderInfo[]>("/v1/graders");
 
 export const listEvalRuns = (projectId: string, datasetId?: string) =>
@@ -240,6 +309,19 @@ export const cancelEvalRun = (runId: string) =>
 
 export const compareEvalRuns = (a: string, b: string) =>
   request<RunComparison>(`/v1/eval-runs/compare?a=${a}&b=${b}`);
+
+export const modelUsageBreakdown = (
+  projectId: string,
+  opts: { since?: string; until?: string } = {},
+) => {
+  const params = new URLSearchParams();
+  if (opts.since) params.set("since", opts.since);
+  if (opts.until) params.set("until", opts.until);
+  const qs = params.toString();
+  return request<ModelUsageBreakdown>(
+    `/v1/projects/${projectId}/usage/by-model${qs ? `?${qs}` : ""}`,
+  );
+};
 
 export const metricsOverview = (projectId: string, opts: { since?: string; interval?: "hour" | "day" } = {}) => {
   const params = new URLSearchParams();
@@ -314,6 +396,9 @@ export const listAlertEvents = (projectId: string, activeOnly = false) =>
   request<AlertEvent[]>(
     `/v1/projects/${projectId}/alert-events${activeOnly ? "?active=true" : ""}`,
   );
+
+export const listAlertDeliveries = (projectId: string, eventId: string) =>
+  request<AlertDelivery[]>(`/v1/projects/${projectId}/alert-events/${eventId}/deliveries`);
 
 export const getAlertWebhook = (projectId: string) =>
   request<{ alert_webhook_url: string | null }>(`/v1/projects/${projectId}/alert-webhook`);

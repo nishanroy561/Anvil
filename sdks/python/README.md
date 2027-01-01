@@ -4,6 +4,7 @@ Trace instrumentation for LLM apps. Spec: [`plan/sdk.md`](../../plan/sdk.md).
 
 ```bash
 pip install anvil-sdk           # + [langchain] for the callback handler
+# pip install "anvil-sdk[gemini]" for Google Gemini instrumentation
 ```
 
 ```python
@@ -33,12 +34,18 @@ Check API, database, and Redis health without an API key or session:
 anvil health [--base-url http://localhost:8000]
 ```
 
-Check API, database, and Redis health without an API key or session:
+Google Gemini apps can wrap the `google-genai` client:
 
-```bash
-anvil health [--base-url http://localhost:8000]
+```python
+from google import genai
+from anvil_sdk.gemini import wrap_gemini
+
+client = wrap_gemini(genai.Client())
+response = client.models.generate_content(model="gemini-2.5-flash", contents="Hi!")
 ```
 
+The helper records model, prompt, output text, and token usage for
+`generate_content` calls, including calls through `client.aio`.
 ## OpenAI Python client
 
 `openai` is an optional dependency — install it separately (`pip install openai`)
@@ -74,6 +81,23 @@ response = client.chat.completions.create(
   are outside the initial scope and pass through uninstrumented.
 - Configure `redact` on `anvil.init(...)` to scrub sensitive messages before
   traces leave your process.
+
+## Anthropic Python client
+
+Install the optional provider SDK separately: `pip install anthropic`.
+
+```python
+from anthropic import Anthropic
+from anvil_sdk.anthropic import wrap_anthropic
+
+client = wrap_anthropic(Anthropic())
+# After anvil.init(...), calls to client.messages.create(...) are traced.
+```
+
+- Records model, system and messages, text output, and token counts.
+- Preserves responses and exceptions; wrapping is per-instance and idempotent.
+- Supports synchronous, non-streaming calls. Async and streaming pass through.
+- Configure redaction via anvil.init(...) before sending sensitive trace data.
 
 ## The guarantee
 

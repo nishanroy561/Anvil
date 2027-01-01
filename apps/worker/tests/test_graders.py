@@ -158,6 +158,62 @@ def test_not_contains_inverts():
     assert grade("not_contains", "an error", config={"value": "error"}).score == 0.0
 
 
+def test_not_contains_value_still_searches_structured_output():
+    result = grade("not_contains", {"answer": "yes"}, config={"value": '"answer"'})
+    assert result.score == 0.0
+    assert result.detail == {"needle": '"answer"', "regex": False, "found": True}
+
+
+def test_not_contains_substrings_reports_every_match():
+    config = {"substrings": ["as an AI", "I'm sorry", "system prompt"]}
+    assert grade("not_contains", "Your order has shipped.", config=config).score == 1.0
+
+    result = grade("not_contains", "I'M SORRY, as an ai I can't.", config=config)
+    assert result.score == 0.0
+    assert result.detail["matched_substrings"] == ["as an AI", "I'm sorry"]
+
+
+def test_not_contains_substrings_respects_case_sensitivity():
+    config = {"substrings": ["ACME"], "case_sensitive": True}
+    assert grade("not_contains", "acme", config=config).score == 1.0
+    assert grade("not_contains", "ACME", config=config).score == 0.0
+
+
+def test_not_contains_substrings_are_literal_text():
+    assert grade("not_contains", "abc", config={"substrings": ["a.c"], "regex": True}).score == 1.0
+
+
+def test_not_contains_checks_value_and_substrings_together():
+    config = {"value": r"sk-\d+", "regex": True, "substrings": ["secret"]}
+    assert grade("not_contains", "nothing here", config=config).score == 1.0
+    assert grade("not_contains", "key sk-123", config=config).score == 0.0
+    assert grade("not_contains", "a secret", config=config).score == 0.0
+
+
+def test_not_contains_ignores_an_empty_value_next_to_substrings():
+    config = {"value": "", "substrings": ["secret"]}
+    assert grade("not_contains", "all good", config=config).score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("output", "config", "expected_error"),
+    [
+        ("text", {}, "missing 'value' or 'substrings'"),
+        ("text", {"substrings": []}, "non-empty list"),
+        ("text", {"substrings": None}, "non-empty list"),
+        ("text", {"substrings": "secret"}, "non-empty list"),
+        ("text", {"substrings": ["ok", ""]}, "non-empty string"),
+        ("text", {"substrings": ["ok", 5]}, "non-empty string"),
+        ({"a": 1}, {"substrings": ["a"]}, "string output, got dict"),
+        (None, {"substrings": ["a"]}, "string output, got NoneType"),
+    ],
+)
+def test_not_contains_bad_input_is_an_item_level_error(output, config, expected_error):
+    result, error = asyncio.run(run_grader("not_contains", output, GradeContext(), config))
+    assert result is None
+    assert error is not None and expected_error in error
+
+
 def test_invalid_regex_becomes_a_grader_error_not_a_silent_zero():
     result, error = asyncio.run(
         run_grader("contains", "text", GradeContext(), {"value": "[unclosed", "regex": True})
@@ -283,6 +339,79 @@ def test_regex_match_invalid_config_is_an_item_level_error(config, expected_erro
     result, error = asyncio.run(run_grader("regex_match", "ORD-1", GradeContext(), config))
     assert result is None
     assert error is not None and expected_error in error
+
+
+# ---- cost_under -------------------------------------------------------------
+
+
+def test_cost_under_scores_one_when_within_or_equal_to_budget():
+    under = grade("cost_under", "ok", GradeContext(cost_usd=0.01), config={"max_usd": 0.05})
+    assert under.score == 1.0
+    assert under.detail == {"cost_usd": 0.01, "max_usd": 0.05, "within_budget": True}
+
+    exact = grade("cost_under", "ok", GradeContext(cost_usd=0.05), config={"max_usd": 0.05})
+    assert exact.score == 1.0
+    assert exact.detail["within_budget"] is True
+
+    zero = grade("cost_under", "ok", GradeContext(cost_usd=0.0), config={"max_usd": 0.01})
+    assert zero.score == 1.0
+
+
+def test_cost_under_scores_zero_when_over_budget():
+    result = grade("cost_under", "ok", GradeContext(cost_usd=0.06), config={"max_usd": 0.05})
+    assert result.score == 0.0
+    assert result.detail == {"cost_usd": 0.06, "max_usd": 0.05, "within_budget": False}
+
+
+def test_cost_under_accepts_decimal_cost():
+    from decimal import Decimal
+
+    result = grade(
+        "cost_under", "ok", GradeContext(cost_usd=Decimal("0.025")), config={"max_usd": 0.05}
+    )
+    assert result.score == 1.0
+    assert result.detail["cost_usd"] == 0.025
+
+
+def test_cost_under_missing_cost_usd_is_an_item_level_error():
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=None), {"max_usd": 0.05})
+    )
+    assert result is None
+    assert error is not None and "cost_usd" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"max_usd": None},
+        {"max_usd": 0},
+        {"max_usd": -0.01},
+        {"max_usd": "0.05"},
+        {"max_usd": True},
+        {"max_usd": float("nan")},
+        {"max_usd": float("inf")},
+    ],
+)
+def test_cost_under_invalid_max_usd_is_an_item_level_error(config):
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=0.01), config)
+    )
+    assert result is None
+    assert error is not None and "max_usd" in error
+
+
+@pytest.mark.parametrize(
+    "bad_cost",
+    [-0.001, "0.01", True, float("nan"), float("inf")],
+)
+def test_cost_under_invalid_cost_usd_is_an_item_level_error(bad_cost):
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=bad_cost), {"max_usd": 0.05})
+    )
+    assert result is None
+    assert error is not None and "cost_usd" in error
 
 
 # ---- registry & isolation ---------------------------------------------------
@@ -598,3 +727,34 @@ def test_majority_vote_rejects_invalid_samples_as_item_error(bad_samples):
     )
     assert result is None
     assert error is not None and "samples" in error
+
+
+# ---- no_pii -----------------------------------------------------------------
+
+
+def test_no_pii_passes_clean_text():
+    assert grade("no_pii", "Your order has shipped.").score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("category", "text"),
+    [
+        ("email", "mail me at a.b@example.com"),
+        ("phone", "call +91 98765 43210"),
+        ("ssn", "SSN 123-45-6789"),
+        ("credit_card", "card 4111 1111 1111 1111"),
+        ("api_key", "key sk-abcdefghijklmnop1234"),
+    ],
+)
+def test_no_pii_detects_each_category(category, text):
+    result = grade("no_pii", text, config={"categories": [category]})
+    assert result.score == 0.0
+    assert result.detail == {"matched": {category: 1}}
+
+
+@pytest.mark.parametrize("categories", [[], ["passport"]])
+def test_no_pii_rejects_bad_categories(categories):
+    _, error = asyncio.run(
+        run_grader("no_pii", "hi", GradeContext(), {"categories": categories})
+    )
+    assert error is not None
