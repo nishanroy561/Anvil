@@ -84,3 +84,24 @@ def test_not_contains_config_validation():
     assert validate_grader_config("not_contains", {}) == "'value' or 'substrings' is required"
     for config in ({"substrings": []}, {"substrings": [""]}, {"substrings": "secret"}):
         assert validate_grader_config("not_contains", config) is not None, config
+
+
+def test_json_path_equals_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "json_path_equals"
+    assert name in builtin_names()
+    for expected in ("approved", None, False, 0, 0.1, {"ok": True}, [1, 2]):
+        assert validate_grader_config(name, {"path": "items.0.status", "expected": expected}) is None
+
+    for invalid_config in (
+        {"expected": None},
+        {"path": "status"},
+        {"path": "", "expected": None},
+        {"path": "items..status", "expected": None},
+        {"path": ".status", "expected": None},
+        {"path": "status.", "expected": None},
+        {"path": 0, "expected": None},
+        {"path": "status", "expected": None, "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None

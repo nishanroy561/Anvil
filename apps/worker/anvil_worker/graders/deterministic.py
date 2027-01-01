@@ -474,6 +474,80 @@ class CostUnder:
         )
 
 
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"{value} is not a JSON value")
+
+
+def _json_equals(actual: Any, expected: Any) -> bool:
+    pending = [(actual, expected)]
+    while pending:
+        left, right = pending.pop()
+        if isinstance(left, bool) or isinstance(right, bool):
+            if left is not right:
+                return False
+            continue
+        if isinstance(left, dict):
+            if not isinstance(right, dict) or left.keys() != right.keys():
+                return False
+            pending.extend((value, right[key]) for key, value in left.items())
+            continue
+        if isinstance(left, list):
+            if not isinstance(right, list) or len(left) != len(right):
+                return False
+            pending.extend(zip(left, right, strict=True))
+            continue
+
+        # Compare decoded floats using their shortest round-trip decimal representation.
+        if isinstance(left, float):
+            left = Decimal(str(left))
+        if isinstance(right, float):
+            right = Decimal(str(right))
+        if isinstance(left, Decimal) and not left.is_finite():
+            return False
+        if isinstance(right, Decimal) and not right.is_finite():
+            return False
+        if left != right:
+            return False
+    return True
+
+
+class JsonPathEquals:
+    name = "json_path_equals"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        path = config.get("path")
+        segments = path.split(".") if isinstance(path, str) else []
+        if not segments or not all(segments):
+            raise ValueError("'path' must be a dot-separated string with no empty segments")
+        if "expected" not in config:
+            raise ValueError("missing required 'expected'")
+
+        value = output
+        if isinstance(output, str):
+            try:
+                value = json.loads(output, parse_float=Decimal, parse_constant=_reject_json_constant)
+            except ValueError:
+                return GradeResult(0.0, {"path": path, "reason": "not valid JSON"})
+
+        for segment in segments:
+            if isinstance(value, dict) and segment in value:
+                value = value[segment]
+                continue
+            if isinstance(value, list) and segment.isascii() and segment.isdecimal():
+                try:
+                    value = value[int(segment)]
+                except (IndexError, ValueError):
+                    return GradeResult(
+                        0.0, {"path": path, "reason": "list index out of bounds", "segment": segment}
+                    )
+                continue
+            return GradeResult(0.0, {"path": path, "reason": "missing path", "segment": segment})
+
+        if _json_equals(value, config["expected"]):
+            return GradeResult(1.0, {"path": path, "reason": "matched"})
+        return GradeResult(0.0, {"path": path, "reason": "value mismatch"})
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -487,4 +561,5 @@ BUILTINS = (
     StartsWithOrEndsWith(),
     NoPii(),
     CostUnder(),
+    JsonPathEquals(),
 )
