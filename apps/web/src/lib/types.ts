@@ -152,6 +152,12 @@ export interface DatasetItem {
   source_trace_id: string | null;
 }
 
+export interface DatasetImportResult {
+  imported: number;
+  duplicates: number;
+  errors: Array<{ row: number; message: string }>;
+}
+
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 interface GraderSummary {

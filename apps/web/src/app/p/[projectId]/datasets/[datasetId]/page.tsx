@@ -10,6 +10,7 @@ import {
   updateDatasetItem,
 } from "@/lib/api";
 import type { Dataset, DatasetItem } from "@/lib/types";
+import { DatasetImportPanel } from "@/components/datasets/DatasetImportPanel";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 function asEditorText(value: unknown): string {
@@ -216,6 +217,15 @@ export default function DatasetDetailPage({
         <div className="px-4 pt-3">
           <ErrorNote message={error} onRetry={load} />
         </div>
+      )}
+
+      {dataset && (
+        <DatasetImportPanel
+          key={datasetId}
+          projectId={projectId}
+          datasetId={datasetId}
+          onImported={load}
+        />
       )}
 
       {adding && (

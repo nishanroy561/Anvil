@@ -5,6 +5,7 @@ import type {
   AlertRule,
   ApiKey,
   Dataset,
+  DatasetImportResult,
   DatasetItem,
   EvalResult,
   EvalRun,
@@ -170,6 +171,24 @@ export const addDatasetItems = (
     method: "POST",
     body: JSON.stringify({ items }),
   });
+
+export function importDatasetItems(
+  projectId: string,
+  datasetId: string,
+  file: File,
+  format: "csv" | "jsonl",
+  deduplicate: boolean,
+) {
+  const query = new URLSearchParams({ format, deduplicate: String(deduplicate) });
+  return request<DatasetImportResult>(
+    `/v1/projects/${projectId}/datasets/${datasetId}/items/import?${query}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": format === "csv" ? "text/csv" : "application/x-ndjson" },
+      body: file,
+    },
+  );
+}
 
 export const updateDatasetItem = (
   itemId: string,

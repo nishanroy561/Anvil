@@ -36,6 +36,17 @@ class DatasetItemsCreate(BaseModel):
     items: list[DatasetItemIn] = Field(min_length=1, max_length=1000)
 
 
+class DatasetImportRowError(BaseModel):
+    row: int
+    message: str
+
+
+class DatasetImportResult(BaseModel):
+    imported: int
+    duplicates: int
+    errors: list[DatasetImportRowError]
+
+
 class DatasetItemUpdate(BaseModel):
     input: Any | None = None
     expected_output: Any | None = None

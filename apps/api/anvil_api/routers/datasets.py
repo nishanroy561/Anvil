@@ -2,9 +2,11 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import Integer, column, delete, func, literal, select, values
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from ..auth import Caller, current_caller
 from ..db import get_session
@@ -12,6 +14,8 @@ from ..deps import NOT_FOUND, owned_project
 from ..models import Dataset, DatasetItem, EvalRun, EvalSchedule, Trace
 from ..schemas.evaluation import (
     DatasetCreate,
+    DatasetImportResult,
+    DatasetItemIn,
     DatasetItemOut,
     DatasetItemPage,
     DatasetItemsCreate,
@@ -21,6 +25,7 @@ from ..schemas.evaluation import (
     PromoteRequest,
     PromoteResult,
 )
+from ..services.dataset_import import ImportFormat, parse_import, read_import
 
 router = APIRouter(prefix="/v1", tags=["datasets"])
 
@@ -219,6 +224,91 @@ async def add_items(
         )
         for i in items
     ]
+
+
+async def _duplicates(
+    dataset_id: uuid.UUID, items: list[DatasetItemIn], session: AsyncSession,
+) -> set[int]:
+    uploaded = values(
+        column("position", Integer), column("input", JSONB), column("reference", JSONB),
+        name="uploaded",
+    ).data([(index, item.input, item.expected_output) for index, item in enumerate(items)])
+    ranked = select(
+        uploaded.c.position,
+        uploaded.c.input,
+        uploaded.c.reference,
+        func.row_number().over(
+            partition_by=(uploaded.c.input, uploaded.c.reference),
+            order_by=uploaded.c.position,
+        ).label("occurrence"),
+    ).subquery()
+    json_null = literal(JSONB.NULL, type_=JSONB)
+    existing = select(DatasetItem.id).where(
+        DatasetItem.dataset_id == dataset_id,
+        func.coalesce(DatasetItem.input, json_null) == ranked.c.input,
+        func.coalesce(DatasetItem.expected_output, json_null) == ranked.c.reference,
+    ).exists()
+    result = await session.scalars(
+        select(ranked.c.position).where((ranked.c.occurrence > 1) | existing)
+    )
+    return set(result)
+
+
+@router.post(
+    "/projects/{project_id}/datasets/{dataset_id}/items/import",
+    response_model=DatasetImportResult,
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/x-ndjson": {"schema": {"type": "string"}},
+                "text/csv": {"schema": {"type": "string"}},
+            },
+        },
+    },
+)
+async def import_items(
+    project_id: uuid.UUID,
+    dataset_id: uuid.UUID,
+    request: Request,
+    format: ImportFormat = Query(...),
+    deduplicate: bool = False,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Import UTF-8 JSONL or CSV, with per-row errors and optional deduplication."""
+    project = await owned_project(project_id, caller, session)
+    dataset = await session.get(Dataset, dataset_id)
+    if dataset is None or dataset.project_id != project.id:
+        raise NOT_FOUND
+
+    payload = await read_import(request)
+    items, errors = await run_in_threadpool(parse_import, payload, format)
+    duplicates: set[int] = set()
+    if deduplicate and items:
+        # Serialize two imports into this dataset before checking existing
+        # rows. The lock also prevents deletion between the check and insert.
+        exists = await session.scalar(
+            select(Dataset.id).where(Dataset.id == dataset_id).with_for_update()
+        )
+        if exists is None:
+            raise NOT_FOUND
+        duplicates = await _duplicates(dataset_id, items, session)
+
+    new_items = [
+        DatasetItem(
+            dataset_id=dataset_id,
+            input=item.input,
+            expected_output=item.expected_output,
+            meta=item.metadata,
+        )
+        for index, item in enumerate(items)
+        if index not in duplicates
+    ]
+    session.add_all(new_items)
+    await session.commit()
+    return DatasetImportResult(imported=len(new_items), duplicates=len(duplicates), errors=errors)
 
 
 @router.patch("/dataset-items/{item_id}", response_model=DatasetItemOut)
