@@ -5,7 +5,9 @@ the spend guards — the guards are the only thing standing between a mistyped
 loop and an unbounded judge bill.
 """
 
+import json
 import uuid
+from datetime import UTC, datetime
 
 from anvil_api.db import engine
 from sqlalchemy import text
@@ -66,6 +68,41 @@ async def test_create_and_list_datasets(tenant):
     res = await tenant.client.get(f"/v1/projects/{tenant.project_id}/datasets")
     assert res.status_code == 200
     assert [d["id"] for d in res.json()] == [created["id"]]
+
+
+async def test_dataset_summary_includes_latest_eval_run_start_time(tenant):
+    dataset = await make_dataset_with_items(tenant, n=1)
+
+    detail = await tenant.client.get(f"/v1/datasets/{dataset['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["last_run_at"] is None
+
+    first = await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))
+    second = await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+
+    earlier = datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+    latest = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_runs SET started_at = :started_at WHERE id = CAST(:id AS uuid)"),
+            {"started_at": earlier, "id": first.json()["id"]},
+        )
+        await conn.execute(
+            text("UPDATE eval_runs SET started_at = :started_at WHERE id = CAST(:id AS uuid)"),
+            {"started_at": latest, "id": second.json()["id"]},
+        )
+
+    detail = await tenant.client.get(f"/v1/datasets/{dataset['id']}")
+    assert detail.status_code == 200
+    assert datetime.fromisoformat(detail.json()["last_run_at"].replace("Z", "+00:00")) == latest
+
+    listed = await tenant.client.get(f"/v1/projects/{tenant.project_id}/datasets")
+    assert listed.status_code == 200
+    listed_dataset = next(d for d in listed.json() if d["id"] == dataset["id"])
+    assert datetime.fromisoformat(listed_dataset["last_run_at"].replace("Z", "+00:00")) == latest
 
 
 async def test_duplicate_dataset_name_in_same_project_is_a_conflict(tenant):
@@ -164,6 +201,87 @@ async def test_item_delete_and_cross_tenant_404(tenant_factory):
 
     assert (await theirs.client.delete(f"/v1/dataset-items/{item['id']}")).status_code == 404
     assert (await mine.client.delete(f"/v1/dataset-items/{item['id']}")).status_code == 204
+
+
+async def test_dataset_snapshots_are_versioned_and_survive_item_changes(tenant):
+    dataset = await make_dataset(tenant)
+    item = (
+        await tenant.client.post(
+            f"/v1/datasets/{dataset['id']}/items",
+            json={
+                "items": [
+                    {
+                        "input": {"q": "original"},
+                        "expected_output": "original answer",
+                        "metadata": {"source": "test"},
+                    }
+                ]
+            },
+        )
+    ).json()[0]
+
+    snapshot_res = await tenant.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    assert snapshot_res.status_code == 201, snapshot_res.text
+    snapshot = snapshot_res.json()
+    assert snapshot["version"] == 1
+    assert snapshot["item_count"] == 1
+
+    update = await tenant.client.patch(
+        f"/v1/dataset-items/{item['id']}",
+        json={"input": {"q": "edited"}, "expected_output": "edited answer"},
+    )
+    assert update.status_code == 200
+    assert (await tenant.client.delete(f"/v1/dataset-items/{item['id']}")).status_code == 204
+
+    async with engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT source_item_id, input::text, expected_output::text, metadata::text "
+                    "FROM dataset_snapshot_items WHERE snapshot_id = :id"
+                ),
+                {"id": snapshot["id"]},
+            )
+        ).one()
+    assert str(row.source_item_id) == item["id"]
+    assert json.loads(row[1]) == {"q": "original"}
+    assert json.loads(row[2]) == "original answer"
+    assert json.loads(row[3]) == {"source": "test"}
+
+    run_res = await tenant.client.post(
+        "/v1/eval-runs",
+        json=run_body(dataset["id"], snapshot_id=snapshot["id"]),
+    )
+    assert run_res.status_code == 201, run_res.text
+    assert run_res.json()["snapshot_id"] == snapshot["id"]
+    assert run_res.json()["total"] == 1
+
+    next_snapshot = await tenant.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    assert next_snapshot.status_code == 201
+    assert next_snapshot.json()["version"] == 2
+    assert next_snapshot.json()["item_count"] == 0
+
+
+async def test_snapshot_creation_and_run_pinning_are_tenant_scoped(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    await mine.client.post(
+        f"/v1/datasets/{dataset['id']}/items",
+        json={"items": [{"input": {"q": "x"}, "expected_output": "a"}]},
+    )
+    snapshot = (
+        await mine.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    ).json()
+
+    assert (
+        await theirs.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    ).status_code == 404
+    own_dataset = await make_dataset_with_items(theirs)
+    foreign_snapshot_run = await theirs.client.post(
+        "/v1/eval-runs",
+        json=run_body(own_dataset["id"], snapshot_id=snapshot["id"]),
+    )
+    assert foreign_snapshot_run.status_code == 404
 
 
 # ---- promotion --------------------------------------------------------------
@@ -529,3 +647,79 @@ async def test_an_unknown_grader_is_not_config_validated(tenant):
         ),
     )
     assert res.status_code == 201, res.text
+
+
+async def test_list_dataset_items_filters_by_query_and_edited_status(tenant, tenant_factory):
+    dataset = await make_dataset(tenant, name="Filter set")
+    t1 = await insert_trace(
+        tenant.project_id,
+        input_json='{"q": "reset password"}',
+        output_json='"click forgot password"',
+    )
+    t2 = await insert_trace(
+        tenant.project_id,
+        input_json='{"q": "billing invoice"}',
+        output_json='"download pdf"',
+    )
+    promote = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/promote",
+        json={"trace_ids": [t1, t2]},
+    )
+    assert promote.status_code == 200
+
+    # Add a manual item (no expected_output_edited key in metadata)
+    manual = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items",
+        json={"items": [{"input": {"q": "refund policy"}, "expected_output": "30 days"}]},
+    )
+    assert manual.status_code == 201
+
+    all_items = (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()
+    assert all_items["total"] == 3
+    by_trace = {item["source_trace_id"]: item for item in all_items["items"]}
+
+    # Mark t1's expected_output as edited
+    patch = await tenant.client.patch(
+        f"/v1/dataset-items/{by_trace[t1]['id']}",
+        json={"expected_output": "use reset link"},
+    )
+    assert patch.status_code == 200
+
+    # Text search matches input or expected_output case-insensitively
+    q_res = (
+        await tenant.client.get(f"/v1/datasets/{dataset['id']}/items", params={"q": "BILLING"})
+    ).json()
+    assert q_res["total"] == 1
+    assert q_res["items"][0]["source_trace_id"] == t2
+
+    # Edited filter
+    edited_res = (
+        await tenant.client.get(f"/v1/datasets/{dataset['id']}/items", params={"edited": "true"})
+    ).json()
+    assert edited_res["total"] == 1
+    assert edited_res["items"][0]["source_trace_id"] == t1
+
+    # Unedited filter includes both promoted unedited (t2) and manual items
+    unedited_res = (
+        await tenant.client.get(f"/v1/datasets/{dataset['id']}/items", params={"edited": "false"})
+    ).json()
+    assert unedited_res["total"] == 2
+    assert t1 not in {i["source_trace_id"] for i in unedited_res["items"]}
+
+    # Combined q + edited + pagination
+    combo_res = (
+        await tenant.client.get(
+            f"/v1/datasets/{dataset['id']}/items",
+            params={"q": "days", "edited": "false", "limit": 1, "offset": 0},
+        )
+    ).json()
+    assert combo_res["total"] == 1
+    assert combo_res["items"][0]["expected_output"] == "30 days"
+
+    # Tenancy remains 404 with filters
+    other = await tenant_factory()
+    assert (
+        await other.client.get(
+            f"/v1/datasets/{dataset['id']}/items", params={"q": "reset", "edited": "true"}
+        )
+    ).status_code == 404

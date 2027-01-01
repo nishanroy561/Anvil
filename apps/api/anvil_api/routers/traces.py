@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy import and_, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import current_user
@@ -20,9 +20,14 @@ from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import Feedback, Span, Trace, User
 from ..schemas.traces import (
+    MAX_TRACE_DELETE,
     FeedbackCounts,
     MetricsOverview,
+    SessionReplay,
+    SessionTurn,
     TimeBucket,
+    TraceDeleteRequest,
+    TraceDeleteResult,
     TraceDetail,
     TraceListPage,
     TraceSummary,
@@ -93,6 +98,23 @@ def _metadata_filters(request: Request) -> list:
     return clauses
 
 
+def _metadata_value_filters(values: list[str] | None) -> list:
+    """`?metadata=env:prod` (repeatable) → JSONB containment matches, AND-combined."""
+    clauses = []
+    for value in values or []:
+        key, sep, val = value.partition(":")
+        if not sep or not key or not val:
+            raise HTTPException(
+                422,
+                detail={
+                    "code": "invalid_metadata_filter",
+                    "message": "Metadata filters must look like key:value",
+                },
+            )
+        clauses.append(Trace.meta.contains({key: val}))
+    return clauses
+
+
 _EXPORT_BATCH_SIZE = 500
 _CSV_COLUMNS = (
     "id",
@@ -123,6 +145,7 @@ def _build_trace_filters(
     status: str | None = None,
     name: str | None = None,
     model: str | None = None,
+    metadata: list[str] | None = None,
     feedback: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
@@ -168,6 +191,7 @@ def _build_trace_filters(
     elif feedback == "none":
         filters.append(~_feedback_exists())
     filters.extend(_metadata_filters(request))
+    filters.extend(_metadata_value_filters(metadata))
     return filters
 
 
@@ -207,6 +231,9 @@ async def list_traces(
     status: str | None = None,
     name: str | None = None,
     model: str | None = None,
+    metadata: list[str] | None = Query(
+        None, description="Repeatable key:value metadata filter, e.g. metadata=env:prod"
+    ),
     feedback: str | None = Query(
         None,
         pattern="^(negative|positive|any|none)$",
@@ -231,6 +258,7 @@ async def list_traces(
         status=status,
         name=name,
         model=model,
+        metadata=metadata,
         feedback=feedback,
         since=since,
         until=until,
@@ -270,6 +298,9 @@ async def export_traces(
     status: str | None = None,
     name: str | None = None,
     model: str | None = None,
+    metadata: list[str] | None = Query(
+        None, description="Repeatable key:value metadata filter, e.g. metadata=env:prod"
+    ),
     feedback: str | None = Query(
         None,
         pattern="^(negative|positive|any|none)$",
@@ -359,6 +390,39 @@ async def export_traces(
     )
 
 
+@router.post("/projects/{project_id}/traces/delete", response_model=TraceDeleteResult)
+async def delete_traces(
+    project_id: uuid.UUID,
+    body: TraceDeleteRequest,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Permanently delete traces by id, or up to 500 of one user's traces.
+
+    Spans, feedback and monitor scores are deleted with them. Dataset items
+    made from a trace keep their own copy of its data (ADR-0025).
+    """
+    project = await owned_project(project_id, user, session)
+    if body.trace_ids is not None:
+        selector = Trace.id.in_(body.trace_ids)
+    else:
+        selector = Trace.user_ref == body.user_ref
+
+    # Lock in id order, as the ingest worker does, so the two can't deadlock.
+    rows = await session.execute(
+        select(Trace.id)
+        .where(Trace.project_id == project.id, selector)
+        .order_by(Trace.id)
+        .limit(MAX_TRACE_DELETE + 1)
+        .with_for_update()
+    )
+    found = list(rows.scalars())
+    batch = found[:MAX_TRACE_DELETE]
+    await session.execute(delete(Trace).where(Trace.id.in_(batch)))
+    await session.commit()
+    return TraceDeleteResult(deleted=len(batch), has_more=len(found) > len(batch))
+
+
 def _summary(trace: Trace, counts: FeedbackCounts | None = None) -> TraceSummary:
     return TraceSummary(
         id=trace.id,
@@ -426,6 +490,54 @@ async def get_trace(
         for e in events
     ]
     return TraceDetail.model_validate(detail)
+
+
+@router.get("/projects/{project_id}/sessions/{session_id}", response_model=SessionReplay)
+async def get_session_replay(
+    project_id: uuid.UUID,
+    session_id: str,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return all traces for `session_id` in chronological order (started_at ASC)."""
+    project = await owned_project(project_id, user, session)
+    rows = await session.execute(
+        select(Trace)
+        .where(Trace.project_id == project.id, Trace.session_id == session_id)
+        .order_by(Trace.started_at.asc(), Trace.id.asc())
+        .limit(500)
+    )
+    traces = list(rows.scalars())
+    counts = await feedback_counts(session, [t.id for t in traces])
+
+    turns = []
+    for trace in traces:
+        turn_data = _summary(trace, counts.get(trace.id)).model_dump()
+        turn_data["input"] = trace.input
+        turn_data["output"] = trace.output
+        turns.append(SessionTurn.model_validate(turn_data))
+
+    return SessionReplay(
+        project_id=project.id,
+        session_id=session_id,
+        turn_count=len(turns),
+        total_cost_usd=sum(
+            float(t.total_cost_usd) for t in traces if t.total_cost_usd is not None
+        ),
+        total_latency_ms=sum(t.latency_ms for t in traces if t.latency_ms is not None),
+        total_tokens_in=sum(
+            t.total_tokens_in for t in traces if t.total_tokens_in is not None
+        ),
+        total_tokens_out=sum(
+            t.total_tokens_out for t in traces if t.total_tokens_out is not None
+        ),
+        error_count=sum(1 for t in traces if t.status == "error"),
+        feedback_negative=sum(c.negative for c in counts.values()),
+        feedback_positive=sum(c.positive for c in counts.values()),
+        started_at=traces[0].started_at if traces else None,
+        ended_at=(traces[-1].ended_at or traces[-1].started_at) if traces else None,
+        turns=turns,
+    )
 
 
 @router.get("/projects/{project_id}/metrics/overview", response_model=MetricsOverview)

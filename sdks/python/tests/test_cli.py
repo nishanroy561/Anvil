@@ -591,6 +591,58 @@ def test_datasets_list_api_error_exits_usage():
     assert "Traceback" not in out
 
 
+# ---- unauthenticated health check -------------------------------------------
+
+
+@respx.mock
+def test_health_reports_all_services_without_credentials(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    monkeypatch.delenv("ANVIL_SESSION", raising=False)
+    route = respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(200, json={"db": True, "redis": True})
+    )
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_OK, out
+    assert "API: healthy" in out
+    assert "DB: healthy" in out
+    assert "Redis: healthy" in out
+    assert "authorization" not in route.calls[0].request.headers
+
+
+@pytest.mark.parametrize(
+    ("body", "unhealthy"),
+    [
+        ({"db": False, "redis": True}, "DB: unhealthy"),
+        ({"db": True, "redis": False}, "Redis: unhealthy"),
+    ],
+)
+@respx.mock
+def test_health_reports_degraded_services(body, unhealthy):
+    respx.get(f"{BASE}/healthz").mock(return_value=httpx.Response(503, json=body))
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "API: degraded" in out
+    assert unhealthy in out
+
+
+@respx.mock
+def test_health_http_error_is_reported_without_traceback():
+    respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(500, json={"detail": "internal error"})
+    )
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert "API: error (HTTP 500)" in out
+    assert "GET /healthz returned HTTP 500" in out
+    assert "Traceback" not in out
+
+
 @respx.mock
 def test_datasets_list_network_error_exits_usage():
     respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
@@ -686,4 +738,18 @@ def test_evals_list_api_and_network_errors_exit_usage():
     )
     assert code == cli.EXIT_USAGE
     assert "ConnectError" in out
+    assert "Traceback" not in out
+
+
+@respx.mock
+def test_health_connection_failure_is_reported_without_traceback():
+    respx.get(f"{BASE}/healthz").mock(side_effect=httpx.ConnectError("connection refused"))
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert "API: unavailable" in out
+    assert "DB: unknown" in out
+    assert "Redis: unknown" in out
+    assert "connection refused" in out
     assert "Traceback" not in out

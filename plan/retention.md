@@ -35,9 +35,9 @@ vestigial; do not read it in new code.
 
 The one thing this phase builds.
 
-- A single global `RETENTION_DAYS` env var. **Unset is the default and means
-  keep everything** — the worker idles. An operator who has not asked for
-  deletion never gets deletion.
+- A global `RETENTION_DAYS` env var supplies the default window. A project may
+  override it with `projects.retention_days`; **when both are unset, traces are
+  kept**. Each project's window is applied independently by the worker.
 - Delete traces older than the window in batches (5k per transaction, brief
   sleep between) — never one giant `DELETE` that bloats WAL and holds locks.
 - Spans, feedback and monitor scores follow via `ON DELETE CASCADE`.
@@ -46,6 +46,9 @@ The one thing this phase builds.
   output, and the recorded output ([ADR-0018](adr/0018-recorded-output-is-kept-apart-from-expected-output.md)).
 - Code comment: at real scale, monthly declarative partitions turn expiry into a
   partition drop. Explicitly not built in v1 ([architecture.md](architecture.md) §8).
+- `GET /v1/projects/{project_id}/retention-preview` reports the number of traces
+  eligible under that project's effective window without deleting them. Like
+  other project routes, cross-tenant access returns 404.
 
 ## 2. Usage rollups (secondary)
 
@@ -61,11 +64,13 @@ daily recompute straight from Postgres is simpler and always correct.
 
 ## 3. Tests & acceptance
 
-Tests: retention deletes only out-of-window traces, and only for the org it is
-sweeping; `source_trace_id` goes null while the dataset item still evaluates
-correctly; the worker idles with `RETENTION_DAYS` unset; batching holds on a
-volume larger than one batch.
+Tests: retention applies project overrides and otherwise falls back to
+`RETENTION_DAYS`; `source_trace_id` goes null while the dataset item still
+evaluates correctly; unset global and project windows retain traces; batching
+holds on a volume larger than one batch; preview counts without deleting and
+respects project isolation.
 
-**Acceptance (Phase 10):** with a synthetic 1-day window, traces older than the
-window are deleted in batches, datasets built from them still run an eval to
-completion, and unsetting `RETENTION_DAYS` leaves everything in place.
+**Acceptance (Phase 10):** with a synthetic 1-day global or project window,
+traces older than the window are deleted in batches, datasets built from them
+still run an eval to completion, and unsetting both windows leaves everything
+in place.

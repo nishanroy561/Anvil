@@ -26,7 +26,7 @@ from .metrics import EVAL_ITEMS, EVAL_RUNS
 from .providers import build_chat_model
 from .registry import resolve_price
 from .streams import EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, StreamGroup, make_consumer_name
-from .tables import dataset_items, eval_results, eval_runs
+from .tables import dataset_items, dataset_snapshot_items, eval_results, eval_runs
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +87,74 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
     return output, usage.get("input_tokens"), usage.get("output_tokens")
 
 
+async def _grade(
+    item: dict,
+    output: Any,
+    graders: list[dict],
+    generating: bool,
+    model_factory: Any,
+    cost_usd: float | None = None,
+) -> tuple[dict[str, Any], dict[str, str], float]:
+    """Run `graders` over one output. Returns (scores, reasoning, judge cost)."""
+    scores: dict[str, Any] = {}
+    reasoning: dict[str, str] = {}
+    judge_cost = 0.0
+
+    meta = item.get("metadata") or {}
+    # Flag rescore matches where recorded_output == expected_output (ADR-0018).
+    self_referential = not generating and _as_text(output) == _as_text(item["expected_output"])
+    context = GradeContext(
+        input=item["input"],
+        expected_output=item["expected_output"],
+        chunks=meta.get("chunks"),
+        metadata=meta,
+        model_factory=model_factory,
+        cost_usd=cost_usd,
+    )
+    for spec in graders:
+        name = spec.get("name", "")
+        result, grader_error = await run_grader(name, output, context, spec.get("config") or {})
+        if grader_error is not None:
+            scores[name] = {"error": grader_error}
+            continue
+        scores[name] = {"score": result.score, "detail": result.detail}
+        if self_referential and compares_expected(name):
+            scores[name]["tautological"] = True
+        if result.reasoning:
+            reasoning[name] = result.reasoning
+        if result.tokens_in is not None and result.tokens_out is not None:
+            judge_price = resolve_price(result.model)
+            if judge_price:
+                this_grader = (result.tokens_in / 1_000_000) * judge_price[0] + (
+                    result.tokens_out / 1_000_000
+                ) * judge_price[1]
+                judge_cost += this_grader
+                scores[name]["cost_usd"] = round(this_grader, 8)
+    return scores, reasoning, judge_cost
+
+
+async def _regrade(run: dict, item: dict, row: dict, missing: list[dict], model_factory: Any) -> dict:
+    """Run only the graders `row` has no result for, on the output it already has."""
+    generating = (run["target_config"] or {}).get("mode", "generate") == "generate"
+    if generating:
+        output = row["output"]
+        # `_run_item` wraps anything that is not a dict or list as {"value": ...}.
+        if isinstance(output, dict) and set(output) == {"value"}:
+            output = output["value"]
+    else:
+        output = (item.get("metadata") or {}).get("recorded_output", item["expected_output"])
+
+    scores, reasoning, judge_cost = await _grade(item, output, missing, generating, model_factory)
+    cost = float(row["cost_usd"]) if row["cost_usd"] is not None else None
+    if judge_cost > 0:
+        cost = (cost or 0.0) + judge_cost
+    return {
+        "scores": {**(row["scores"] or {}), **scores},
+        "judge_reasoning": {**(row["judge_reasoning"] or {}), **reasoning} or None,
+        "cost_usd": cost,
+    }
+
+
 async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     """Score one item. Never raises — failures become the row's `error`."""
     started = time.perf_counter()
@@ -111,41 +179,17 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     reasoning: dict[str, str] = {}
     judge_cost = 0.0
 
-    if error is None:
-        meta = item_meta
-        # Flag rescore matches where recorded_output == expected_output (ADR-0018).
-        self_referential = not generating and _as_text(output) == _as_text(item["expected_output"])
-        context = GradeContext(
-            input=item["input"],
-            expected_output=item["expected_output"],
-            chunks=meta.get("chunks"),
-            metadata=meta,
-            model_factory=model_factory,
-        )
-        for spec in graders:
-            name = spec.get("name", "")
-            result, grader_error = await run_grader(name, output, context, spec.get("config") or {})
-            if grader_error is not None:
-                scores[name] = {"error": grader_error}
-                continue
-            scores[name] = {"score": result.score, "detail": result.detail}
-            if self_referential and compares_expected(name):
-                scores[name]["tautological"] = True
-            if result.reasoning:
-                reasoning[name] = result.reasoning
-            if result.tokens_in is not None and result.tokens_out is not None:
-                judge_price = resolve_price(result.model)
-                if judge_price:
-                    this_grader = (result.tokens_in / 1_000_000) * judge_price[0] + (
-                        result.tokens_out / 1_000_000
-                    ) * judge_price[1]
-                    judge_cost += this_grader
-                    scores[name]["cost_usd"] = round(this_grader, 8)
-
     price = resolve_price(target.get("model"))
-    cost = None
+    target_cost = None
     if price and tokens_in is not None and tokens_out is not None:
-        cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+        target_cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+
+    if error is None:
+        scores, reasoning, judge_cost = await _grade(
+            item, output, graders, generating, model_factory, cost_usd=target_cost
+        )
+
+    cost = target_cost
     if judge_cost > 0:
         cost = (cost or 0.0) + judge_cost
 
@@ -302,6 +346,9 @@ class EvalRunner:
                 rows = await asyncio.gather(*(guarded(i) for i in chunk))
                 await self._persist(run_id, rows)
                 EVAL_ITEMS.inc(len(rows))
+
+            if not await self._regrade_missing(run, items):
+                return
         finally:
             heartbeat.cancel()
 
@@ -330,12 +377,20 @@ class EvalRunner:
 
             run = dict(row)
             if not run.get("item_ids"):
-                item_rows = await conn.execute(
-                    select(dataset_items.c.id)
-                    .where(dataset_items.c.dataset_id == run["dataset_id"])
-                    .order_by(dataset_items.c.id)
-                )
-                run["item_ids"] = [str(r.id) for r in item_rows]
+                if run.get("snapshot_id") is not None:
+                    item_rows = await conn.execute(
+                        select(dataset_snapshot_items.c.source_item_id)
+                        .where(dataset_snapshot_items.c.snapshot_id == run["snapshot_id"])
+                        .order_by(dataset_snapshot_items.c.source_item_id)
+                    )
+                    run["item_ids"] = [str(r.source_item_id) for r in item_rows]
+                else:
+                    item_rows = await conn.execute(
+                        select(dataset_items.c.id)
+                        .where(dataset_items.c.dataset_id == run["dataset_id"])
+                        .order_by(dataset_items.c.id)
+                    )
+                    run["item_ids"] = [str(r.id) for r in item_rows]
 
             await conn.execute(
                 update(eval_runs)
@@ -356,8 +411,21 @@ class EvalRunner:
         if not ids:
             return []
         async with transaction() as conn:
-            rows = await conn.execute(select(dataset_items).where(dataset_items.c.id.in_(ids)))
-            by_id = {r["id"]: dict(r) for r in rows.mappings()}
+            if run.get("snapshot_id") is not None:
+                rows = await conn.execute(
+                    select(dataset_snapshot_items).where(
+                        dataset_snapshot_items.c.snapshot_id == run["snapshot_id"],
+                        dataset_snapshot_items.c.source_item_id.in_(ids),
+                    )
+                )
+                by_id = {}
+                for row in rows.mappings():
+                    item = dict(row)
+                    item["id"] = item["source_item_id"]
+                    by_id[item["id"]] = item
+            else:
+                rows = await conn.execute(select(dataset_items).where(dataset_items.c.id.in_(ids)))
+                by_id = {r["id"]: dict(r) for r in rows.mappings()}
         return [by_id[i] for i in ids if i in by_id]
 
     async def _existing_results(self, run_id: uuid.UUID) -> set[uuid.UUID]:
@@ -396,6 +464,36 @@ class EvalRunner:
                 .where(eval_runs.c.id == run_id)
                 .values(progress=count or 0, updated_at=_now())
             )
+
+    async def _regrade_missing(self, run: dict, items: list[dict]) -> bool:
+        """Fill grader results that a retry cleared. False if the run was cancelled."""
+        graders = (run["grader_config"] or {}).get("graders", [])
+        async with transaction() as conn:
+            rows = [
+                dict(r)
+                for r in (
+                    await conn.execute(
+                        select(eval_results).where(
+                            eval_results.c.run_id == run["id"], eval_results.c.error.is_(None)
+                        )
+                    )
+                ).mappings()
+            ]
+        by_id = {i["id"]: i for i in items}
+        for row in rows:
+            missing = [g for g in graders if g.get("name", "") not in (row["scores"] or {})]
+            item = by_id.get(row["item_id"])
+            if not missing or item is None:
+                continue
+            if await self._is_cancelled(run["id"]):
+                log.info("eval run %s cancelled; stopping", run["id"])
+                return False
+            values = await _regrade(run, item, row, missing, self.model_factory)
+            async with transaction() as conn:
+                await conn.execute(
+                    update(eval_results).where(eval_results.c.id == row["id"]).values(**values)
+                )
+        return True
 
     async def _is_cancelled(self, run_id: uuid.UUID) -> bool:
         async with transaction() as conn:

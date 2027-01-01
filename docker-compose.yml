@@ -128,6 +128,7 @@ services:
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-self_hosted}
       RETENTION_DAYS: ${RETENTION_DAYS:-}
       ALLOW_PRIVATE_WEBHOOKS: ${ALLOW_PRIVATE_WEBHOOKS:-false}
+      ANVIL_MODEL_PRICING_JSON: ${ANVIL_MODEL_PRICING_JSON:-}
       # Judge providers. Only needed for LLM-backed graders, and the image needs
       # building with WORKER_EXTRAS=[judges] for them to be importable.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

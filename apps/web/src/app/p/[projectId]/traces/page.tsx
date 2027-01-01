@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, listTraces, type TraceFilters } from "@/lib/api";
 import type { TraceSummary } from "@/lib/types";
 import { DEFAULT_FILTERS, FilterBar, rangeToSince, type Filters } from "@/components/FilterBar";
 import { TracesTable } from "@/components/TracesTable";
+import { ExportTraces } from "@/components/ExportTraces";
 import { EmptyTraces } from "@/components/EmptyTraces";
 import { AddToDataset } from "@/components/evals/AddToDataset";
 import { ErrorNote, Spinner } from "@/components/ui";
@@ -89,9 +91,9 @@ export default function TracesPage({ params }: { params: { projectId: string } }
     JSON.stringify({ ...filters, range: "" }) !== JSON.stringify({ ...DEFAULT_FILTERS, range: "" });
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex min-w-0 h-screen flex-col">
       <header className="border-b border-line px-4 py-3">
-        <div className="mb-3 flex items-baseline gap-3">
+        <div className="mb-3 flex min-w-0 flex-wrap items-center gap-3">
           <h1 className="font-display text-base font-semibold tracking-tight">Traces</h1>
           {traces && (
             <span className="font-mono text-2xs text-ink-faint">
@@ -99,6 +101,7 @@ export default function TracesPage({ params }: { params: { projectId: string } }
               {cursor ? "+" : ""} in view
             </span>
           )}
+          <ExportTraces projectId={projectId} filters={toApiFilters(filters)} />
         </div>
         <FilterBar
           value={filters}
@@ -109,10 +112,21 @@ export default function TracesPage({ params }: { params: { projectId: string } }
       </header>
 
       {selected.size > 0 && (
-        <div className="flex items-center gap-3 border-b border-ember/30 bg-ember/5 px-4 py-2">
+        <div className="flex flex-wrap items-center gap-3 border-b border-ember/30 bg-ember/5 px-4 py-2">
           <span className="font-mono text-2xs text-ember">
             {selected.size} selected
           </span>
+          {selected.size === 2 && (() => {
+            const [a, b] = Array.from(selected);
+            return (
+              <Link
+                href={`/traces/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`}
+                className="btn-ghost"
+              >
+                Compare traces
+              </Link>
+            );
+          })()}
           <AddToDataset
             projectId={projectId}
             traceIds={Array.from(selected)}
