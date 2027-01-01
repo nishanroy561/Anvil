@@ -1044,3 +1044,156 @@ def test_eval_run_explicit_text_matches_default(tmp_path):
 
     args = base_args(write_config(tmp_path), "--wait", "--min-score", "accuracy=0.8")
     assert invoke(args + ["--format", "text"]) == invoke(args)
+
+
+# ---- composite readiness gates (#172) ---------------------------------------
+
+
+def _composite_row(p95=500.0, cost=0.005, error_rate=0.05, graders=None):
+    row = run_row(graders=graders)
+    if p95 is not None:
+        row["summary"]["p95_latency_ms"] = p95
+    if cost is not None:
+        row["summary"]["total_cost_usd"] = cost
+    else:
+        row["summary"].pop("total_cost_usd", None)
+    if error_rate is not None:
+        row["summary"]["error_rate"] = error_rate
+    return row
+
+
+@respx.mock
+def test_composite_gates_pass_when_within_limits(tmp_path):
+    row = _composite_row(p95=450.0, cost=0.004, error_rate=0.02)
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(
+        base_args(
+            write_config(tmp_path),
+            "--wait",
+            "--min-score",
+            "accuracy=0.8",
+            "--max-p95-latency-ms",
+            "500",
+            "--max-cost-usd",
+            "0.01",
+            "--max-error-rate",
+            "0.05",
+        )
+    )
+    assert code == cli.EXIT_OK, out
+    assert "PASSED" in out
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "expected_fragment"),
+    [
+        ("--max-p95-latency-ms", "400", "p95_latency_ms: 850.00ms > 400.00ms"),
+        ("--max-cost-usd", "0.01", "total_cost_usd: $0.050000 > $0.010000"),
+        ("--max-error-rate", "0.1", "error_rate: 0.250 > 0.100"),
+    ],
+)
+@respx.mock
+def test_composite_gate_single_dimension_breach(tmp_path, flag, value, expected_fragment):
+    row = _composite_row(p95=850.0, cost=0.05, error_rate=0.25)
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(base_args(write_config(tmp_path), "--wait", flag, value))
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert expected_fragment in out
+
+
+@respx.mock
+def test_composite_gate_multi_dimension_breach_and_json_output(tmp_path):
+    row = _composite_row(p95=1200.0, cost=0.12, error_rate=0.30)
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(
+        base_args(
+            write_config(tmp_path),
+            "--wait",
+            "--max-p95-latency-ms",
+            "500",
+            "--max-cost-usd",
+            "0.05",
+            "--max-error-rate",
+            "0.1",
+            "--json",
+        )
+    )
+    assert code == cli.EXIT_GATE_FAILED, out
+    payload = json.loads(out)
+    assert payload["passed"] is False
+    assert payload["exit_code"] == cli.EXIT_GATE_FAILED
+    assert len(payload["failures"]) == 3
+    joined = "\n".join(payload["failures"])
+    assert "p95_latency_ms: 1200.00ms > 500.00ms" in joined
+    assert "total_cost_usd: $0.120000 > $0.050000" in joined
+    assert "error_rate: 0.300 > 0.100" in joined
+
+
+@respx.mock
+def test_composite_error_rate_derived_from_graders_when_absent(tmp_path):
+    graders = {
+        "accuracy": {
+            "mean": 0.9,
+            "pass_rate": 1.0,
+            "scored_items": 3,
+            "errored_items": 1,
+            "tautological_items": 0,
+        }
+    }
+    row = _composite_row(p95=100.0, cost=0.001, error_rate=None, graders=graders)
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(base_args(write_config(tmp_path), "--wait", "--max-error-rate", "0.2"))
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "error_rate: 0.250 > 0.200" in out
+
+
+@respx.mock
+def test_composite_missing_metrics_fail_closed(tmp_path):
+    row = _composite_row(p95=None, cost=None, error_rate=None, graders={})
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(
+        base_args(
+            write_config(tmp_path),
+            "--wait",
+            "--max-p95-latency-ms",
+            "500",
+            "--max-cost-usd",
+            "0.05",
+            "--max-error-rate",
+            "0.1",
+        )
+    )
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "p95_latency_ms: missing from summary" in out
+    assert "total_cost_usd: missing from run summary" in out
+    assert "error_rate: missing from run summary" in out
+
+
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--max-p95-latency-ms", "-1"),
+        ("--max-p95-latency-ms", "nan"),
+        ("--max-cost-usd", "-0.01"),
+        ("--max-cost-usd", "inf"),
+        ("--max-error-rate", "-0.1"),
+        ("--max-error-rate", "1.5"),
+    ],
+)
+@respx.mock
+def test_composite_invalid_limits_exit_usage_without_api_call(tmp_path, flag, value):
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=run_row()))
+
+    code, out = invoke(base_args(write_config(tmp_path), "--wait", flag, value))
+    assert code == cli.EXIT_USAGE, out
+    assert route.call_count == 0

@@ -287,6 +287,78 @@ def check_thresholds(run: dict, thresholds: dict[str, float], out) -> list[str]:
     return failures
 
 
+def _validate_composite_limits(args: argparse.Namespace) -> None:
+    if args.max_p95_latency_ms is not None and (
+        not math.isfinite(args.max_p95_latency_ms) or args.max_p95_latency_ms < 0
+    ):
+        raise CliError("--max-p95-latency-ms must be a finite non-negative number")
+    if args.max_cost_usd is not None and (
+        not math.isfinite(args.max_cost_usd) or args.max_cost_usd < 0
+    ):
+        raise CliError("--max-cost-usd must be a finite non-negative number")
+    if args.max_error_rate is not None and (
+        not math.isfinite(args.max_error_rate)
+        or args.max_error_rate < 0
+        or args.max_error_rate > 1
+    ):
+        raise CliError("--max-error-rate must be a finite number between 0 and 1")
+
+
+def _summary_error_rate(summary: dict) -> float | None:
+    if summary.get("error_rate") is not None:
+        return float(summary["error_rate"])
+    graders = summary.get("graders") or {}
+    errored = 0
+    total = 0
+    for g in graders.values():
+        scored = int(g.get("scored_items", 0) or 0)
+        err_count = int(g.get("errored_items", 0) or 0)
+        errored += err_count
+        total += scored + err_count
+    return (errored / total) if total > 0 else None
+
+
+def check_composite_gates(
+    run: dict,
+    *,
+    max_p95_latency_ms: float | None = None,
+    max_cost_usd: float | None = None,
+    max_error_rate: float | None = None,
+) -> list[str]:
+    """Check optional latency, cost, and error-rate gates against run summary."""
+    failures: list[str] = []
+    summary = run.get("summary") or {}
+
+    if max_p95_latency_ms is not None:
+        p95 = summary.get("p95_latency_ms")
+        if p95 is None:
+            failures.append(
+                f"p95_latency_ms: missing from summary (limit <= {max_p95_latency_ms:.2f}ms)"
+            )
+        elif float(p95) > max_p95_latency_ms:
+            failures.append(f"p95_latency_ms: {float(p95):.2f}ms > {max_p95_latency_ms:.2f}ms")
+
+    if max_cost_usd is not None:
+        cost = summary.get("total_cost_usd")
+        if cost is None:
+            failures.append(
+                f"total_cost_usd: missing from run summary (cannot verify <= ${max_cost_usd:.6f})"
+            )
+        elif float(cost) > max_cost_usd:
+            failures.append(f"total_cost_usd: ${float(cost):.6f} > ${max_cost_usd:.6f}")
+
+    if max_error_rate is not None:
+        error_rate = _summary_error_rate(summary)
+        if error_rate is None:
+            failures.append(
+                f"error_rate: missing from run summary (cannot verify <= {max_error_rate:.3f})"
+            )
+        elif error_rate > max_error_rate:
+            failures.append(f"error_rate: {error_rate:.3f} > {max_error_rate:.3f}")
+
+    return failures
+
+
 def check_regressions(comparison: dict, out, *, quiet: bool = False) -> list[str]:
     """Fail only on a significant regression; inconclusive verdicts do not block."""
     failures = []
@@ -404,6 +476,7 @@ def print_markdown_results(
 
 
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
+    _validate_composite_limits(args)
     base_url, api_key = _resolve_api_config(args)
 
     config = load_config(args.config)
@@ -483,6 +556,12 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
             print_results(run, out)
 
         failures = check_thresholds(run, thresholds, out)
+        failures += check_composite_gates(
+            run,
+            max_p95_latency_ms=args.max_p95_latency_ms,
+            max_cost_usd=args.max_cost_usd,
+            max_error_rate=args.max_error_rate,
+        )
         comparison = None
         if args.baseline_run:
             comparison = api.compare(args.baseline_run, run["id"])
@@ -748,6 +827,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="GRADER=VALUE",
         help="fail if the grader's mean is below VALUE; repeatable",
+    )
+    run.add_argument(
+        "--max-p95-latency-ms",
+        type=float,
+        help="fail if run summary p95_latency_ms exceeds VALUE",
+    )
+    run.add_argument(
+        "--max-cost-usd",
+        type=float,
+        help="fail if run summary total_cost_usd exceeds VALUE",
+    )
+    run.add_argument(
+        "--max-error-rate",
+        type=float,
+        help="fail if run error rate (0..1) exceeds VALUE",
     )
     run.add_argument(
         "--baseline-run",
