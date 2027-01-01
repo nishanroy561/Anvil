@@ -91,6 +91,27 @@ def _out(
     )
 
 
+async def _refuse_taken_name(
+    name: str, project_id: uuid.UUID, session: AsyncSession, *, renaming: uuid.UUID | None = None
+) -> None:
+    """Raises 409 if a dataset in the project, other than the one being renamed, has this name."""
+    # Names are compared trimmed and case-insensitively: "Golden set" and
+    # "  golden SET  " would otherwise collide in the dashboard and CLI.
+    normalized = name.strip().casefold()
+    query = select(Dataset.name).where(Dataset.project_id == project_id)
+    if renaming is not None:
+        query = query.where(Dataset.id != renaming)
+    existing_names = await session.scalars(query)
+    if any(existing.strip().casefold() == normalized for existing in existing_names):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "conflict",
+                "message": f"A dataset named '{name.strip()}' already exists in this project.",
+            },
+        )
+
+
 @router.post(
     "/datasets/{dataset_id}/snapshots",
     response_model=DatasetSnapshotOut,
@@ -177,22 +198,7 @@ async def create_dataset(
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
-    # Names are compared trimmed and case-insensitively: "Golden set" and
-    # "  golden SET  " would otherwise collide in the dashboard and CLI.
-    normalized = body.name.strip().casefold()
-    existing_names = await session.execute(
-        select(Dataset.name).where(Dataset.project_id == project.id)
-    )
-    if any(name.strip().casefold() == normalized for name in existing_names.scalars()):
-        raise HTTPException(
-            409,
-            detail={
-                "code": "conflict",
-                "message": (
-                    f"A dataset named '{body.name.strip()}' already exists in this project."
-                ),
-            },
-        )
+    await _refuse_taken_name(body.name, project.id, session)
     dataset = Dataset(project_id=project.id, name=body.name, description=body.description)
     session.add(dataset)
     await session.commit()
@@ -225,6 +231,7 @@ async def update_dataset(
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
     if body.name is not None:
+        await _refuse_taken_name(body.name, dataset.project_id, session, renaming=dataset.id)
         dataset.name = body.name
     if body.description is not None:
         dataset.description = body.description
