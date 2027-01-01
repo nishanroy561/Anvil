@@ -13,6 +13,19 @@ function isAssignRequest(body) {
   return ASSIGN_REQUEST_PATTERN.test(body);
 }
 
+function programNotice(labels) {
+  const names = new Set((labels ?? []).map((l) => (typeof l === "string" ? l : l?.name)));
+  const isSwoc = names.has("SWoC27");
+  const isWoc = names.has("woc-2027");
+  if (isWoc && !isSwoc) {
+    return "- **Program:** ECWoC'27 (`woc-2027`) — PRs merge starting **January 16, 2027**. If you're contributing under SWoC, please `/unclaim` and pick an issue labeled `SWoC27` (we can't swap program labels).";
+  }
+  if (isSwoc && !isWoc) {
+    return "- **Program:** SWoC Season 7 (`SWoC27`). If you're contributing under ECWoC'27, please `/unclaim` and pick an issue labeled `woc-2027`.";
+  }
+  return null;
+}
+
 function extractLinkedIssueNumbers(pr) {
   const text = `${pr.title ?? ""}\n${pr.body ?? ""}`;
   return Array.from(text.matchAll(/#(\d+)\b/g), (match) => Number(match[1]));
@@ -139,10 +152,13 @@ async function handleComment({ github, context, core }) {
       body: [
         `Hi @${author.login}! You can comment \`/claim\` (or \`/assign\`) right here on this issue and our bot will auto-assign it to you.`,
         "",
+        programNotice(current.labels),
         `- Please read [CONTRIBUTING.md](${contributingUrl}) before starting.`,
         `- You can hold up to ${MAX_OPEN_CLAIMS} in-progress issues at a time (maintainer-approved open PRs don't count against this limit).`,
         `- If you enjoy Anvil, please consider **starring the repository** ⭐ and joining our [Anvil Discord](${DISCORD_URL})!`,
-      ].join("\n"),
+      ]
+        .filter((line) => line !== null)
+        .join("\n"),
     });
     return;
   }
@@ -226,10 +242,13 @@ async function handleComment({ github, context, core }) {
     body: [
       `Assigned to @${author.login}!`,
       "",
+      programNotice(current.labels),
       `- Read [CONTRIBUTING.md](${contributingUrl}) before starting.`,
       `- Comment \`/unclaim\` anytime if you need to step back (idle claims with no open PR auto-release after ${STALE_DAYS} days).`,
       `- Join the [Anvil Discord](${DISCORD_URL}) for quick help, review pings, and SWoC Season 7 / ECWoC'27 updates.`,
-    ].join("\n"),
+    ]
+      .filter((line) => line !== null)
+      .join("\n"),
   });
 }
 
@@ -299,6 +318,7 @@ module.exports = {
   extractLinkedIssueNumbers,
   isAssignRequest,
   isMaintainerApproved,
+  programNotice,
   handleComment,
   unassignStaleClaims,
 };
