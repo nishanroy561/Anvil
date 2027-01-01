@@ -251,6 +251,5 @@ async def test_the_backstop_can_be_switched_off(tenant, monkeypatch):
 
 
 async def test_invalid_request_id_is_replaced_with_uuid4(client):
-    import uuid
     res = await client.get("/v1/projects", headers={REQUEST_ID_HEADER: "bad id!"})
     uuid.UUID(res.headers[REQUEST_ID_HEADER])

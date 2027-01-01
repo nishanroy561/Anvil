@@ -22,14 +22,14 @@ _REQUEST_ID: ContextVar[str] = ContextVar("request_id", default="-")
 _SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
-class RequestIdFilter(logging.Filter):
-    def filter(self, record):
+def install_request_id_log_factory():
+    factory = logging.getLogRecordFactory()
+    def record_factory(*args, **kwargs):
+        record = factory(*args, **kwargs)
         record.request_id = _REQUEST_ID.get()
-        return True
+        return record
+    logging.setLogRecordFactory(record_factory)
 
-
-def current_request_id():
-    return _REQUEST_ID.get()
 
 # Codes for the statuses FastAPI and Starlette raise on their own, where no
 # router chose one. A bare status number is not something a client can branch on.

@@ -31,8 +31,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s %(message)s",
 )
-for handler in logging.getLogger().handlers:
-    handler.addFilter(errors.RequestIdFilter())
+errors.install_request_id_log_factory()
 log = logging.getLogger(__name__)
 
 BACKLOG_REFRESH_S = 10
