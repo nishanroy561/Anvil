@@ -46,14 +46,12 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestResponse(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`/api${path}`, {
     ...init,
     headers: { "Content-Type": "application/json", ...init?.headers },
     credentials: "same-origin",
   });
-
-  if (res.status === 204) return undefined as T;
 
   if (!res.ok) {
     let code = "unknown";
@@ -75,7 +73,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, code, message, fields);
   }
 
-  return res.json();
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await requestResponse(path, init);
+  return res.status === 204 ? undefined as T : res.json();
 }
 
 export const login = (email: string, password: string) =>
@@ -136,6 +139,18 @@ export const listTraces = (projectId: string, filters: TraceFilters = {}) => {
   const qs = traceQueryString(filters);
   return request<TraceListPage>(`/v1/projects/${projectId}/traces${qs ? `?${qs}` : ""}`);
 };
+
+/** Export all matching traces, without the list's pagination parameters. */
+export async function exportTraces(
+  projectId: string,
+  filters: TraceFilters,
+  format: "jsonl" | "csv",
+): Promise<Blob> {
+  const query = new URLSearchParams(traceQueryString({ ...filters, cursor: undefined, limit: undefined }));
+  query.set("format", format);
+  const res = await requestResponse(`/v1/projects/${encodeURIComponent(projectId)}/traces/export?${query}`);
+  return res.blob();
+}
 
 export const getTrace = (traceId: string) => request<TraceDetail>(`/v1/traces/${traceId}`);
 
