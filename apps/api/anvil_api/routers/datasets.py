@@ -1,6 +1,7 @@
 """Dataset CRUD, items, and trace promotion (plan/evaluation.md §1)."""
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import Integer, Text, cast, column, delete, func, literal, or_, select, values
@@ -49,7 +50,27 @@ async def _item_counts(session: AsyncSession, dataset_ids: list[uuid.UUID]) -> d
     return {dataset_id: count for dataset_id, count in rows}
 
 
-def _out(dataset: Dataset, item_count: int) -> DatasetOut:
+async def _last_run_times(
+    session: AsyncSession, dataset_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, datetime]:
+    if not dataset_ids:
+        return {}
+    rows = await session.execute(
+        select(EvalRun.dataset_id, func.max(EvalRun.started_at))
+        .where(
+            EvalRun.dataset_id.in_(dataset_ids),
+            EvalRun.started_at.is_not(None),
+        )
+        .group_by(EvalRun.dataset_id)
+    )
+    return {dataset_id: last_run_at for dataset_id, last_run_at in rows}
+
+
+def _out(
+    dataset: Dataset,
+    item_count: int,
+    last_run_at: datetime | None = None,
+) -> DatasetOut:
     return DatasetOut(
         id=dataset.id,
         project_id=dataset.project_id,
@@ -57,6 +78,7 @@ def _out(dataset: Dataset, item_count: int) -> DatasetOut:
         description=dataset.description,
         created_at=dataset.created_at,
         item_count=item_count,
+        last_run_at=last_run_at,
     )
 
 
@@ -73,8 +95,10 @@ async def list_datasets(
         .order_by(Dataset.created_at.desc())
     )
     datasets = list(rows.scalars())
-    counts = await _item_counts(session, [d.id for d in datasets])
-    return [_out(d, counts.get(d.id, 0)) for d in datasets]
+    dataset_ids = [d.id for d in datasets]
+    counts = await _item_counts(session, dataset_ids)
+    last_run_times = await _last_run_times(session, dataset_ids)
+    return [_out(d, counts.get(d.id, 0), last_run_times.get(d.id)) for d in datasets]
 
 
 @router.post("/projects/{project_id}/datasets", response_model=DatasetOut, status_code=201)
@@ -116,7 +140,12 @@ async def get_dataset(
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
     counts = await _item_counts(session, [dataset.id])
-    return _out(dataset, counts.get(dataset.id, 0))
+    last_run_times = await _last_run_times(session, [dataset.id])
+    return _out(
+        dataset,
+        counts.get(dataset.id, 0),
+        last_run_times.get(dataset.id),
+    )
 
 
 @router.patch("/datasets/{dataset_id}", response_model=DatasetOut)
@@ -134,7 +163,12 @@ async def update_dataset(
     await session.commit()
     await session.refresh(dataset)
     counts = await _item_counts(session, [dataset.id])
-    return _out(dataset, counts.get(dataset.id, 0))
+    last_run_times = await _last_run_times(session, [dataset.id])
+    return _out(
+        dataset,
+        counts.get(dataset.id, 0),
+        last_run_times.get(dataset.id),
+    )
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
