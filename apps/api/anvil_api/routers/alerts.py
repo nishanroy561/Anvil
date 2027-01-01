@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import Caller, current_caller
+from ..auth import Caller, current_caller, current_full_access_caller
 from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
@@ -195,7 +195,8 @@ async def set_alert_webhook(
 @router.get("/projects/{project_id}/alert-webhook", response_model=WebhookUpdate)
 async def get_alert_webhook(
     project_id: uuid.UUID,
-    caller: Caller = Depends(current_caller),
+    # The URL can hold a secret (Slack and Discord put a token in it), so `read` keys can't see it.
+    caller: Caller = Depends(current_full_access_caller),
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)

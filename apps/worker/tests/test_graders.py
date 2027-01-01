@@ -598,3 +598,34 @@ def test_majority_vote_rejects_invalid_samples_as_item_error(bad_samples):
     )
     assert result is None
     assert error is not None and "samples" in error
+
+
+# ---- no_pii -----------------------------------------------------------------
+
+
+def test_no_pii_passes_clean_text():
+    assert grade("no_pii", "Your order has shipped.").score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("category", "text"),
+    [
+        ("email", "mail me at a.b@example.com"),
+        ("phone", "call +91 98765 43210"),
+        ("ssn", "SSN 123-45-6789"),
+        ("credit_card", "card 4111 1111 1111 1111"),
+        ("api_key", "key sk-abcdefghijklmnop1234"),
+    ],
+)
+def test_no_pii_detects_each_category(category, text):
+    result = grade("no_pii", text, config={"categories": [category]})
+    assert result.score == 0.0
+    assert result.detail == {"matched": {category: 1}}
+
+
+@pytest.mark.parametrize("categories", [[], ["passport"]])
+def test_no_pii_rejects_bad_categories(categories):
+    _, error = asyncio.run(
+        run_grader("no_pii", "hi", GradeContext(), {"categories": categories})
+    )
+    assert error is not None

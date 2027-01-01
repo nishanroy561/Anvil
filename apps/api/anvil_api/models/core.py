@@ -53,11 +53,16 @@ class Project(Base, PkUuidMixin, CreatedAtMixin):
 
 class ApiKey(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "api_keys"
+    __table_args__ = (
+        CheckConstraint("scope IN ('ingest', 'read', 'full')", name="ck_api_keys_scope"),
+    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
     key_prefix: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(256), default="default")
+    scope: Mapped[str] = mapped_column(String(16), default="full", server_default="full")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
