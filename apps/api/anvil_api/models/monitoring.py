@@ -18,6 +18,9 @@ class AlertRule(Base, PkUuidMixin, CreatedAtMixin):
     threshold: Mapped[float] = mapped_column(Numeric(14, 6))
     window_minutes: Mapped[int] = mapped_column(Integer, default=15)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    muted_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class AlertEvent(Base, PkUuidMixin):

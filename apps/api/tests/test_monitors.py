@@ -244,8 +244,49 @@ async def test_recent_samples_are_listed_newest_first(tenant):
 async def test_create_and_list_alert_rules(tenant):
     rule = await make_rule(tenant)
     assert rule["metric"] == "error_rate"
+    assert rule["muted_until"] is None
     listed = (await tenant.client.get(f"/v1/projects/{tenant.project_id}/alert-rules")).json()
     assert [r["id"] for r in listed] == [rule["id"]]
+
+
+async def test_an_alert_rule_can_be_muted_and_unmuted(tenant):
+    muted_until = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    rule = await make_rule(tenant, muted_until=muted_until)
+    assert datetime.fromisoformat(rule["muted_until"].replace("Z", "+00:00")) == datetime.fromisoformat(
+        muted_until
+    )
+
+    response = await tenant.client.patch(
+        f"/v1/alert-rules/{rule['id']}", json={"muted_until": None}
+    )
+    assert response.status_code == 200
+    assert response.json()["muted_until"] is None
+
+
+async def test_an_active_alert_rule_mute_is_exposed(tenant):
+    muted_until = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    rule = await make_rule(tenant, muted_until=muted_until)
+
+    listed = (await tenant.client.get(f"/v1/projects/{tenant.project_id}/alert-rules")).json()
+
+    assert listed[0]["muted_until"] == rule["muted_until"]
+
+
+async def test_an_expired_alert_rule_mute_is_exposed(tenant):
+    muted_until = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    rule = await make_rule(tenant, muted_until=muted_until)
+
+    listed = (await tenant.client.get(f"/v1/projects/{tenant.project_id}/alert-rules")).json()
+
+    assert listed[0]["muted_until"] == rule["muted_until"]
+
+
+async def test_an_alert_rule_mute_must_include_a_timezone(tenant):
+    response = await tenant.client.post(
+        f"/v1/projects/{tenant.project_id}/alert-rules",
+        json=rule_body(muted_until="2027-01-01T15:00:00"),
+    )
+    assert response.status_code == 422
 
 
 async def test_an_unknown_metric_is_refused(tenant):
@@ -368,6 +409,12 @@ async def test_cross_tenant_access_is_404_never_403(tenant_factory):
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}/scores")).status_code == 404
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}/samples")).status_code == 404
     assert (await theirs.client.patch(f"/v1/alert-rules/{rule['id']}", json={"enabled": False})).status_code == 404
+    assert (
+        await theirs.client.patch(
+            f"/v1/alert-rules/{rule['id']}",
+            json={"muted_until": "2027-01-01T15:00:00Z"},
+        )
+    ).status_code == 404
     assert (await theirs.client.delete(f"/v1/alert-rules/{rule['id']}")).status_code == 404
     assert (await theirs.client.get(f"/v1/projects/{mine.project_id}/monitors")).status_code == 404
     assert (await theirs.client.get(f"/v1/projects/{mine.project_id}/alert-events")).status_code == 404
@@ -377,6 +424,26 @@ async def test_cross_tenant_access_is_404_never_403(tenant_factory):
             json={"alert_webhook_url": "https://evil.example"},
         )
     ).status_code == 404
+
+
+async def test_alert_rule_mutes_are_tenant_isolated(tenant_factory):
+    mine, theirs = await tenant_factory("Mine"), await tenant_factory("Theirs")
+    mine_rule = await make_rule(
+        mine,
+        muted_until=(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+    )
+
+    assert (
+        await theirs.client.patch(
+            f"/v1/alert-rules/{mine_rule['id']}",
+            json={"muted_until": None},
+        )
+    ).status_code == 404
+
+    listed = (
+        await mine.client.get(f"/v1/projects/{mine.project_id}/alert-rules")
+    ).json()
+    assert listed[0]["muted_until"] == mine_rule["muted_until"]
 
 
 # ---- delivery history -------------------------------------------------------

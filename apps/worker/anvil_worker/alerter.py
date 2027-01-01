@@ -53,6 +53,18 @@ def breaches(value: float | None, comparison: str, threshold: float) -> bool:
     return False
 
 
+def is_muted(rule: dict, now: datetime | None = None) -> bool:
+    muted_until = rule.get("muted_until")
+    if muted_until is None:
+        return False
+    now = now or _now()
+    if muted_until.tzinfo is None or muted_until.utcoffset() is None:
+        muted_until = muted_until.replace(tzinfo=UTC)
+    if now.tzinfo is None or now.utcoffset() is None:
+        now = now.replace(tzinfo=UTC)
+    return muted_until > now
+
+
 async def measure(rule: dict, now: datetime | None = None) -> float | None:
     """Computes the rule's metric over its trailing window. None when no data."""
     now = now or _now()
@@ -236,7 +248,10 @@ class Alerter:
             rows = await conn.execute(select(alert_rules).where(alert_rules.c.enabled.is_(True)))
             rules = [dict(r) for r in rows.mappings()]
 
+        now = _now()
         for rule in rules:
+            if is_muted(rule, now):
+                continue
             try:
                 outcome = await evaluate(rule)
             except Exception:

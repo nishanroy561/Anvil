@@ -75,7 +75,7 @@ async def update_alert_rule(
 ):
     rule = await owned_rule(rule_id, caller, session)
     for field, value in body.model_dump(exclude_unset=True).items():
-        if value is not None:
+        if value is not None or field == "muted_until":
             setattr(rule, field, value)
     await session.commit()
     await session.refresh(rule)
