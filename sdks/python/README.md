@@ -76,6 +76,23 @@ response = client.chat.completions.create(
 - Configure `redact` on `anvil.init(...)` to scrub sensitive messages before
   traces leave your process.
 
+## Anthropic Python client
+
+Install the optional provider SDK separately: `pip install anthropic`.
+
+```python
+from anthropic import Anthropic
+from anvil_sdk.anthropic import wrap_anthropic
+
+client = wrap_anthropic(Anthropic())
+# After anvil.init(...), calls to client.messages.create(...) are traced.
+```
+
+- Records model, system and messages, text output, and token counts.
+- Preserves responses and exceptions; wrapping is per-instance and idempotent.
+- Supports synchronous, non-streaming calls. Async and streaming pass through.
+- Configure redaction via anvil.init(...) before sending sensitive trace data.
+
 ## The guarantee
 
 **This SDK never blocks or crashes your app** ([ADR-0013](../../plan/adr/0013-sdk-never-blocks-host.md)).
