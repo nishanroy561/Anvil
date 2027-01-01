@@ -19,6 +19,7 @@ from anvil_api.services.analysis import (
     _mcnemar_exact,
     compare_grader,
     compare_runs,
+    compute_judge_alignment,
 )
 
 
@@ -284,6 +285,162 @@ def test_the_interval_is_stable_across_calls():
     assert first == second
 
 
+
+# ---- judge-vs-human alignment ------------------------------------------------
+
+
+def test_alignment_hand_computed_case():
+    """tp=3, fp=1, tn=4, fn=2 (n=10), worked out by hand:
+    agreement 7/10; precision 3/4; recall 3/5; F1 = 2*.75*.6/1.35 = 2/3.
+    Kappa: human pass rate 5/10, judge pass rate 4/10, so
+    p_expected = .5*.4 + .5*.6 = .5 and kappa = (.7-.5)/(1-.5) = .4."""
+    data = (
+        [(True, 0.9, f"tp{i}") for i in range(3)]
+        + [(False, 0.8, "fp0")]
+        + [(False, 0.2, f"tn{i}") for i in range(4)]
+        + [(True, 0.3, "fn0"), (True, 0.1, "fn1")]
+    )
+    result = compute_judge_alignment(data)
+
+    assert result["n"] == 10
+    assert result["confusion_matrix"] == {"tp": 3, "fp": 1, "tn": 4, "fn": 2}
+    assert result["agreement_rate"] == pytest.approx(0.7)
+    assert result["precision"] == pytest.approx(0.75)
+    assert result["recall"] == pytest.approx(0.6)
+    assert result["f1"] == pytest.approx(2 / 3)
+    assert result["cohens_kappa"] == pytest.approx(0.4)
+    assert result["disagreement_ids"] == {
+        "false_positives": ["fp0"],
+        "false_negatives": ["fn0", "fn1"],
+    }
+
+
+def test_alignment_perfect_agreement_gives_kappa_one():
+    data = [(True, 0.9, "a"), (True, 0.8, "b"), (False, 0.2, "c"), (False, 0.1, "d")]
+    result = compute_judge_alignment(data)
+
+    assert result["agreement_rate"] == 1.0
+    assert result["cohens_kappa"] == pytest.approx(1.0)
+    assert result["precision"] == 1.0
+    assert result["recall"] == 1.0
+    assert result["f1"] == 1.0
+    assert result["disagreement_ids"] == {"false_positives": [], "false_negatives": []}
+
+
+def test_alignment_total_disagreement_gives_negative_kappa():
+    """Judge passes exactly what the human failed and vice versa: agreement 0,
+    p_expected .5, kappa -1 — worse than chance, and it must say so."""
+    data = [(True, 0.1, "a"), (True, 0.2, "b"), (False, 0.9, "c"), (False, 0.8, "d")]
+    result = compute_judge_alignment(data)
+
+    assert result["agreement_rate"] == 0.0
+    assert result["cohens_kappa"] == pytest.approx(-1.0)
+    assert result["precision"] == 0.0
+    assert result["recall"] == 0.0
+    assert result["f1"] == 0.0
+
+
+def test_alignment_score_exactly_at_threshold_passes():
+    """The boundary is inclusive (>=): 0.7 at the default threshold is a
+    judge pass, so against a human fail it is a false positive, not a tn."""
+    result = compute_judge_alignment([(True, 0.7, "edge-tp"), (False, 0.7, "edge-fp")])
+
+    assert result["confusion_matrix"] == {"tp": 1, "fp": 1, "tn": 0, "fn": 0}
+    assert result["disagreement_ids"]["false_positives"] == ["edge-fp"]
+
+
+def test_alignment_custom_threshold_rebinarises_scores():
+    data = [(True, 0.6, "a"), (False, 0.6, "b")]
+    # Default 0.7: judge fails both. At 0.5 the same scores both pass.
+    assert compute_judge_alignment(data)["confusion_matrix"] == {
+        "tp": 0,
+        "fp": 0,
+        "tn": 1,
+        "fn": 1,
+    }
+    assert compute_judge_alignment(data, threshold=0.5)["confusion_matrix"] == {
+        "tp": 1,
+        "fp": 1,
+        "tn": 0,
+        "fn": 0,
+    }
+
+
+def test_alignment_no_pairs_returns_none_metrics_not_zeros():
+    """n=0 measured nothing; 0.0 would claim total disagreement."""
+    result = compute_judge_alignment([])
+
+    assert result["n"] == 0
+    assert result["agreement_rate"] is None
+    assert result["cohens_kappa"] is None
+    assert result["precision"] is None
+    assert result["recall"] is None
+    assert result["f1"] is None
+    assert result["confusion_matrix"] == {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
+    assert result["disagreement_ids"] == {"false_positives": [], "false_negatives": []}
+
+
+def test_alignment_single_class_all_pass_kappa_undefined():
+    """Every human label passes and the judge passes everything: agreement is
+    perfect but kappa's denominator is 0, so kappa is None, not a claimed 1."""
+    result = compute_judge_alignment([(True, 0.9, "a"), (True, 0.8, "b")])
+
+    assert result["agreement_rate"] == 1.0
+    assert result["cohens_kappa"] is None
+    assert result["precision"] == 1.0
+    assert result["recall"] == 1.0
+    assert result["f1"] == 1.0
+
+
+def test_alignment_single_class_all_fail_precision_and_recall_undefined():
+    """No human passes and the judge passes nothing: precision has no
+    denominator (judge passed nothing) and neither does recall."""
+    result = compute_judge_alignment([(False, 0.2, "a"), (False, 0.1, "b")])
+
+    assert result["agreement_rate"] == 1.0
+    assert result["cohens_kappa"] is None
+    assert result["precision"] is None
+    assert result["recall"] is None
+    assert result["f1"] is None
+
+
+def test_alignment_single_class_humans_but_judge_disagrees():
+    """All human labels pass, judge fails half: kappa is defined here
+    (p_expected = 1*.5 + 0*.5 = .5, agreement .5, so kappa 0) — single-class
+    humans alone do not make the denominator vanish."""
+    result = compute_judge_alignment([(True, 0.9, "a"), (True, 0.2, "b")])
+
+    assert result["agreement_rate"] == pytest.approx(0.5)
+    assert result["cohens_kappa"] == pytest.approx(0.0)
+    assert result["precision"] == 1.0
+    assert result["recall"] == pytest.approx(0.5)
+    assert result["disagreement_ids"]["false_negatives"] == ["b"]
+
+
+def test_alignment_judge_passes_nothing_precision_undefined():
+    result = compute_judge_alignment([(True, 0.2, "a"), (False, 0.1, "b")])
+
+    assert result["precision"] is None
+    assert result["recall"] == 0.0
+    assert result["f1"] is None
+
+
+def test_alignment_disagreement_ids_keep_input_order():
+    data = [
+        (False, 0.9, "fp-first"),
+        (True, 0.1, "fn-first"),
+        (False, 0.8, "fp-second"),
+        (True, 0.2, "fn-second"),
+        (True, 0.95, "agree"),
+    ]
+    result = compute_judge_alignment(data)
+
+    assert result["disagreement_ids"] == {
+        "false_positives": ["fp-first", "fp-second"],
+        "false_negatives": ["fn-first", "fn-second"],
+    }
+
+    
 # ---- clustered (block) bootstrap --------------------------------------------
 
 
