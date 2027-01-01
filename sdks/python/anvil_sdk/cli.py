@@ -6,13 +6,14 @@ Exit codes:
     2  run did not finish (failed, cancelled, or timed out)
     3  invocation/config/credential/API error (`EXIT_USAGE`)
 
-Auth uses `ANVIL_API_KEY` (project-scoped key, ADR-0021).
+Eval uses `ANVIL_API_KEY` (ADR-0021). Trace reads require an Anvil session.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -113,12 +114,20 @@ def parse_thresholds(pairs: list[str]) -> dict[str, float]:
 
 
 class Api:
-    def __init__(self, base_url: str, api_key: str, timeout: float = 30.0):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None,
+        timeout: float = 30.0,
+        *,
+        session: str | None = None,
+    ):
         import httpx
 
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+            cookies={"anvil_session": session} if session else {},
             timeout=timeout,
         )
 
@@ -138,6 +147,9 @@ class Api:
                 f"{res.status_code}: {message}{suffix}"
             )
         return res.json()
+
+    def list_traces(self, project: str, params: dict) -> dict:
+        return self._check(self._client.get(f"/v1/projects/{project}/traces", params=params))
 
     def create_run(self, body: dict) -> dict:
         return self._check(self._client.post("/v1/eval-runs", json=body))
@@ -286,6 +298,59 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
         api.close()
 
 
+def cmd_traces_tail(args: argparse.Namespace, out) -> int:
+    import httpx
+
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        raise CliError("--interval must be a positive number of seconds")
+    session = os.getenv("ANVIL_SESSION")
+    if not session:
+        raise CliError("set ANVIL_SESSION for trace reads (the dashboard session cookie)")
+    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    api = Api(base_url, None, session=session)
+    filters = {k: v for k, v in {"status": args.status, "model": args.model}.items() if v}
+    first_poll = True
+    seen: set[str] = set()
+    try:
+        while True:
+            params = filters.copy()
+            # Start with the latest page. On later polls follow bursts across pages
+            # until we reach the previous window of results.
+            while True:
+                page = api.list_traces(args.project, params)
+                overlap = False
+                for trace in page["items"]:
+                    trace_id = trace["id"]
+                    if trace_id in seen:
+                        overlap = True
+                        continue
+                    seen.add(trace_id)
+                    ms = trace.get("latency_ms")
+                    latency = "-" if ms is None else f"{ms}ms"
+                    model = trace.get("model") or "-"
+                    print(
+                        trace["started_at"],
+                        trace["status"],
+                        model,
+                        latency,
+                        trace_id,
+                        file=out,
+                        flush=True,
+                    )
+                cursor = page.get("next_cursor")
+                if not cursor or overlap or first_poll:
+                    break
+                params["cursor"] = cursor
+            first_poll = False
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        return EXIT_OK
+    except httpx.RequestError as exc:
+        raise CliError(f"cannot reach Anvil at {base_url}: {exc}") from exc
+    finally:
+        api.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil", description="Anvil CLI")
     sub = parser.add_subparsers(dest="group", required=True)
@@ -312,6 +377,18 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
     run.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
     run.set_defaults(func=cmd_eval_run)
+    traces = sub.add_parser("traces", help="trace commands").add_subparsers(
+        dest="command", required=True
+    )
+    tail = traces.add_parser("tail", help="follow recent traces using $ANVIL_SESSION")
+    tail.add_argument("--project", required=True, help="project ID")
+    tail.add_argument("--status", help="filter by trace status")
+    tail.add_argument("--model", help="filter by model")
+    tail.add_argument(
+        "--interval", type=float, default=2, help="seconds between polls (default: 2)"
+    )
+    tail.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+    tail.set_defaults(func=cmd_traces_tail)
     return parser
 
 

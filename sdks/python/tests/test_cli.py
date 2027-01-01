@@ -427,3 +427,71 @@ def test_a_null_mean_renders_as_ascii(tmp_path):
         out,
     )
     out.flush()
+
+
+def tail(monkeypatch, *options):
+    monkeypatch.setenv("ANVIL_SESSION", "test-session")
+    out = io.StringIO()
+    code = cli.main(["traces", "tail", "--project", RUN_ID, "--base-url", BASE, *options], out)
+    return code, out.getvalue()
+
+
+@respx.mock
+def test_tail_filters_and_deduplicates_across_polls_and_pages(monkeypatch):
+    row = {
+        "started_at": "2026-01-01T00:00:00Z",
+        "status": "error",
+        "model": "tiny",
+        "latency_ms": 0,
+        "id": "a",
+    }
+    route = respx.get(f"{BASE}/v1/projects/{RUN_ID}/traces").mock(
+        side_effect=[
+            httpx.Response(200, json={"items": [row], "next_cursor": "history"}),
+            httpx.Response(200, json={"items": [], "next_cursor": None}),
+            httpx.Response(200, json={"items": [dict(row, id="c")], "next_cursor": "older"}),
+            httpx.Response(200, json={"items": [dict(row, id="b"), row], "next_cursor": "history"}),
+        ]
+    )
+    delays = []
+
+    def sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    code, output = tail(monkeypatch, "--status", "error", "--model", "tiny", "--interval", "0.5")
+    assert code == cli.EXIT_OK
+    assert delays == [0.5] * 3
+    assert output.splitlines() == [f"2026-01-01T00:00:00Z error tiny 0ms {i}" for i in "acb"]
+    for call in route.calls:
+        assert call.request.headers["cookie"] == "anvil_session=test-session"
+        assert call.request.url.params["status"] == "error"
+        assert call.request.url.params["model"] == "tiny"
+    assert route.calls[-1].request.url.params["cursor"] == "older"
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        (httpx.Response(401, json={"error": {"message": "Login required"}}), "Login required"),
+        (httpx.ConnectError("offline"), "cannot reach Anvil"),
+    ],
+)
+def test_tail_reports_errors(monkeypatch, failure, message):
+    respx.get(f"{BASE}/v1/projects/{RUN_ID}/traces").mock(side_effect=[failure])
+    code, output = tail(monkeypatch)
+    assert code == cli.EXIT_USAGE
+    assert message in output
+    assert "Traceback" not in output
+
+
+def test_tail_requires_session_and_positive_interval(monkeypatch):
+    monkeypatch.delenv("ANVIL_SESSION", raising=False)
+    out = io.StringIO()
+    assert cli.main(["traces", "tail", "--project", RUN_ID], out) == cli.EXIT_USAGE
+    assert "ANVIL_SESSION" in out.getvalue()
+    for interval in ("0", "-1", "nan", "inf"):
+        assert tail(monkeypatch, "--interval", interval)[0] == cli.EXIT_USAGE
