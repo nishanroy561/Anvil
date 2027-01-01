@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addDatasetItems,
   deleteDatasetItem,
@@ -210,6 +210,8 @@ function ExpectedOutputCell({
   );
 }
 
+type EditedFilter = "all" | "edited" | "unedited";
+
 export default function DatasetDetailPage({
   params,
 }: {
@@ -219,24 +221,47 @@ export default function DatasetDetailPage({
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [items, setItems] = useState<DatasetItem[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [editedFilter, setEditedFilter] = useState<EditedFilter>("all");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [newInput, setNewInput] = useState("");
   const [newExpected, setNewExpected] = useState("");
   const [busy, setBusy] = useState(false);
+  const fetchSeq = useRef(0);
 
-  const load = () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const load = useCallback(() => {
+    const seq = ++fetchSeq.current;
     setError(null);
-    Promise.all([getDataset(datasetId), listDatasetItems(datasetId)])
+    const edited =
+      editedFilter === "edited" ? true : editedFilter === "unedited" ? false : undefined;
+    Promise.all([
+      getDataset(datasetId),
+      listDatasetItems(datasetId, { q: debouncedQuery || undefined, edited }),
+    ])
       .then(([d, page]) => {
+        if (seq !== fetchSeq.current) return;
         setDataset(d);
         setItems(page.items);
         setTotal(page.total);
       })
-      .catch(() => setError("Couldn't load the dataset. Check that the API is running."));
-  };
+      .catch(() => {
+        if (seq !== fetchSeq.current) return;
+        setError("Couldn't load the dataset. Check that the API is running.");
+      });
+  }, [datasetId, debouncedQuery, editedFilter]);
 
-  useEffect(load, [datasetId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const isFiltered = debouncedQuery !== "" || editedFilter !== "all";
 
   async function onAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -300,6 +325,57 @@ export default function DatasetDetailPage({
         />
       )}
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+        <input
+          type="search"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="Search input or expected output…"
+          aria-label="Search dataset items"
+          className="min-w-0 flex-1 rounded-md border border-line bg-iron-950 px-2.5 py-1.5 font-mono text-2xs text-ink placeholder:text-ink-faint focus:border-ember focus:outline-none sm:max-w-xs"
+        />
+        <div
+          role="group"
+          aria-label="Filter by expected output status"
+          className="flex min-w-0 flex-wrap items-center gap-1 rounded-md border border-line bg-iron-950 p-0.5"
+        >
+          {(
+            [
+              { value: "all", label: "All" },
+              { value: "edited", label: "Edited" },
+              { value: "unedited", label: "Unedited" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={editedFilter === opt.value}
+              onClick={() => setEditedFilter(opt.value)}
+              className={`cursor-pointer rounded px-2 py-1 font-mono text-2xs transition-colors duration-150 ${
+                editedFilter === opt.value
+                  ? "bg-iron-800 text-ink"
+                  : "text-ink-faint hover:text-ink"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        {(searchInput !== "" || editedFilter !== "all") && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchInput("");
+              setDebouncedQuery("");
+              setEditedFilter("all");
+            }}
+            className="btn-ghost h-7 px-2.5 text-2xs"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
       {adding && (
         <form onSubmit={onAdd} className="border-b border-line bg-iron-900 px-4 py-3">
           <div className="grid gap-3 md:grid-cols-2">
@@ -339,11 +415,25 @@ export default function DatasetDetailPage({
           <Spinner />
         </div>
       ) : items.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-8">
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8">
           <p className="max-w-md text-center text-[13px] leading-relaxed text-ink-muted">
-            No items yet. Add one above, or select traces on the Traces page and
-            use “Add to dataset”.
+            {isFiltered
+              ? "No items match your search or edited-status filter."
+              : "No items yet. Add one above, or select traces on the Traces page and use “Add to dataset”."}
           </p>
+          {isFiltered && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchInput("");
+                setDebouncedQuery("");
+                setEditedFilter("all");
+              }}
+              className="btn-ghost text-2xs"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="flex-1 overflow-auto">

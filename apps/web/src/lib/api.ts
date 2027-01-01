@@ -180,10 +180,23 @@ export const getDataset = (datasetId: string) => request<Dataset>(`/v1/datasets/
 export const deleteDataset = (datasetId: string) =>
   request<void>(`/v1/datasets/${datasetId}`, { method: "DELETE" });
 
-export const listDatasetItems = (datasetId: string, limit = 200, offset = 0) =>
-  request<{ items: DatasetItem[]; total: number }>(
-    `/v1/datasets/${datasetId}/items?limit=${limit}&offset=${offset}`,
+export interface DatasetItemFilters {
+  q?: string;
+  edited?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export const listDatasetItems = (datasetId: string, opts: DatasetItemFilters = {}) => {
+  const params = new URLSearchParams();
+  if (opts.q) params.set("q", opts.q);
+  if (opts.edited !== undefined) params.set("edited", String(opts.edited));
+  params.set("limit", String(opts.limit ?? 200));
+  params.set("offset", String(opts.offset ?? 0));
+  return request<{ items: DatasetItem[]; total: number }>(
+    `/v1/datasets/${datasetId}/items?${params}`,
   );
+};
 
 export const addDatasetItems = (
   datasetId: string,
