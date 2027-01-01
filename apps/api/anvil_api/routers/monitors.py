@@ -2,7 +2,10 @@
 
 import logging
 import uuid
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
@@ -13,6 +16,7 @@ from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import MonitorConfig, MonitorScore
 from ..schemas.monitoring import (
+    GraderScoreBucket,
     MonitorCreate,
     MonitorOut,
     MonitorScoreOut,
@@ -168,45 +172,113 @@ async def delete_monitor(
     await session.commit()
 
 
+@dataclass
+class _GraderAccumulator:
+    values: list[float] = dataclass_field(default_factory=list)
+    error_count: int = 0
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _bucket_start(timestamp: datetime, grain: str) -> datetime:
+    utc = timestamp.replace(tzinfo=UTC) if timestamp.tzinfo is None else timestamp.astimezone(UTC)
+    if grain == "hour":
+        return utc.replace(minute=0, second=0, microsecond=0)
+    return utc.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _build_score_series(rows, grain: str = "day") -> MonitorScoreSeries:
+    """Aggregate raw monitor scores into UTC buckets without hiding grader errors."""
+    buckets: dict[datetime, dict[str, _GraderAccumulator]] = {}
+    graders: set[str] = set()
+
+    for created_at, scores in rows:
+        start = _bucket_start(created_at, grain)
+        per_grader = buckets.setdefault(start, {})
+        for name, entry in (scores or {}).items():
+            graders.add(name)
+            accumulator = per_grader.setdefault(name, _GraderAccumulator())
+            if not isinstance(entry, dict):
+                continue
+            if "error" in entry:
+                accumulator.error_count += 1
+            elif entry.get("score") is not None:
+                accumulator.values.append(float(entry["score"]))
+
+    series = []
+    for start in sorted(buckets):
+        per_grader = buckets[start]
+        all_values = [value for acc in per_grader.values() for value in acc.values]
+        series.append(
+            ScoreBucket(
+                bucket=start,
+                mean_score=(sum(all_values) / len(all_values)) if all_values else None,
+                samples=len(all_values),
+                sample_count=len(all_values),
+                error_count=sum(acc.error_count for acc in per_grader.values()),
+                graders={
+                    name: GraderScoreBucket(
+                        mean_score=(
+                            (sum(acc.values) / len(acc.values)) if acc.values else None
+                        ),
+                        sample_count=len(acc.values),
+                        error_count=acc.error_count,
+                    )
+                    for name, acc in sorted(per_grader.items())
+                },
+            )
+        )
+    return MonitorScoreSeries(buckets=series, graders=sorted(graders))
+
+
 @router.get("/monitors/{monitor_id}/scores", response_model=MonitorScoreSeries)
 async def monitor_score_series(
     monitor_id: uuid.UUID,
     days: int = Query(14, ge=1, le=90),
+    bucket: Literal["hour", "day"] = Query("day"),
+    since: datetime | None = Query(
+        None, description="Window start as a UTC ISO-8601 timestamp (inclusive)"
+    ),
+    until: datetime | None = Query(
+        None, description="Window end as a UTC ISO-8601 timestamp (inclusive)"
+    ),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    """Daily mean score for the drift chart, excluding grader errors."""
+    """Mean score and per-grader error breakdown for the drift chart."""
     monitor = await owned_monitor(monitor_id, caller, session)
-    since = datetime.now(UTC) - timedelta(days=days)
+
+    since_utc = _as_utc(since)
+    until_utc = _as_utc(until)
+    if since_utc is not None and until_utc is not None and since_utc >= until_utc:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "invalid_time_range",
+                "message": "`since` must be earlier than `until`.",
+            },
+        )
+
+    if since_utc is None:
+        anchor = until_utc or datetime.now(UTC)
+        since_utc = anchor - timedelta(days=days)
+
+    filters = [MonitorScore.monitor_id == monitor.id, MonitorScore.created_at >= since_utc]
+    if until_utc is not None:
+        filters.append(MonitorScore.created_at <= until_utc)
 
     rows = await session.execute(
         select(MonitorScore.created_at, MonitorScore.scores)
-        .where(MonitorScore.monitor_id == monitor.id, MonitorScore.created_at >= since)
+        .where(*filters)
         .order_by(MonitorScore.created_at)
     )
-
-    buckets: dict[datetime, list[float]] = {}
-    graders: list[str] = []
-    for created_at, scores in rows:
-        day = created_at.astimezone(UTC).replace(
-            hour=0, minute=0, second=0, microsecond=0
-        )
-        for name, entry in (scores or {}).items():
-            if name not in graders:
-                graders.append(name)
-            if isinstance(entry, dict) and "error" not in entry and entry.get("score") is not None:
-                buckets.setdefault(day, []).append(float(entry["score"]))
-        buckets.setdefault(day, buckets.get(day, []))
-
-    series = [
-        ScoreBucket(
-            bucket=day,
-            mean_score=(sum(values) / len(values)) if values else None,
-            samples=len(values),
-        )
-        for day, values in sorted(buckets.items())
-    ]
-    return MonitorScoreSeries(buckets=series, graders=sorted(graders))
+    return _build_score_series(rows, bucket)
 
 
 @router.get("/monitors/{monitor_id}/samples", response_model=list[MonitorScoreOut])
