@@ -1,16 +1,16 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
-    retention_days: int | None = Field(default=None, ge=1, le=36_500)
+    retention_days: StrictInt | None = Field(default=None, ge=1, le=36_500)
 
 
 class ProjectUpdate(BaseModel):
-    retention_days: int | None = Field(default=None, ge=1, le=36_500)
+    retention_days: StrictInt | None = Field(default=None, ge=1, le=36_500)
 
 
 class ProjectOut(BaseModel):

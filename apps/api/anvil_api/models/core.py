@@ -1,7 +1,18 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, String, Text, Uuid, func
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    Uuid,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,6 +37,12 @@ class User(Base, PkUuidMixin, CreatedAtMixin):
 
 class Project(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "projects"
+    __table_args__ = (
+        CheckConstraint(
+            "retention_days IS NULL OR retention_days >= 1",
+            name="ck_projects_retention_days_gte_1",
+        ),
+    )
 
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id"))
     name: Mapped[str] = mapped_column(String(256))

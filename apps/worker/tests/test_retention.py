@@ -180,7 +180,7 @@ async def test_a_trace_exactly_on_the_boundary_survives(project_factory):
     on_boundary = await insert_traces(project_id, 1, at=boundary)
     await insert_traces(project_id, 1, at=boundary - timedelta(seconds=1))
 
-    # cutoff(7, now=boundary + 7d) == boundary exactly.
+    # A 7-day window at boundary + 7d has this exact boundary.
     assert await ret.sweep(days=7, now=boundary + timedelta(days=7)) == 1
     assert await scalar(
         "SELECT count(*) FROM traces WHERE id = ANY(:ids)", ids=list(on_boundary)

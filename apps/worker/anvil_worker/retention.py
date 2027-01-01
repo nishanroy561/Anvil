@@ -8,7 +8,7 @@ sweeps never reduce historical counts.
 
 import asyncio
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -29,16 +29,14 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def cutoff(days: int, now: datetime | None = None) -> datetime:
-    """The oldest `started_at` a trace may have and survive."""
-    return (now or _now()) - timedelta(days=days)
-
-
 async def delete_batch(days: int | None, now: datetime, limit: int) -> int:
     """Delete up to `limit` traces outside their effective retention windows.
 
     Two-step select+delete because Postgres does not support `DELETE ... LIMIT`.
     """
+    if days is not None and days < 1:
+        raise ValueError("retention days must be at least 1")
+
     effective_days = func.coalesce(projects.c.retention_days, days)
     before = now - func.make_interval(0, 0, 0, effective_days)
     async with transaction() as conn:

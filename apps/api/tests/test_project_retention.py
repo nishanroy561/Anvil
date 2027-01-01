@@ -61,8 +61,8 @@ async def test_project_retention_can_be_created_updated_and_cleared(tenant):
     assert cleared.json()["retention_days"] is None
 
 
-@pytest.mark.parametrize("retention_days", [0, -1, 36_501])
-async def test_project_retention_bounds_are_validated(tenant, retention_days):
+@pytest.mark.parametrize("retention_days", [0, -1, 36_501, True])
+async def test_project_retention_values_are_validated(tenant, retention_days):
     create = await tenant.client.post(
         "/v1/projects",
         json={"name": "Invalid retention", "retention_days": retention_days},
