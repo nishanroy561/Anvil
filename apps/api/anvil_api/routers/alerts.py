@@ -1,12 +1,16 @@
 """Alert-rule, alert-event, and webhook APIs (plan/evaluation.md §6)."""
 
+import ipaddress
+import socket
 import uuid
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import Caller, current_caller
+from ..auth import Caller, current_caller, current_full_access_caller
+from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import AlertEvent, AlertRule
@@ -15,8 +19,10 @@ from ..schemas.monitoring import (
     AlertRuleCreate,
     AlertRuleOut,
     AlertRuleUpdate,
+    ChannelTestResult,
     WebhookUpdate,
 )
+from ..services.alert_test import sample_payload, send_test
 
 router = APIRouter(prefix="/v1", tags=["alerts"])
 
@@ -136,6 +142,40 @@ async def active_alert_count(
     return {"active": count or 0}
 
 
+def _reject_webhook(message: str) -> HTTPException:
+    return HTTPException(400, detail={"code": "invalid_webhook_url", "message": message})
+
+
+def validate_webhook_url(url: str, *, allow_private: bool = False) -> str:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise _reject_webhook("The URL must start with http:// or https://.")
+    if parsed.username is not None or parsed.password is not None:
+        raise _reject_webhook("Webhook URLs must not contain embedded credentials.")
+
+    if not allow_private:
+        host = parsed.hostname.rstrip(".").lower()
+        if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+            raise _reject_webhook("Webhook URLs must target a public host.")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            if "." not in host:
+                raise _reject_webhook("Webhook URLs must target a public host.") from None
+            try:
+                infos = socket.getaddrinfo(host, None)
+            except socket.gaierror:
+                infos = []
+            for info in infos:
+                addr = info[4][0].split("%", 1)[0]
+                if not ipaddress.ip_address(addr).is_global:
+                    raise _reject_webhook("Webhook URLs must target a public IP address.") from None
+        else:
+            if not ip.is_global:
+                raise _reject_webhook("Webhook URLs must target a public IP address.")
+    return url
+
+
 @router.patch("/projects/{project_id}/alert-webhook", response_model=WebhookUpdate)
 async def set_alert_webhook(
     project_id: uuid.UUID,
@@ -145,14 +185,8 @@ async def set_alert_webhook(
 ):
     project = await owned_project(project_id, caller, session)
     url = body.alert_webhook_url
-    if url and not url.startswith(("http://", "https://")):
-        raise HTTPException(
-            400,
-            detail={
-                "code": "invalid_webhook_url",
-                "message": "The URL must start with http:// or https://.",
-            },
-        )
+    if url:
+        validate_webhook_url(url, allow_private=get_settings().allow_private_webhooks)
     project.alert_webhook_url = url or None
     await session.commit()
     return WebhookUpdate(alert_webhook_url=project.alert_webhook_url)
@@ -161,8 +195,40 @@ async def set_alert_webhook(
 @router.get("/projects/{project_id}/alert-webhook", response_model=WebhookUpdate)
 async def get_alert_webhook(
     project_id: uuid.UUID,
-    caller: Caller = Depends(current_caller),
+    # The URL can hold a secret (Slack and Discord put a token in it), so `read` keys can't see it.
+    caller: Caller = Depends(current_full_access_caller),
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
     return WebhookUpdate(alert_webhook_url=project.alert_webhook_url)
+
+
+@router.post(
+    "/projects/{project_id}/alert-channels/{channel_id}/test", response_model=ChannelTestResult
+)
+async def test_alert_channel(
+    project_id: uuid.UUID,
+    channel_id: str,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Sends a synthetic alert to a configured channel. A failed delivery is a
+    normal 200 answer with `delivered: false`; errors never include the URL."""
+    project = await owned_project(project_id, caller, session)
+    # The webhook is the only channel a project can configure today.
+    if channel_id != "webhook":
+        raise NOT_FOUND
+    if not project.alert_webhook_url:
+        raise HTTPException(
+            400,
+            detail={"code": "no_webhook", "message": "Save a webhook URL before testing it."},
+        )
+    payload = sample_payload(project.id)
+    status, error = await send_test(
+        project.alert_webhook_url,
+        payload,
+        allow_private=get_settings().allow_private_webhooks,
+    )
+    return ChannelTestResult(
+        delivered=error is None, status_code=status, error=error, payload=payload
+    )

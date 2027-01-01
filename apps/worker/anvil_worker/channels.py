@@ -5,8 +5,12 @@ and exception guard; delivery failures leave `alert_events.notified` false.
 """
 
 import asyncio
+import ipaddress
 import logging
+import socket
+from contextlib import contextmanager
 from typing import Protocol
+from urllib.parse import urlparse
 
 from .config import get_settings
 
@@ -23,6 +27,49 @@ class AlertChannel(Protocol):
     async def send(self, event: dict, rule: dict, config: dict) -> None: ...
 
 
+@contextmanager
+def _url_kept_out_of_logs(url: str):
+    def without_url(record: logging.LogRecord) -> bool:
+        return url not in record.getMessage()
+
+    httpx_logger = logging.getLogger("httpx")
+    httpx_logger.addFilter(without_url)
+    try:
+        yield
+    finally:
+        httpx_logger.removeFilter(without_url)
+
+
+def _validate_webhook_target(url: str, *, allow_private: bool = False) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("invalid webhook URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("webhook URL must not contain embedded credentials")
+    if allow_private:
+        return
+
+    host = parsed.hostname.rstrip(".").lower()
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("webhook target is not a public address")
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if "." not in host:
+            raise ValueError("webhook target is not a public address") from None
+        infos = socket.getaddrinfo(host, None)
+        if not infos:
+            raise ValueError("webhook target did not resolve") from None
+        for info in infos:
+            addr = info[4][0].split("%", 1)[0]
+            if not ipaddress.ip_address(addr).is_global:
+                raise ValueError("webhook target is not a public address") from None
+    else:
+        if not ip.is_global:
+            raise ValueError("webhook target is not a public address")
+
+
 class WebhookChannel:
     """POSTs the event as flat JSON to `projects.alert_webhook_url`."""
 
@@ -33,6 +80,8 @@ class WebhookChannel:
         if not url:
             log.debug("webhook channel: no url configured for rule %s", rule.get("id"))
             return
+
+        _validate_webhook_target(url, allow_private=get_settings().allow_private_webhooks)
 
         import httpx
 
@@ -51,9 +100,17 @@ class WebhookChannel:
             "resolved_at": event["resolved_at"].isoformat() if event.get("resolved_at") else None,
             "project_id": str(rule.get("project_id")),
         }
-        async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT_S) as client:
-            response = await client.post(url, json=payload)
-            response.raise_for_status()
+        try:
+            with _url_kept_out_of_logs(url):
+                async with httpx.AsyncClient(
+                    timeout=DEFAULT_TIMEOUT_S, follow_redirects=False
+                ) as client:
+                    response = await client.post(url, json=payload)
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise RuntimeError(f"webhook delivery failed: {type(exc).__name__}") from None
+
+        if not response.is_success:
+            raise RuntimeError(f"webhook rejected the message: HTTP {response.status_code}")
 
 
 BUILTINS = (WebhookChannel(),)

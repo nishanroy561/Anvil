@@ -10,6 +10,8 @@ dependencies = [
     "pydantic>=2.7",
     "pydantic-settings>=2.2",
     "prometheus-client>=0.20",
+    "jsonschema>=4.22",
+    "referencing>=0.35",
     "croniter>=2.0",
     "httpx>=0.27",
 ]

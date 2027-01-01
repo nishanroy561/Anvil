@@ -5,6 +5,7 @@ resolved credential, never from a request body."""
 import hashlib
 import secrets
 import uuid
+from datetime import UTC, datetime
 from typing import NamedTuple
 
 from fastapi import Depends, HTTPException, Request, Response
@@ -111,9 +112,9 @@ class ApiKeyContext(NamedTuple):
     project: Project
 
 
-async def current_api_key_context(
-    request: Request, session: AsyncSession = Depends(get_session)
-) -> ApiKeyContext:
+async def _resolve_api_key(request: Request, session: AsyncSession) -> ApiKeyContext:
+    """Looks the key up and checks it is live. Says nothing about scope: every caller
+    must follow it with `_require_scope`."""
     header = request.headers.get("authorization", "")
     if not header.lower().startswith("bearer ak_"):
         raise HTTPException(401, detail={"code": "invalid_api_key", "message": "API key required"})
@@ -126,7 +127,41 @@ async def current_api_key_context(
     pair = row.first()
     if pair is None:
         raise HTTPException(401, detail={"code": "invalid_api_key", "message": "Unknown or revoked key"})
-    return ApiKeyContext(api_key=pair[0], project=pair[1])
+    context = ApiKeyContext(api_key=pair[0], project=pair[1])
+    expires_at = context.api_key.expires_at
+    if expires_at is not None and expires_at <= datetime.now(UTC):
+        raise HTTPException(
+            401, detail={"code": "expired_api_key", "message": "This API key has expired"}
+        )
+    return context
+
+
+def _require_scope(context: ApiKeyContext, *allowed: str) -> ApiKeyContext:
+    """`full` always passes. Runs before any project lookup, so the 403 is the same
+    whether or not the project exists."""
+    if context.api_key.scope not in ("full", *allowed):
+        raise HTTPException(
+            403,
+            detail={
+                "code": "insufficient_scope",
+                "message": f"A key with '{context.api_key.scope}' scope can't make this request",
+            },
+        )
+    return context
+
+
+async def current_api_key_context(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> ApiKeyContext:
+    """`full` keys only, so a new route is closed to restricted keys by default."""
+    return _require_scope(await _resolve_api_key(request, session))
+
+
+async def current_ingest_key_context(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> ApiKeyContext:
+    """`ingest` or `full` keys, for the routes the SDKs send to."""
+    return _require_scope(await _resolve_api_key(request, session), "ingest")
 
 
 async def current_project_from_api_key(
@@ -145,8 +180,8 @@ class Caller(NamedTuple):
     project: Project | None = None
 
 
-async def current_caller(
-    request: Request, session: AsyncSession = Depends(get_session)
+async def _resolve_caller(
+    request: Request, session: AsyncSession, *allowed_scopes: str
 ) -> Caller:
     """Resolves a session cookie or an `Authorization: Bearer ak_…` key.
 
@@ -154,6 +189,21 @@ async def current_caller(
     silently downgraded to a stale browser cookie that happens to be present.
     """
     if request.headers.get("authorization", "").lower().startswith("bearer ak_"):
-        context = await current_api_key_context(request, session)
+        context = _require_scope(await _resolve_api_key(request, session), *allowed_scopes)
         return Caller(project=context.project)
     return Caller(user=await current_user(request, session))
+
+
+async def current_caller(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> Caller:
+    """A session, a `full` key, or a `read` key on GET and HEAD."""
+    allowed = ("read",) if request.method in ("GET", "HEAD") else ()
+    return await _resolve_caller(request, session, *allowed)
+
+
+async def current_full_access_caller(
+    request: Request, session: AsyncSession = Depends(get_session)
+) -> Caller:
+    """A session or a `full` key, for reads that return something a `read` key must not see."""
+    return await _resolve_caller(request, session)

@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from redis.exceptions import RedisError
 
-from ..auth import ApiKeyContext, current_api_key_context
+from ..auth import ApiKeyContext, current_api_key_context, current_ingest_key_context
 from ..config import get_settings
 from ..redis_client import get_redis
 from ..services.ingest import (
@@ -129,7 +129,7 @@ async def _publish(traces: list[dict], context: ApiKeyContext) -> int:
 
 @router.post("/traces", status_code=202)
 async def ingest_traces(
-    request: Request, context: ApiKeyContext = Depends(current_api_key_context)
+    request: Request, context: ApiKeyContext = Depends(current_ingest_key_context)
 ):
     key_id = str(context.api_key.id)
     payload = await _read_json(request, key_id)
@@ -139,7 +139,7 @@ async def ingest_traces(
 
 @router.post("/otlp")
 async def ingest_otlp(
-    request: Request, context: ApiKeyContext = Depends(current_api_key_context)
+    request: Request, context: ApiKeyContext = Depends(current_ingest_key_context)
 ):
     """OTLP/HTTP with JSON encoding. Protobuf is not supported."""
     key_id = str(context.api_key.id)

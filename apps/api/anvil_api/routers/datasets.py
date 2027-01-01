@@ -2,16 +2,20 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import Integer, Text, cast, column, delete, func, literal, or_, select, values
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from ..auth import Caller, current_caller
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalRun, Trace
+from ..models import Dataset, DatasetItem, EvalRun, EvalSchedule, Trace
 from ..schemas.evaluation import (
     DatasetCreate,
+    DatasetImportResult,
+    DatasetItemIn,
     DatasetItemOut,
     DatasetItemPage,
     DatasetItemsCreate,
@@ -21,6 +25,7 @@ from ..schemas.evaluation import (
     PromoteRequest,
     PromoteResult,
 )
+from ..services.dataset_import import ImportFormat, parse_import, read_import
 
 router = APIRouter(prefix="/v1", tags=["datasets"])
 
@@ -80,6 +85,22 @@ async def create_dataset(
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
+    # Names are compared trimmed and case-insensitively: "Golden set" and
+    # "  golden SET  " would otherwise collide in the dashboard and CLI.
+    normalized = body.name.strip().casefold()
+    existing_names = await session.execute(
+        select(Dataset.name).where(Dataset.project_id == project.id)
+    )
+    if any(name.strip().casefold() == normalized for name in existing_names.scalars()):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "conflict",
+                "message": (
+                    f"A dataset named '{body.name.strip()}' already exists in this project."
+                ),
+            },
+        )
     dataset = Dataset(project_id=project.id, name=body.name, description=body.description)
     session.add(dataset)
     await session.commit()
@@ -136,6 +157,17 @@ async def delete_dataset(
                 "message": "This dataset has eval runs. Delete those runs first.",
             },
         )
+    schedule = await session.scalar(
+        select(EvalSchedule.id).where(EvalSchedule.dataset_id == dataset.id).limit(1)
+    )
+    if schedule is not None:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "dataset_in_use",
+                "message": "This dataset has eval schedules. Delete those schedules first.",
+            },
+        )
     await session.execute(delete(DatasetItem).where(DatasetItem.dataset_id == dataset.id))
     await session.delete(dataset)
     await session.commit()
@@ -146,16 +178,36 @@ async def list_items(
     dataset_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    q: str | None = Query(None, max_length=200),
+    edited: bool | None = Query(None),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
+    filters = [DatasetItem.dataset_id == dataset.id]
+    term = q.strip() if q else ""
+    if term:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        filters.append(
+            or_(
+                cast(DatasetItem.input, Text).ilike(pattern, escape="\\"),
+                cast(DatasetItem.expected_output, Text).ilike(pattern, escape="\\"),
+            )
+        )
+    if edited is True:
+        filters.append(DatasetItem.meta["expected_output_edited"].astext == "true")
+    elif edited is False:
+        filters.append(
+            func.coalesce(DatasetItem.meta["expected_output_edited"].astext, "false") != "true"
+        )
+
     total = await session.scalar(
-        select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
+        select(func.count()).select_from(DatasetItem).where(*filters)
     )
     rows = await session.execute(
         select(DatasetItem)
-        .where(DatasetItem.dataset_id == dataset.id)
+        .where(*filters)
         .order_by(DatasetItem.id)
         .limit(limit)
         .offset(offset)
@@ -208,6 +260,91 @@ async def add_items(
         )
         for i in items
     ]
+
+
+async def _duplicates(
+    dataset_id: uuid.UUID, items: list[DatasetItemIn], session: AsyncSession,
+) -> set[int]:
+    uploaded = values(
+        column("position", Integer), column("input", JSONB), column("reference", JSONB),
+        name="uploaded",
+    ).data([(index, item.input, item.expected_output) for index, item in enumerate(items)])
+    ranked = select(
+        uploaded.c.position,
+        uploaded.c.input,
+        uploaded.c.reference,
+        func.row_number().over(
+            partition_by=(uploaded.c.input, uploaded.c.reference),
+            order_by=uploaded.c.position,
+        ).label("occurrence"),
+    ).subquery()
+    json_null = literal(JSONB.NULL, type_=JSONB)
+    existing = select(DatasetItem.id).where(
+        DatasetItem.dataset_id == dataset_id,
+        func.coalesce(DatasetItem.input, json_null) == ranked.c.input,
+        func.coalesce(DatasetItem.expected_output, json_null) == ranked.c.reference,
+    ).exists()
+    result = await session.scalars(
+        select(ranked.c.position).where((ranked.c.occurrence > 1) | existing)
+    )
+    return set(result)
+
+
+@router.post(
+    "/projects/{project_id}/datasets/{dataset_id}/items/import",
+    response_model=DatasetImportResult,
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/x-ndjson": {"schema": {"type": "string"}},
+                "text/csv": {"schema": {"type": "string"}},
+            },
+        },
+    },
+)
+async def import_items(
+    project_id: uuid.UUID,
+    dataset_id: uuid.UUID,
+    request: Request,
+    format: ImportFormat = Query(...),
+    deduplicate: bool = False,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Import UTF-8 JSONL or CSV, with per-row errors and optional deduplication."""
+    project = await owned_project(project_id, caller, session)
+    dataset = await session.get(Dataset, dataset_id)
+    if dataset is None or dataset.project_id != project.id:
+        raise NOT_FOUND
+
+    payload = await read_import(request)
+    items, errors = await run_in_threadpool(parse_import, payload, format)
+    duplicates: set[int] = set()
+    if deduplicate and items:
+        # Serialize two imports into this dataset before checking existing
+        # rows. The lock also prevents deletion between the check and insert.
+        exists = await session.scalar(
+            select(Dataset.id).where(Dataset.id == dataset_id).with_for_update()
+        )
+        if exists is None:
+            raise NOT_FOUND
+        duplicates = await _duplicates(dataset_id, items, session)
+
+    new_items = [
+        DatasetItem(
+            dataset_id=dataset_id,
+            input=item.input,
+            expected_output=item.expected_output,
+            meta=item.metadata,
+        )
+        for index, item in enumerate(items)
+        if index not in duplicates
+    ]
+    session.add_all(new_items)
+    await session.commit()
+    return DatasetImportResult(imported=len(new_items), duplicates=len(duplicates), errors=errors)
 
 
 @router.patch("/dataset-items/{item_id}", response_model=DatasetItemOut)

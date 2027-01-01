@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
@@ -20,8 +20,10 @@ from ..schemas.evaluation import (
     EvalResultPage,
     EvalRunCreate,
     EvalRunOut,
+    GraderConfig,
     GraderInfo,
     RunComparison,
+    TargetConfig,
 )
 from ..services.analysis import compare_runs
 from ..services.graders_catalog import (
@@ -74,19 +76,38 @@ async def owned_run(run_id: uuid.UUID, caller: Caller, session: AsyncSession) ->
     return run
 
 
-@router.post("/eval-runs", response_model=EvalRunOut, status_code=201)
-async def create_eval_run(
-    body: EvalRunCreate,
-    caller: Caller = Depends(current_caller),
-    session: AsyncSession = Depends(get_session),
-):
+async def require_free_run_slot(project_id: uuid.UUID, session: AsyncSession) -> None:
+    limit = get_settings().max_concurrent_runs
+    active = await session.scalar(
+        select(func.count())
+        .select_from(EvalRun)
+        .where(EvalRun.project_id == project_id, EvalRun.status.in_(ACTIVE_STATUSES))
+    ) or 0
+    if active >= limit:
+        raise HTTPException(
+            429,
+            detail={
+                "code": "too_many_runs",
+                "message": (
+                    f"{active} runs are already queued or running (limit "
+                    f"{limit}). Wait for one to finish."
+                ),
+            },
+        )
+
+
+async def enqueue(run_id: uuid.UUID) -> None:
+    try:
+        await get_redis().xadd(EVAL_JOBS_STREAM, {"run_id": str(run_id)})
+    except RedisError:
+        # The row exists and is queued; a runner sweep will pick it up even if
+        # the enqueue was lost, so this is degraded-but-correct, not a failure.
+        log.exception("failed to enqueue eval run %s; leaving it queued for sweep", run_id)
+
+
+async def runnable_item_count(dataset: Dataset, session: AsyncSession) -> int:
+    """Item count of a dataset a run may cover; 400 when it is empty or over the limit."""
     settings = get_settings()
-
-    dataset = await session.get(Dataset, body.dataset_id)
-    if dataset is None:
-        raise NOT_FOUND
-    project = await owned_project(dataset.project_id, caller, session)
-
     item_count = await session.scalar(
         select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
     ) or 0
@@ -106,31 +127,18 @@ async def create_eval_run(
                 ),
             },
         )
+    return item_count
 
-    active = await session.scalar(
-        select(func.count())
-        .select_from(EvalRun)
-        .where(EvalRun.project_id == project.id, EvalRun.status.in_(ACTIVE_STATUSES))
-    ) or 0
-    if active >= settings.max_concurrent_runs:
-        raise HTTPException(
-            429,
-            detail={
-                "code": "too_many_runs",
-                "message": (
-                    f"{active} runs are already queued or running (limit "
-                    f"{settings.max_concurrent_runs}). Wait for one to finish."
-                ),
-            },
-        )
 
-    unknown = [g.name for g in body.graders if g.name not in builtin_names()]
+def validate_run_config(target: TargetConfig, graders: list[GraderConfig]) -> None:
+    """Checks shared by manual runs and schedules, so a bad config fails at save time."""
+    unknown = [g.name for g in graders if g.name not in builtin_names()]
     if unknown:
         # Not an error: the worker may have plugins the API can't see.
         log.info("eval run requests non-builtin graders %s (plugin?)", unknown)
 
     # Validate built-in grader configs upfront so missing keys (e.g. empty contains) don't silently pass.
-    for grader in body.graders:
+    for grader in graders:
         problem = validate_grader_config(grader.name, grader.config)
         if problem:
             raise HTTPException(
@@ -141,7 +149,7 @@ async def create_eval_run(
                 },
             )
 
-    if body.target.mode == "generate" and not body.target.model:
+    if target.mode == "generate" and not target.model:
         raise HTTPException(
             400,
             detail={
@@ -149,6 +157,24 @@ async def create_eval_run(
                 "message": "Generate mode needs a target model. Use rescore mode to grade existing outputs.",
             },
         )
+
+
+@router.post("/eval-runs", response_model=EvalRunOut, status_code=201)
+async def create_eval_run(
+    body: EvalRunCreate,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    dataset = await session.get(Dataset, body.dataset_id)
+    if dataset is None:
+        raise NOT_FOUND
+    project = await owned_project(dataset.project_id, caller, session)
+
+    item_count = await runnable_item_count(dataset, session)
+
+    await require_free_run_slot(project.id, session)
+
+    validate_run_config(body.target, body.graders)
 
     run = EvalRun(
         project_id=project.id,
@@ -163,13 +189,7 @@ async def create_eval_run(
     session.add(run)
     await session.commit()
     await session.refresh(run)
-
-    try:
-        await get_redis().xadd(EVAL_JOBS_STREAM, {"run_id": str(run.id)})
-    except RedisError:
-        # The row exists and is queued; a runner sweep will pick it up even if
-        # the enqueue was lost, so this is degraded-but-correct, not a failure.
-        log.exception("failed to enqueue eval run %s; leaving it queued for sweep", run.id)
+    await enqueue(run.id)
 
     return EvalRunOut.model_validate(run)
 
@@ -190,6 +210,35 @@ async def list_eval_runs(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
     return [EvalRunOut.model_validate(r) for r in rows.scalars()]
+
+
+@router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)
+async def delete_eval_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await owned_project(project_id, caller, session)
+    run = await session.scalar(
+        select(EvalRun)
+        .where(EvalRun.id == run_id, EvalRun.project_id == project.id)
+        .with_for_update()
+    )
+    if run is None:
+        raise NOT_FOUND
+    if run.status in ACTIVE_STATUSES:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_active",
+                "message": "Cancel the queued or running eval run before deleting it.",
+            },
+        )
+
+    await session.execute(delete(EvalResult).where(EvalResult.run_id == run.id))
+    await session.delete(run)
+    await session.commit()
 
 
 @router.get("/eval-runs/compare", response_model=RunComparison)
@@ -306,4 +355,62 @@ async def cancel_eval_run(
     run.completed_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(run)
+    return EvalRunOut.model_validate(run)
+
+
+@router.post("/projects/{project_id}/eval-runs/{run_id}/retry-errors", response_model=EvalRunOut)
+async def retry_eval_errors(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Queues a finished run again for only what failed.
+
+    An item whose target call failed loses its row and is run again. An item with
+    a failed grader keeps its output and loses just that grader's entry. The
+    worker fills in whatever is missing, so successful results are not touched.
+    """
+    project = await owned_project(project_id, caller, session)
+    # Locked so that two retries at once cannot both queue the run.
+    run = await session.get(EvalRun, run_id, with_for_update=True)
+    if run is None or run.project_id != project.id:
+        raise NOT_FOUND
+    if run.status not in ("completed", "failed"):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_not_retryable",
+                "message": f"Only a finished run can be retried; this one is {run.status}.",
+            },
+        )
+
+    rows = (
+        await session.execute(select(EvalResult).where(EvalResult.run_id == run.id))
+    ).scalars().all()
+    failed_items = [r for r in rows if r.error is not None]
+    failed_grades = [
+        r
+        for r in rows
+        if r.error is None and any("error" in entry for entry in (r.scores or {}).values())
+    ]
+    if not failed_items and not failed_grades:
+        raise HTTPException(
+            409,
+            detail={"code": "nothing_to_retry", "message": "This run has no errors to retry."},
+        )
+    await require_free_run_slot(project.id, session)
+
+    for row in failed_items:
+        await session.delete(row)
+    for row in failed_grades:
+        row.scores = {name: e for name, e in row.scores.items() if "error" not in e}
+
+    run.status = "queued"
+    run.progress = len(rows) - len(failed_items)
+    run.summary = None
+    run.completed_at = None
+    await session.commit()
+    await session.refresh(run)
+    await enqueue(run.id)
     return EvalRunOut.model_validate(run)
