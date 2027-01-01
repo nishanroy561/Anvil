@@ -36,14 +36,17 @@ from ..schemas.evaluation import (
     GraderInfo,
     PowerEstimateOut,
     PromptVersionRef,
+    ReadinessOut,
     RunComparison,
     TargetConfig,
 )
 from ..services.analysis import (
+    READINESS_WEIGHTS,
     ClusterBy,
     add_grader_cis,
     compare_runs,
     estimate_required_n,
+    run_readiness,
     self_enhancement_warnings,
 )
 from ..services.graders_catalog import (
@@ -514,9 +517,22 @@ async def compare_eval_runs(
 @router.get("/eval-runs/{run_id}", response_model=EvalRunOut)
 async def get_eval_run(
     run_id: uuid.UUID,
+    weight_quality: float = Query(READINESS_WEIGHTS["quality"], gt=0, le=1000),
+    weight_latency: float = Query(READINESS_WEIGHTS["latency"], ge=0, le=1000),
+    weight_cost: float = Query(READINESS_WEIGHTS["cost"], ge=0, le=1000),
+    weight_reliability: float = Query(READINESS_WEIGHTS["reliability"], ge=0, le=1000),
+    budget_p95_latency_ms: float | None = Query(None, gt=0, allow_inf_nan=False),
+    budget_mean_cost_usd: float | None = Query(None, gt=0, allow_inf_nan=False),
+    budget_error_rate: float = Query(0.0, ge=0, lt=1),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
+    """One run. A completed one has a `readiness` score in `[0, 1]`.
+
+    Readiness weighs quality against latency, cost and reliability. The weights
+    are relative. Latency and cost are only scored with a budget, and a run over
+    a budget loses score in proportion. See `compute_readiness_score`.
+    """
     out = await run_out(await owned_run(run_id, caller, session), session)
     if out.status == "completed" and out.summary:
         # Computed on read, so runs finished before this existed have it too.
@@ -526,6 +542,22 @@ async def get_eval_run(
             .order_by(EvalResult.created_at, EvalResult.id)
         )
         out.summary = add_grader_cis(out.summary, list(rows))
+        out.readiness = ReadinessOut(
+            **run_readiness(
+                out.summary,
+                weights={
+                    "quality": weight_quality,
+                    "latency": weight_latency,
+                    "cost": weight_cost,
+                    "reliability": weight_reliability,
+                },
+                budgets={
+                    "latency": budget_p95_latency_ms,
+                    "cost": budget_mean_cost_usd,
+                    "reliability": budget_error_rate,
+                },
+            )
+        )
     warnings = self_enhancement_warnings(
         out.target_config, out.grader_config, builtin_judge_names()
     )
