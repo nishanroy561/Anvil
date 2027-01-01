@@ -334,8 +334,7 @@ class EvalRunner:
             for chunk_start in range(0, len(pending), settings.eval_item_concurrency):
                 if await self._is_cancelled(run_id):
                     log.info("eval run %s cancelled; stopping", run_id)
-                    heartbeat.cancel()
-                    return
+                    break
 
                 chunk = pending[chunk_start : chunk_start + settings.eval_item_concurrency]
 
@@ -347,12 +346,12 @@ class EvalRunner:
                 await self._persist(run_id, rows)
                 EVAL_ITEMS.inc(len(rows))
 
-            if not await self._regrade_missing(run, items):
-                return
+            # Returns early, without spending anything, once the run is cancelled.
+            await self._regrade_missing(run, items)
         finally:
             heartbeat.cancel()
 
-        await self._complete(run_id, run)
+        await self._finalize(run_id, run)
 
     async def _claim(self, run_id: uuid.UUID, *, skip_live: bool = False) -> dict | None:
         """Mark the run running and freeze its item snapshot, or return None.
@@ -465,8 +464,8 @@ class EvalRunner:
                 .values(progress=count or 0, updated_at=_now())
             )
 
-    async def _regrade_missing(self, run: dict, items: list[dict]) -> bool:
-        """Fill grader results that a retry cleared. False if the run was cancelled."""
+    async def _regrade_missing(self, run: dict, items: list[dict]) -> None:
+        """Fill grader results that a retry cleared. Stops if the run is cancelled."""
         graders = (run["grader_config"] or {}).get("graders", [])
         async with transaction() as conn:
             rows = [
@@ -487,13 +486,12 @@ class EvalRunner:
                 continue
             if await self._is_cancelled(run["id"]):
                 log.info("eval run %s cancelled; stopping", run["id"])
-                return False
+                return
             values = await _regrade(run, item, row, missing, self.model_factory)
             async with transaction() as conn:
                 await conn.execute(
                     update(eval_results).where(eval_results.c.id == row["id"]).values(**values)
                 )
-        return True
 
     async def _is_cancelled(self, run_id: uuid.UUID) -> bool:
         async with transaction() as conn:
@@ -512,14 +510,14 @@ class EvalRunner:
         except asyncio.CancelledError:
             pass
 
-    async def _complete(self, run_id: uuid.UUID, run: dict) -> None:
+    async def _finalize(self, run_id: uuid.UUID, run: dict) -> None:
         async with transaction() as conn:
             status = await conn.scalar(
                 select(eval_runs.c.status)
                 .where(eval_runs.c.id == run_id)
                 .with_for_update()
             )
-            if status is None or status == "cancelled":
+            if status is None:
                 return
 
             rows = [
@@ -529,6 +527,17 @@ class EvalRunner:
                 ).mappings()
             ]
             summary = summarize(rows, (run["grader_config"] or {}).get("graders", []))
+            if status == "cancelled":
+                # Summarize what was paid for; status and completed_at stay as the API set them.
+                await conn.execute(
+                    update(eval_runs)
+                    .where(eval_runs.c.id == run_id)
+                    .values(progress=len(rows), summary=summary)
+                )
+                EVAL_RUNS.labels(status="cancelled").inc()
+                log.info("eval run %s cancelled after %d items", run_id, len(rows))
+                return
+
             await conn.execute(
                 update(eval_runs)
                 .where(eval_runs.c.id == run_id)

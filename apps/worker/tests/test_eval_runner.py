@@ -285,6 +285,33 @@ async def test_cancellation_stops_the_run_between_items(project_factory, redis_c
     assert run["summary"] is None
 
 
+async def test_mid_run_cancel_keeps_and_summarizes_persisted_results(
+    project_factory, redis_client
+):
+    project_id = await project_factory()
+    dataset_id, _ = await _make_dataset(project_id, n=20)
+    run_id = await _make_run(project_id, dataset_id)
+
+    class CancellingModel(FakeModel):
+        async def ainvoke(self, prompt: str):
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text("UPDATE eval_runs SET status = 'cancelled' WHERE id = :i"), {"i": run_id}
+                )
+            return await super().ainvoke(prompt)
+
+    model = CancellingModel()
+    await EvalRunner(redis_client, model_factory=lambda _m: model).execute(run_id)
+
+    run = await _run_row(run_id)
+    results = await _results(run_id)
+    assert run["status"] == "cancelled"
+    assert 0 < len(results) < 20  # the in-flight batch is kept, no further batch starts
+    assert model.calls == len(results)
+    assert run["progress"] == len(results)
+    assert run["summary"]["total_items"] == len(results)
+
+
 async def test_deleted_run_is_cancelled_and_drops_late_results(project_factory, redis_client):
     project_id = await project_factory()
     dataset_id, item_ids = await _make_dataset(project_id, n=1)
