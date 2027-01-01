@@ -38,6 +38,7 @@ This is the README's "job queue for long-running eval batches" challenge. Reuse 
 
 - Join results on `item_id`, restricted to the **intersection of the two runs' item snapshots** (the dataset may have changed between runs). Response includes `compared_items` vs each run's totals; the UI must surface "compared on 8 of 12 items" whenever the intersection is smaller than either run. Per grader: mean A, mean B, delta — over pairs where both sides have a non-errored score.
 - **Significance:** paired bootstrap on per-item deltas (10k resamples → 95% CI of mean delta) plus exact McNemar on discordant pairs for binary graders. Report `significant`, `ci: [lo, hi]`, `p_value`, `n`.
+- **Resolution:** `mde_80` (smallest true delta found 80% of the time at alpha = 0.05), `required_n` (paired items needed to detect a delta of 0.05) and `resolution_ratio = n / required_n`. They show whether an `inconclusive` result means "about the same" or "too little data", and never change the verdict. All `null` when the deltas have no spread.
 - **Honest-messaging rule:** `n < 30` or CI containing 0 → `verdict: "inconclusive"`; the UI says "not enough data to call it", never a bare percentage.
 - Also compare cost and latency (mean + p95 + delta).
 - UI `/evals/compare?a=&b=`: plain-language verdict banner ("v3 raised accuracy 71% → 84% [significant, CI +5..+21] but hallucination rose 3% → 9%"), per-grader table with deltas + CI, per-item diff (changed rows, both outputs side by side with judge reasoning). Entry points: run list (select two) and run page ("compare against…").

@@ -356,3 +356,93 @@ def test_unequal_cluster_bootstrap_matches_explicit_item_resampling():
     assert result["cluster_count"] == len(clusters)
     assert result["ci"] == pytest.approx([float(expected_lo), float(expected_hi)])
     assert result["p_value"] is None
+
+
+# ---- resolution: what could this comparison have detected? -------------------
+
+
+def noisy_pairs(rng, n, delta=0.0, spread=0.2):
+    return pairs([(0.5, 0.5 + delta + spread * z) for z in rng.standard_normal(n)])
+
+
+def test_resolution_matches_hand_computed_values():
+    """Deltas 0.1 and 0.3, twice each: mean 0.2, s_d = sqrt(0.04 / 3).
+
+    z(0.975) + z(0.80) = 1.959964 + 0.841621 = 2.801585.
+    """
+    result = compare_grader("score", pairs([(0, 0.1), (0, 0.3)] * 2))
+
+    s_d = (0.04 / 3) ** 0.5
+    assert result["mde_80"] == pytest.approx(2.801585 * s_d / 2, rel=1e-6)
+    assert result["required_n"] == 42  # (2.801585 * s_d / 0.05) ** 2 = 41.86
+    assert result["resolution_ratio"] == pytest.approx(4 / 42)
+
+
+def test_target_delta_sets_the_required_n():
+    data = noisy_pairs(np.random.default_rng(1), 50)
+    default, wider = compare_grader("score", data), compare_grader("score", data, target_delta=0.1)
+
+    assert default["required_n"] == pytest.approx(4 * wider["required_n"], abs=4)
+    assert default["mde_80"] == wider["mde_80"]
+    with pytest.raises(ValueError, match="target_delta"):
+        compare_grader("score", data, target_delta=0)
+
+
+def test_resolution_separates_no_difference_from_too_little_data():
+    """Both are inconclusive with a true delta of 0. Only one has enough items to say so."""
+    rng = np.random.default_rng(3)
+    few = compare_grader("score", noisy_pairs(rng, 40))
+    many = compare_grader("score", noisy_pairs(rng, 1000))
+
+    assert few["verdict"] == many["verdict"] == "inconclusive"
+    assert few["reason"] == many["reason"] == "ci_contains_zero"
+    assert few["resolution_ratio"] < 1 < many["resolution_ratio"]
+    assert many["mde_80"] < 0.05 < few["mde_80"]
+
+
+def test_a_true_delta_of_the_mde_is_found_about_80_percent_of_the_time():
+    rng = np.random.default_rng(5)
+    mde = (1.959964 + 0.841621) * 0.2 / 100**0.5
+    found = sum(
+        compare_grader("score", noisy_pairs(rng, 100, delta=mde))["significant"]
+        for _ in range(200)
+    )
+    assert 0.7 < found / 200 < 0.9
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pairs([(0, 1)] * 40),
+        pairs([(0.5, 0.5)] * 40),
+        # Each delta is 0.1, give or take the last bit.
+        pairs([(0.1, 0.2), (0.2, 0.3), (0.7, 0.8)] * 12),
+        pairs([(0, 1)]),
+        pairs([]),
+        pairs([(0, 1), (1, 0)] * 20, tautological=True),
+    ],
+    ids=["same-shift", "no-change", "float-noise", "one-pair", "no-pairs", "tautological"],
+)
+def test_resolution_is_null_when_the_spread_is_unknown(data):
+    result = compare_grader("score", data)
+
+    assert result["mde_80"] is None
+    assert result["required_n"] is None
+    assert result["resolution_ratio"] is None
+
+
+def test_resolution_counts_clusters_as_the_independent_units():
+    deltas = np.random.default_rng(9).normal(0, 0.2, 40)
+    single = pairs([(0.5, 0.5 + d) for d in deltas])
+    alone = compare_grader("score", single)
+    own_cluster = compare_grader("score", single, cluster_ids=range(40))
+    # Every item five times over adds rows but no information.
+    copied = compare_grader(
+        "score", single * 5, cluster_ids=[i for _ in range(5) for i in range(40)]
+    )
+
+    assert own_cluster["mde_80"] == pytest.approx(alone["mde_80"])
+    assert own_cluster["required_n"] == alone["required_n"]
+    assert copied["mde_80"] == pytest.approx(alone["mde_80"])
+    assert copied["resolution_ratio"] == pytest.approx(alone["resolution_ratio"], rel=0.02)
+    assert compare_grader("score", single, cluster_ids=["one"] * 40)["mde_80"] is None
