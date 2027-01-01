@@ -19,6 +19,10 @@ import type {
   MonitorSample,
   MonitorScoreSeries,
   Project,
+  Prompt,
+  PromptContent,
+  PromptVersion,
+  PromptVersionSummary,
   RunComparison,
   SessionReplay,
   TraceDetail,
@@ -246,6 +250,37 @@ export const promoteTraces = (datasetId: string, traceIds: string[]) =>
   request<{ promoted: number; skipped: number }>(`/v1/datasets/${datasetId}/promote`, {
     method: "POST",
     body: JSON.stringify({ trace_ids: traceIds }),
+  });
+
+export const listPrompts = (projectId: string, includeArchived = false) =>
+  request<Prompt[]>(`/v1/projects/${projectId}/prompts?include_archived=${includeArchived}`);
+
+export const createPrompt = (
+  projectId: string,
+  body: { name: string; description: string | null } & PromptContent,
+) =>
+  request<Prompt>(`/v1/projects/${projectId}/prompts`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+
+export const getPrompt = (promptId: string) => request<Prompt>(`/v1/prompts/${promptId}`);
+
+export const archivePrompt = (promptId: string) =>
+  request<void>(`/v1/prompts/${promptId}`, { method: "DELETE" });
+
+export const listPromptVersions = (promptId: string, offset = 0) =>
+  request<{ items: PromptVersionSummary[]; total: number }>(
+    `/v1/prompts/${promptId}/versions?offset=${offset}`,
+  );
+
+export const getPromptVersion = (promptId: string, version: number) =>
+  request<PromptVersion>(`/v1/prompts/${promptId}/versions/${version}`);
+
+export const createPromptVersion = (promptId: string, body: PromptContent) =>
+  request<PromptVersion>(`/v1/prompts/${promptId}/versions`, {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 
 export const listGraders = () => request<GraderInfo[]>("/v1/graders");

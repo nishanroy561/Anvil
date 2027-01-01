@@ -205,6 +205,32 @@ export interface DatasetImportResult {
   errors: Array<{ row: number; message: string }>;
 }
 
+export interface PromptContent {
+  system_template: string | null;
+  user_template: string;
+  config: { model: string | null; temperature: number | null; max_tokens: number | null };
+}
+
+export interface Prompt {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string | null;
+  latest_version: number;
+  created_at: string;
+  archived_at: string | null;
+}
+
+export interface PromptVersionSummary {
+  id: string;
+  template_id: string;
+  version: number;
+  config: PromptContent["config"];
+  created_at: string;
+}
+
+export type PromptVersion = PromptVersionSummary & PromptContent;
+
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 interface GraderSummary {

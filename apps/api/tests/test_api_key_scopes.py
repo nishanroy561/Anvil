@@ -21,6 +21,7 @@ from sqlalchemy import text
 from .conftest import requires_services
 from .test_eval_schedules import make_schedule
 from .test_monitors import make_monitor
+from .test_prompts import make_prompt
 
 pytestmark = requires_services
 
@@ -348,6 +349,8 @@ async def test_no_route_open_to_a_read_key_returns_the_webhook_url(tenant):
         "schedule_id": schedule["id"],
         "run_id": run.json()["id"],
         "monitor_id": (await make_monitor(tenant))["id"],
+        "template_id": (await make_prompt(tenant))["id"],
+        "version": 1,
     }
     key = (await create_key(tenant, scope="read"))["key"]
 
@@ -411,6 +414,14 @@ KEY_ROUTES = {
     "GET /v1/eval-schedules/{schedule_id}": READ,
     "PATCH /v1/eval-schedules/{schedule_id}": FULL,
     "DELETE /v1/eval-schedules/{schedule_id}": FULL,
+    "GET /v1/projects/{project_id}/prompts": READ,
+    "POST /v1/projects/{project_id}/prompts": FULL,
+    "GET /v1/prompts/{template_id}": READ,
+    "PATCH /v1/prompts/{template_id}": FULL,
+    "DELETE /v1/prompts/{template_id}": FULL,
+    "GET /v1/prompts/{template_id}/versions": READ,
+    "GET /v1/prompts/{template_id}/versions/{version}": READ,
+    "POST /v1/prompts/{template_id}/versions": FULL,
     "POST /v1/projects/{project_id}/monitors": FULL,
     "GET /v1/projects/{project_id}/monitors": READ,
     "GET /v1/monitors/{monitor_id}": READ,
