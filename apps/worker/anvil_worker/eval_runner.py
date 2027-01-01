@@ -127,6 +127,28 @@ async def _grade(
     return scores, reasoning, judge_cost
 
 
+async def _regrade(run: dict, item: dict, row: dict, missing: list[dict], model_factory: Any) -> dict:
+    """Run only the graders `row` has no result for, on the output it already has."""
+    generating = (run["target_config"] or {}).get("mode", "generate") == "generate"
+    if generating:
+        output = row["output"]
+        # `_run_item` wraps anything that is not a dict or list as {"value": ...}.
+        if isinstance(output, dict) and set(output) == {"value"}:
+            output = output["value"]
+    else:
+        output = (item.get("metadata") or {}).get("recorded_output", item["expected_output"])
+
+    scores, reasoning, judge_cost = await _grade(item, output, missing, generating, model_factory)
+    cost = float(row["cost_usd"]) if row["cost_usd"] is not None else None
+    if judge_cost > 0:
+        cost = (cost or 0.0) + judge_cost
+    return {
+        "scores": {**(row["scores"] or {}), **scores},
+        "judge_reasoning": {**(row["judge_reasoning"] or {}), **reasoning} or None,
+        "cost_usd": cost,
+    }
+
+
 async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     """Score one item. Never raises — failures become the row's `error`."""
     started = time.perf_counter()
@@ -314,6 +336,9 @@ class EvalRunner:
                 rows = await asyncio.gather(*(guarded(i) for i in chunk))
                 await self._persist(run_id, rows)
                 EVAL_ITEMS.inc(len(rows))
+
+            if not await self._regrade_missing(run, items):
+                return
         finally:
             heartbeat.cancel()
 
@@ -408,6 +433,36 @@ class EvalRunner:
                 .where(eval_runs.c.id == run_id)
                 .values(progress=count or 0, updated_at=_now())
             )
+
+    async def _regrade_missing(self, run: dict, items: list[dict]) -> bool:
+        """Fill grader results that a retry cleared. False if the run was cancelled."""
+        graders = (run["grader_config"] or {}).get("graders", [])
+        async with transaction() as conn:
+            rows = [
+                dict(r)
+                for r in (
+                    await conn.execute(
+                        select(eval_results).where(
+                            eval_results.c.run_id == run["id"], eval_results.c.error.is_(None)
+                        )
+                    )
+                ).mappings()
+            ]
+        by_id = {i["id"]: i for i in items}
+        for row in rows:
+            missing = [g for g in graders if g.get("name", "") not in (row["scores"] or {})]
+            item = by_id.get(row["item_id"])
+            if not missing or item is None:
+                continue
+            if await self._is_cancelled(run["id"]):
+                log.info("eval run %s cancelled; stopping", run["id"])
+                return False
+            values = await _regrade(run, item, row, missing, self.model_factory)
+            async with transaction() as conn:
+                await conn.execute(
+                    update(eval_results).where(eval_results.c.id == row["id"]).values(**values)
+                )
+        return True
 
     async def _is_cancelled(self, run_id: uuid.UUID) -> bool:
         async with transaction() as conn:
