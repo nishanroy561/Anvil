@@ -11,7 +11,7 @@
 Input hygiene (client data is untrusted):
 - **Size limits:** reject bodies > 5 MB (413). Truncate any single `input`/`output`/`attributes` field > 100 KB server-side, recording `{"anvil_truncated": true, "original_bytes": n}` in the span's attributes — never reject a whole batch for oversized content.
 - **Timestamp normalization** (client clocks are untrusted): clamp `ended_at < started_at` to zero duration; clamp span times outside the trace's `[started_at, ended_at]` window to its bounds; flag adjusted spans with `anvil_clock_adjusted: true`.
-- **Tree sanity:** a `parent_span_id` that matches no span in the trace (dangling or cyclic) is nulled — the span becomes a root-level child, not an error.
+- **Tree sanity:** a `parent_span_id` that matches no span in the trace (dangling or cyclic) is nulled — the span becomes a root-level child, not an error. When the parent is merely missing, its ID is kept in the span's attributes (`anvil_orphaned_parent_id`), because it may arrive in another batch of the same trace (§3).
 
 ## 2. Backpressure & per-tenant rate limiting
 
@@ -25,12 +25,18 @@ Track accepts/rejects (per cause, per key) via Redis counters exposed at `/v1/in
 
 ## 3. Consumer (worker `ingest_consumer.py`)
 
-Consumer group (`XREADGROUP`, group `persisters`, consumer name = hostname); read up to 500 messages or 200 ms, whichever first; batch-insert traces and spans with `INSERT … ON CONFLICT (id) DO UPDATE` carrying **two mandatory guards**:
+Consumer group (`XREADGROUP`, group `persisters`, consumer name = hostname); read up to 500 messages or 200 ms, whichever first; batch-insert traces and spans under **two mandatory guards**:
 
-- **Tenant guard:** `… DO UPDATE SET … WHERE traces.project_id = excluded.project_id`. Trace/span IDs are client-supplied; without this, a client submitting another project's trace ID overwrites cross-tenant data. When the guard blocks, count + log the offending project — don't error the batch. Same guard on spans.
+- **Tenant guard:** a stored trace is only updated by the project that owns it. Trace/span IDs are client-supplied; without this, a client submitting another project's trace ID overwrites cross-tenant data. When the guard blocks, count + log the offending project — don't error the batch. Same guard on spans.
 - **Monotonic completion guard:** with a consumer group, a trace's `in_progress` and completed events can be processed out of order by different workers. Update status/output/ended_at only when the incoming row has `ended_at` set OR the existing row's `ended_at` is null — a completed trace must never regress to `in_progress`.
 
-Spans use `DO NOTHING` (+ tenant guard via inserted project_id). Then `XACK` + `XDEL`. On crash, pending entries are reclaimed via `XAUTOCLAIM` (idle > 60 s) at startup and periodically.
+**Split traces:** one trace can arrive over several batches (OpenTelemetry exporters flush children before their root), so a trace that is already stored is locked, merged with the incoming part, and rolled up again from all of its spans:
+
+- The part with `ended_at` (the one holding the root) decides name, input, output and time bounds; other parts only fill fields it left null. Arrival order does not matter.
+- `error` is sticky. An errored span also fails the trace when the completed part did not carry that span, since its status could not have accounted for it.
+- An ended span is final; a span stored while still open is updated when it ends. Parent links nulled in §1 are restored once the parent is stored.
+
+Then `XACK` + `XDEL`. On crash, pending entries are reclaimed via `XAUTOCLAIM` (idle > 60 s) at startup and periodically.
 
 ### Poison messages & abandoned traces (periodic tasks, same process)
 

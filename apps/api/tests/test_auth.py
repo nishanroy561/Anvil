@@ -202,3 +202,23 @@ async def test_the_per_ip_limit_still_applies_with_no_proxy(client_for_ip):
         assert 429 in codes
     finally:
         await http.aclose()
+
+
+async def test_login_runs_password_verify_for_unknown_email(client, monkeypatch):
+    from anvil_api.routers import auth as auth_router
+
+    calls = {"n": 0}
+    real_verify = auth_router.verify_password
+
+    def spy_verify(password: str, password_hash: str) -> bool:
+        calls["n"] += 1
+        return real_verify(password, password_hash)
+
+    monkeypatch.setattr(auth_router, "verify_password", spy_verify)
+
+    res = await client.post(
+        "/v1/auth/login",
+        json={"email": "missing-user@example.com", "password": "wrong-password"},
+    )
+    assert res.status_code == 401
+    assert calls["n"] == 1

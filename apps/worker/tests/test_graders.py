@@ -355,3 +355,21 @@ def test_missing_key_is_a_graceful_item_error(monkeypatch):
     )
     assert result is None
     assert "no judge key configured" in error
+
+
+def test_json_schema_grades_parsed_and_text_output():
+    config = {"schema": {"type": "object", "required": ["id"],
+                         "properties": {"id": {"type": "integer"}}}}
+    for output in ({"id": 1}, '{"id":1}'):
+        assert grade("json_schema", output, config=config).score == 1.0
+    for output in ({"id": "1"}, "{}", "not JSON"):
+        result = grade("json_schema", output, config=config)
+        assert result.score == 0.0
+        assert result.detail["reason"]
+
+
+@pytest.mark.parametrize("config", [{}, {"schema": True}, {"schema": {"type": "bogus"}}])
+def test_json_schema_bad_config_is_an_item_error_even_for_bad_output(config):
+    result, error = asyncio.run(run_grader("json_schema", "not JSON", GradeContext(), config))
+    assert result is None
+    assert error.startswith("ValueError:") and "schema" in error

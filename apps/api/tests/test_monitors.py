@@ -9,6 +9,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from anvil_api.db import engine
 from sqlalchemy import text
 
@@ -328,6 +329,26 @@ async def test_a_non_http_webhook_is_refused(tenant):
     res = await tenant.client.patch(
         f"/v1/projects/{tenant.project_id}/alert-webhook",
         json={"alert_webhook_url": "hooks.example/anvil"},
+    )
+    assert res.status_code == 400
+    assert res.json()["error"]["code"] == "invalid_webhook_url"
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://127.0.0.1:8000/hook",
+        "http://169.254.169.254/latest/meta-data",
+        "http://localhost:9000/hook",
+        "http://10.0.0.1/hook",
+        "http://redis:6379/",
+        "https://user:pass@hooks.example/anvil",
+    ],
+)
+async def test_private_or_credentialed_webhook_urls_are_refused(tenant, bad_url):
+    res = await tenant.client.patch(
+        f"/v1/projects/{tenant.project_id}/alert-webhook",
+        json={"alert_webhook_url": bad_url},
     )
     assert res.status_code == 400
     assert res.json()["error"]["code"] == "invalid_webhook_url"

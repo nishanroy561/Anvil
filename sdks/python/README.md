@@ -27,6 +27,42 @@ from anvil_sdk.langchain import AnvilCallbackHandler
 chain.invoke(question, config={"callbacks": [AnvilCallbackHandler()]})
 ```
 
+## OpenAI Python client
+
+`openai` is an optional dependency — install it separately (`pip install openai`)
+and wrap your synchronous `OpenAI` client instance:
+
+```python
+import os
+
+import anvil_sdk as anvil
+from anvil_sdk.openai import wrap_openai
+from openai import OpenAI
+
+anvil.init(
+    api_key=os.environ["ANVIL_API_KEY"],
+    base_url=os.environ.get("ANVIL_BASE_URL", "http://localhost:8000"),
+)
+
+client = wrap_openai(OpenAI(api_key=os.environ["OPENAI_API_KEY"]))
+
+response = client.chat.completions.create(
+    model="gpt-4o-mini",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+```
+
+- Captures model (preferring `response.model` over the requested `model`),
+  input messages, output text, and available `prompt_tokens` /
+  `completion_tokens` usage.
+- Instruments only the supplied client instance (never patches `OpenAI`
+  globally). Repeated `wrap_openai(client)` calls are safe and idempotent.
+- Supports synchronous, non-streaming `chat.completions.create(...)`.
+  Streaming calls (`stream=True`) and standard async clients (`AsyncOpenAI`)
+  are outside the initial scope and pass through uninstrumented.
+- Configure `redact` on `anvil.init(...)` to scrub sensitive messages before
+  traces leave your process.
+
 ## The guarantee
 
 **This SDK never blocks or crashes your app** ([ADR-0013](../../plan/adr/0013-sdk-never-blocks-host.md)).
@@ -39,7 +75,7 @@ this package raises into your code except exceptions your own functions raised.
 
 | | |
 |---|---|
-| `init(api_key, base_url, flush_interval=2.0, max_queue=1000, redact=None)` | Configure the global client |
+| `init(api_key, base_url, flush_interval=2.0, max_queue=1000, redact=None, before_send=None, redact_keys=None)` | Configure the global client |
 | `trace(name, input=…, metadata=…, session_id=…, user_ref=…)` | Context manager; root of a unit of work |
 | `span(name, type=…, input=…)` | Context manager; nests via `contextvars` |
 | `@observe(type="llm")` | Decorator sugar — args in, return value out, exceptions marked |
@@ -100,6 +136,35 @@ Payloads are usually dicts and lists, not flat strings — walk them recursively
 `examples/demo-rag-app/demo/app.py` has a worked example. A hook that raises
 causes the object to be **dropped rather than shipped un-scrubbed**.
 
+### redact_keys — mask by key name
+
+```python
+anvil.init(api_key=..., redact_keys=["password", "authorization", "ssn"])
+```
+
+Values under these keys become `"[REDACTED]"` in every trace and span `input`,
+`output`, `metadata` and `attributes`, at any depth. Matching ignores case but
+needs the whole key: `token` does not match `access_token`. Only keys are
+checked, so a secret inside a string (a prompt, a JSON string, an error message)
+is not masked. Use `redact` or `before_send` for those.
+
+### before_send — last look at the payload
+
+```python
+def before_send(payload):               # one trace as a dict, spans included
+    if payload["name"] == "healthcheck":
+        return None                     # don't send this trace
+    payload["user_ref"] = None
+    return payload
+
+anvil.init(api_key=..., before_send=before_send)
+```
+
+It runs after `redact` and `redact_keys`, on a copy, so editing the payload never
+changes your own objects. Keep the same fields: the server rejects ones it
+doesn't know, so put extra data in `metadata`. If the hook raises or returns
+something that isn't JSON, the trace is dropped and a warning is logged.
+
 Fields over 100 KB are truncated to a preview before sending, mirroring the
 server-side policy so large payloads degrade instead of 413ing.
 
@@ -112,3 +177,14 @@ pip install -e .[dev] && python -m pytest -q
 Keyless: LLM calls use LangChain's fake models and the transport is mocked with
 respx. Emitted payloads are validated against `packages/shared/trace-schema.json`,
 the same schema the ingest endpoint enforces.
+
+### Follow project traces
+
+Run `anvil traces tail --project <id> --status error --model <model> --interval 2`.
+Only the project is required. The CLI prints the most recent page, then polls
+every two seconds by default and prints each new trace ID once. Press Ctrl+C to stop.
+
+Trace reads require the dashboard session, unlike eval commands. Set
+`ANVIL_SESSION` privately to the value of your `anvil_session` cookie and use
+only your trusted Anvil instance (`ANVIL_BASE_URL`, default `http://localhost:8000`).
+Use HTTPS outside localhost. Unset the variable when finished.

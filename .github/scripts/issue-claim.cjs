@@ -5,6 +5,68 @@ const DISCORD_URL = "https://discord.gg/H3UG2Uv9C";
 const CLAIM_CMD = /^\s*\/(?:claim|assign)\b/im;
 const UNCLAIM_CMD = /^\s*\/(?:unclaim|unassign)\b/im;
 const MAINTAINER_ROLES = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const DECISIVE_REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
+const ASSIGN_REQUEST_PATTERN =
+  /\b(?:assign\s+(?:this|it|me)\b|assign\s+.*\bto\s+me\b|(?:would\s+like|want|love|happy|glad|interested)\s+(?:to\s+(?:work|do|take|pick|handle|tackle|contribute)|in\s+(?:working|taking|picking|contributing))|can\s+i\s+(?:work\s+on|take|pick|do|handle|contribute)|may\s+i\s+(?:work\s+on|take|pick|do|handle))\b/i;
+
+function isAssignRequest(body) {
+  return ASSIGN_REQUEST_PATTERN.test(body);
+}
+
+function extractLinkedIssueNumbers(pr) {
+  const text = `${pr.title ?? ""}\n${pr.body ?? ""}`;
+  return Array.from(text.matchAll(/#(\d+)\b/g), (match) => Number(match[1]));
+}
+
+function isMaintainerApproved(reviews) {
+  const latestByReviewer = new Map();
+  for (const review of reviews) {
+    const login = review.user?.login;
+    if (!login || !MAINTAINER_ROLES.has(review.author_association)) {
+      continue;
+    }
+    if (DECISIVE_REVIEW_STATES.has(review.state)) {
+      latestByReviewer.set(login, review.state);
+    }
+  }
+  const states = Array.from(latestByReviewer.values());
+  return states.includes("APPROVED") && !states.includes("CHANGES_REQUESTED");
+}
+
+async function getApprovedLinkedIssues({ github, context, authorLogin, issueNumbers }) {
+  const approved = new Set();
+  if (issueNumbers.size === 0) {
+    return approved;
+  }
+
+  const { data: openPrs } = await github.rest.pulls.list({
+    ...context.repo,
+    state: "open",
+    per_page: 100,
+  });
+
+  for (const pr of openPrs) {
+    if (pr.draft || pr.user?.login !== authorLogin) {
+      continue;
+    }
+    const matchingIssues = extractLinkedIssueNumbers(pr).filter((n) => issueNumbers.has(n));
+    if (matchingIssues.length === 0) {
+      continue;
+    }
+    const { data: reviews } = await github.rest.pulls.listReviews({
+      ...context.repo,
+      pull_number: pr.number,
+      per_page: 100,
+    });
+    if (isMaintainerApproved(reviews)) {
+      for (const issueNumber of matchingIssues) {
+        approved.add(issueNumber);
+      }
+    }
+  }
+
+  return approved;
+}
 
 async function handleComment({ github, context, core }) {
   const { action, issue, comment } = context.payload;
@@ -23,6 +85,45 @@ async function handleComment({ github, context, core }) {
   const isUnclaim = UNCLAIM_CMD.test(body);
   const isClaim = !isUnclaim && CLAIM_CMD.test(body);
   if (!isClaim && !isUnclaim) {
+    if (
+      action !== "created" ||
+      MAINTAINER_ROLES.has(comment.author_association) ||
+      !isAssignRequest(body)
+    ) {
+      return;
+    }
+
+    const params = { ...context.repo, issue_number: issue.number };
+    const { data: current } = await github.rest.issues.get(params);
+    if (current.state !== "open" || (current.assignees ?? []).length > 0) {
+      return;
+    }
+
+    const { data: comments } = await github.rest.issues.listComments({
+      ...params,
+      per_page: 100,
+    });
+    const alreadyNudged = comments.some(
+      (c) =>
+        c.user?.type === "Bot" &&
+        c.body?.includes(`@${author.login}`) &&
+        c.body?.includes("/claim")
+    );
+    if (alreadyNudged) {
+      return;
+    }
+
+    const contributingUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md`;
+    await github.rest.issues.createComment({
+      ...params,
+      body: [
+        `Hi @${author.login}! You can comment \`/claim\` (or \`/assign\`) right here on this issue and our bot will auto-assign it to you.`,
+        "",
+        `- Please read [CONTRIBUTING.md](${contributingUrl}) before starting.`,
+        `- You can hold up to ${MAX_OPEN_CLAIMS} in-progress issues at a time (maintainer-approved open PRs don't count against this limit).`,
+        `- If you enjoy Anvil, please consider **starring the repository** ⭐ and joining our [Anvil Discord](${DISCORD_URL})!`,
+      ].join("\n"),
+    });
     return;
   }
 
@@ -73,12 +174,21 @@ async function handleComment({ github, context, core }) {
   });
   const activeIssues = openAssigned.filter((i) => !i.pull_request);
   if (activeIssues.length >= MAX_OPEN_CLAIMS) {
-    const list = activeIssues.map((i) => `#${i.number}`).join(", ");
-    await github.rest.issues.createComment({
-      ...params,
-      body: `Hi @${author.login}, you already have ${activeIssues.length} open assigned issues (${list}). Please finish or \`/unclaim\` one before claiming another (limit: ${MAX_OPEN_CLAIMS}).`,
+    const approvedIssues = await getApprovedLinkedIssues({
+      github,
+      context,
+      authorLogin: author.login,
+      issueNumbers: new Set(activeIssues.map((i) => i.number)),
     });
-    return;
+    const inProgressIssues = activeIssues.filter((i) => !approvedIssues.has(i.number));
+    if (inProgressIssues.length >= MAX_OPEN_CLAIMS) {
+      const list = inProgressIssues.map((i) => `#${i.number}`).join(", ");
+      await github.rest.issues.createComment({
+        ...params,
+        body: `Hi @${author.login}, you already have ${inProgressIssues.length} open assigned issues (${list}). Please finish or \`/unclaim\` one before claiming another (limit: ${MAX_OPEN_CLAIMS}).`,
+      });
+      return;
+    }
   }
 
   const { data: updated } = await github.rest.issues.addAssignees({
@@ -111,9 +221,8 @@ async function unassignStaleClaims({ github, context, core }) {
   });
   const linkedIssues = new Set();
   for (const pr of openPrs) {
-    const text = `${pr.title ?? ""}\n${pr.body ?? ""}`;
-    for (const match of text.matchAll(/#(\d+)\b/g)) {
-      linkedIssues.add(Number(match[1]));
+    for (const issueNumber of extractLinkedIssueNumbers(pr)) {
+      linkedIssues.add(issueNumber);
     }
   }
 
@@ -167,6 +276,9 @@ async function unassignStaleClaims({ github, context, core }) {
 module.exports = {
   MAX_OPEN_CLAIMS,
   STALE_DAYS,
+  extractLinkedIssueNumbers,
+  isAssignRequest,
+  isMaintainerApproved,
   handleComment,
   unassignStaleClaims,
 };

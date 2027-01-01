@@ -1,4 +1,4 @@
-"""Example Anvil plugin — one grader and one alert channel.
+"""Example Anvil plugin — one grader and two alert channels.
 
 Nothing here imports from `anvil_worker`. That is the point of the contract: a
 plugin implements a duck-typed protocol (a `name`, and a `grade` or `send`
@@ -9,7 +9,8 @@ See `PLUGINS.md` at the repo root for the author guide.
 """
 
 from .channel import SlackChannel
+from .discord import DiscordChannel
 from .grader import WordCountBounds
 
-__all__ = ["WordCountBounds", "SlackChannel"]
+__all__ = ["WordCountBounds", "SlackChannel", "DiscordChannel"]
 __version__ = "0.1.0"

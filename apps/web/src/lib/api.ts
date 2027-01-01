@@ -5,6 +5,7 @@ import type {
   AlertRule,
   ApiKey,
   Dataset,
+  DatasetImportResult,
   DatasetItem,
   EvalResult,
   EvalRun,
@@ -171,6 +172,24 @@ export const addDatasetItems = (
     body: JSON.stringify({ items }),
   });
 
+export function importDatasetItems(
+  projectId: string,
+  datasetId: string,
+  file: File,
+  format: "csv" | "jsonl",
+  deduplicate: boolean,
+) {
+  const query = new URLSearchParams({ format, deduplicate: String(deduplicate) });
+  return request<DatasetImportResult>(
+    `/v1/projects/${projectId}/datasets/${datasetId}/items/import?${query}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": format === "csv" ? "text/csv" : "application/x-ndjson" },
+      body: file,
+    },
+  );
+}
+
 export const updateDatasetItem = (
   itemId: string,
   patch: { input?: unknown; expected_output?: unknown },
@@ -292,6 +311,18 @@ export const listAlertEvents = (projectId: string, activeOnly = false) =>
 
 export const getAlertWebhook = (projectId: string) =>
   request<{ alert_webhook_url: string | null }>(`/v1/projects/${projectId}/alert-webhook`);
+
+export type ChannelTestResult = {
+  delivered: boolean;
+  status_code: number | null;
+  error: string | null;
+  payload: Record<string, unknown>;
+};
+
+export const testAlertChannel = (projectId: string, channelId: string) =>
+  request<ChannelTestResult>(`/v1/projects/${projectId}/alert-channels/${channelId}/test`, {
+    method: "POST",
+  });
 
 export const setAlertWebhook = (projectId: string, url: string | null) =>
   request<{ alert_webhook_url: string | null }>(`/v1/projects/${projectId}/alert-webhook`, {

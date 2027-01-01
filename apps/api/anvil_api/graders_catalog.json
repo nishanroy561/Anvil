@@ -2,6 +2,19 @@
   "$comment": "Built-in grader catalog — the single source of truth for grader names, kinds, and config schemas (plan/evaluation.md §2). The worker implements these; the API serves this list to drive the UI's grader picker and to validate run configs, without importing worker code (ADR-0014). Vendored into both services by scripts/sync_schemas.py. Third-party graders discovered via the anvil.graders entry point are additive at runtime and are not listed here.",
   "graders": [
     {
+      "name": "json_schema",
+      "kind": "deterministic",
+      "description": "Scores 1 when the output matches a JSON Schema (Draft 2020-12). Use local references only.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "schema": { "type": "object", "title": "JSON Schema" }
+        },
+        "required": ["schema"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "valid_json",
       "kind": "deterministic",
       "description": "Scores 1 when the output parses as JSON. Optionally requires specific top-level keys.",

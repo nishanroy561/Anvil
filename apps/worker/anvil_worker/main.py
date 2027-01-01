@@ -14,6 +14,7 @@ from .announce import Announcer
 from .channels import load_channels
 from .config import get_settings
 from .eval_runner import EvalRunner
+from .eval_scheduler import EvalScheduler
 from .feedback_consumer import FeedbackConsumer
 from .graders import load_graders
 from .ingest_consumer import IngestConsumer, run_reaper
@@ -39,6 +40,7 @@ async def main() -> None:
     consumer = IngestConsumer(client)
     feedback = FeedbackConsumer(client)
     evals = EvalRunner(client)
+    scheduler = EvalScheduler(client)
     sampler = Sampler()
     alerter = Alerter()
     retention = Retention()
@@ -50,6 +52,7 @@ async def main() -> None:
         asyncio.create_task(run_reaper()),
         asyncio.create_task(feedback.run()),
         asyncio.create_task(evals.run()),
+        asyncio.create_task(scheduler.run()),
         asyncio.create_task(sampler.run()),
         asyncio.create_task(alerter.run()),
         asyncio.create_task(retention.run()),
@@ -60,6 +63,7 @@ async def main() -> None:
         consumer.stop()
         feedback.stop()
         evals.stop()
+        scheduler.stop()
         sampler.stop()
         alerter.stop()
         retention.stop()
