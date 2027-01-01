@@ -53,9 +53,9 @@ PASSED
 | `0` (`EXIT_OK`) | Thresholds met, no significant regression | The eval gate passed. |
 | `1` (`EXIT_GATE_FAILED`) | A `--min-score` threshold failed, or a grader significantly regressed | Review the prompt change and the per-grader output. |
 | `2` (`EXIT_RUN_INCOMPLETE`) | The run failed, was cancelled, or `--timeout` elapsed before it finished | Check the run and worker; this is not a quality verdict. |
-| `3` (`EXIT_USAGE`) | Invocation, config, credential, or API error | Read the CLI error output; check `eval.yaml`, credentials, and API availability. |
+| `3` (`EXIT_USAGE`) | Invocation, config, credential, or API error | Read the CLI error output; check `eval.yaml`, credentials, and API availability. A `403` means the key does not have `full` scope; a `401` means it is wrong, revoked or expired. |
 | `inconclusive` verdict | Fewer than 30 paired items (`n < 30`), or a confidence interval still includes zero | This verdict alone does not fail the regression gate. Add more paired data for a more conclusive comparison. |
-| Missing `ANVIL_API_KEY` secret | The CLI has no API key and exits with `3` (`EXIT_USAGE`) | Add the project-scoped `ANVIL_API_KEY` repository secret used by `workflow.yml`. Do not put provider keys here. |
+| Missing `ANVIL_API_KEY` secret | The CLI has no API key and exits with `3` (`EXIT_USAGE`) | Add the project-scoped, `full` scope `ANVIL_API_KEY` repository secret used by `workflow.yml`. Do not put provider keys here. |
 | Baseline run ID mismatch | `--baseline-run` refers to a run the API cannot compare; an API error exits with `3` (`EXIT_USAGE`) | Verify `vars.ANVIL_BASELINE_RUN` is set to the intended run ID and that the run is available to this project and dataset. |
 | API URL unavailable in Actions | The API cannot be reached; the CLI exits with `3` (`EXIT_USAGE`) | Check the `ANVIL_BASE_URL` secret used by `workflow.yml` and confirm the Actions runner can reach that URL. |
 
@@ -99,7 +99,10 @@ Three things *will* fail the gate that might look like passes:
 CI holds **`ANVIL_API_KEY`**, a project-scoped key
 ([ADR-0021](../../plan/adr/0021-eval-apis-accept-either-a-session-or-an-api-key.md)) —
 never a user's email and password. It reaches exactly one project, rotates
-independently, and revoking it locks nobody out of the dashboard.
+independently, and revoking it locks nobody out of the dashboard. The key needs
+**`full`** scope (the default), because the gate creates eval runs; `ingest` and
+`read` keys get a `403`. If you set an expiry date, replace the key before then or
+the gate fails with a `401`.
 
 **Provider keys (Anthropic / Google / Groq) do not go in CI.** They live on the
 Anvil worker, which is what actually calls the models. CI only ever talks to
