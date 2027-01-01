@@ -76,7 +76,9 @@ def _unpack(reply: Any) -> tuple[Any, int | None, int | None]:
     return reply, None, None
 
 
-async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) -> GradeResult:
+async def _single_judge(
+    grader: str, prompt: str, config: dict, context: GradeContext
+) -> GradeResult:
     """Run one judged call with retry; raises RuntimeError on unrecoverable failure."""
     model = _build_model(config, context.model_factory)
     model_name = config.get("model") or (default_provider() or (None, None))[1]
@@ -118,6 +120,93 @@ async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) 
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         model=model_name,
+    )
+
+
+def _parse_samples(config: dict) -> int:
+    raw = config.get("samples", 1)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise ValueError(f"samples must be a positive integer, got {raw!r}")
+    return raw
+
+
+def _sum_tokens(results: list[GradeResult], attr: str) -> int | None:
+    values = [getattr(r, attr) for r in results if getattr(r, attr) is not None]
+    return sum(values) if values else None
+
+
+async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) -> GradeResult:
+    """Run 1 or more judge calls and aggregate by majority vote when samples > 1."""
+    samples = _parse_samples(config)
+    if samples == 1:
+        return await _single_judge(grader, prompt, config, context)
+
+    outcomes = await asyncio.gather(
+        *(_single_judge(grader, prompt, config, context) for _ in range(samples)),
+        return_exceptions=True,
+    )
+
+    threshold = float(config.get("threshold", 0.7))
+    valid: list[GradeResult] = []
+    vote_details: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for idx, outcome in enumerate(outcomes, start=1):
+        if isinstance(outcome, BaseException):
+            err_msg = f"{type(outcome).__name__}: {outcome}"[:300]
+            errors.append(err_msg)
+            vote_details.append({"vote": idx, "error": err_msg})
+        else:
+            vote_passed = bool(outcome.detail.get("passed", outcome.score >= threshold))
+            valid.append(outcome)
+            vote_details.append(
+                {
+                    "vote": idx,
+                    "score": outcome.score,
+                    "passed": vote_passed,
+                    "reasoning": outcome.reasoning,
+                }
+            )
+
+    if not valid:
+        raise RuntimeError(f"all {samples} judge votes failed: {errors[0]}")
+    if len(errors) > len(valid):
+        raise RuntimeError(
+            f"majority of judge votes failed ({len(errors)}/{samples}): {errors[0]}"
+        )
+
+    pass_votes = sum(1 for r in valid if r.detail.get("passed", r.score >= threshold))
+    fail_votes = len(valid) - pass_votes
+    is_tie = pass_votes == fail_votes
+    passed = pass_votes > fail_votes
+
+    if is_tie:
+        score = sum(r.score for r in valid) / len(valid)
+        rep_reasoning = valid[0].reasoning or ""
+    else:
+        winning = [
+            r for r in valid if bool(r.detail.get("passed", r.score >= threshold)) == passed
+        ]
+        score = sum(r.score for r in winning) / len(winning)
+        rep_reasoning = winning[0].reasoning or ""
+
+    return GradeResult(
+        score=score,
+        detail={
+            "threshold": threshold,
+            "passed": passed,
+            "samples": samples,
+            "valid_votes": len(valid),
+            "errored_votes": len(errors),
+            "pass_votes": pass_votes,
+            "fail_votes": fail_votes,
+            "tie": is_tie,
+            "votes": vote_details,
+        },
+        reasoning=f"Majority vote ({pass_votes}/{len(valid)} passed): {rep_reasoning}",
+        tokens_in=_sum_tokens(valid, "tokens_in"),
+        tokens_out=_sum_tokens(valid, "tokens_out"),
+        model=valid[0].model,
     )
 
 

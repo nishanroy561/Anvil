@@ -373,3 +373,151 @@ def test_json_schema_bad_config_is_an_item_error_even_for_bad_output(config):
     result, error = asyncio.run(run_grader("json_schema", "not JSON", GradeContext(), config))
     assert result is None
     assert error.startswith("ValueError:") and "schema" in error
+
+
+# ---- multi-judge majority vote ---------------------------------------------
+
+
+class ScriptedJudge:
+    """Returns a sequence of verdicts or exceptions across consecutive ainvoke calls."""
+
+    def __init__(self, outcomes: list[dict | Exception]):
+        self._outcomes = list(outcomes)
+        self.calls = 0
+
+    async def ainvoke(self, prompt: str):
+        idx = self.calls
+        self.calls += 1
+        outcome = self._outcomes[idx]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def test_majority_vote_samples_1_preserves_existing_shape():
+    judge = FakeJudge(0.85, "good")
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 1})
+    assert judge.calls == 1
+    assert result.score == 0.85
+    assert result.detail == {"threshold": 0.7, "passed": True}
+
+
+def test_majority_vote_passes_when_majority_passes_and_sums_tokens():
+    class Raw:
+        def __init__(self, tin: int, tout: int):
+            self.usage_metadata = {"input_tokens": tin, "output_tokens": tout}
+
+    judge = ScriptedJudge(
+        [
+            {"raw": Raw(100, 20), "parsed": {"score": 0.9, "reasoning": "v1"}, "parsing_error": None},
+            {"raw": Raw(110, 25), "parsed": {"score": 0.2, "reasoning": "v2"}, "parsing_error": None},
+            {"raw": Raw(120, 30), "parsed": {"score": 0.8, "reasoning": "v3"}, "parsing_error": None},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 3, "threshold": 0.7})
+
+    assert judge.calls == 3
+    assert result.detail["passed"] is True
+    assert result.detail["samples"] == 3
+    assert result.detail["valid_votes"] == 3
+    assert result.detail["errored_votes"] == 0
+    assert result.detail["pass_votes"] == 2
+    assert result.detail["fail_votes"] == 1
+    assert result.detail["tie"] is False
+    assert result.score == pytest.approx(0.85)
+    assert len(result.detail["votes"]) == 3
+    assert result.tokens_in == 330
+    assert result.tokens_out == 75
+
+
+def test_majority_vote_fails_when_majority_fails():
+    judge = ScriptedJudge(
+        [
+            {"score": 0.9, "reasoning": "pass"},
+            {"score": 0.3, "reasoning": "fail 1"},
+            {"score": 0.4, "reasoning": "fail 2"},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "London", context, config={"samples": 3, "threshold": 0.7})
+
+    assert result.detail["passed"] is False
+    assert result.detail["pass_votes"] == 1
+    assert result.detail["fail_votes"] == 2
+    assert result.detail["tie"] is False
+    assert result.score == pytest.approx(0.35)
+
+
+def test_majority_vote_excludes_minority_error_honestly():
+    judge = ScriptedJudge(
+        [
+            {"score": 0.8, "reasoning": "pass 1"},
+            ValueError("bad request"),  # non-retryable
+            {"score": 0.9, "reasoning": "pass 2"},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 3})
+
+    assert result.detail["passed"] is True
+    assert result.detail["valid_votes"] == 2
+    assert result.detail["errored_votes"] == 1
+    assert result.detail["votes"][1]["error"].startswith("ValueError: bad request")
+
+
+def test_majority_vote_tie_fails_closed_and_records_tie():
+    judge = ScriptedJudge(
+        [
+            {"score": 0.9, "reasoning": "pass"},
+            ValueError("bad request"),
+            {"score": 0.3, "reasoning": "fail"},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 3})
+
+    assert result.detail["tie"] is True
+    assert result.detail["passed"] is False
+    assert result.detail["pass_votes"] == 1
+    assert result.detail["fail_votes"] == 1
+    assert result.score == pytest.approx(0.6)
+
+
+def test_majority_vote_fails_item_when_majority_of_votes_error():
+    judge = ScriptedJudge(
+        [
+            ValueError("err 1"),
+            {"score": 1.0, "reasoning": "pass"},
+            ValueError("err 2"),
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result, error = asyncio.run(
+        run_grader("accuracy", "Paris", context, {"samples": 3})
+    )
+
+    assert result is None
+    assert error is not None and "majority of judge votes failed (2/3)" in error
+
+
+def test_majority_vote_fails_item_when_all_votes_error():
+    judge = ScriptedJudge([ValueError("e1"), ValueError("e2"), ValueError("e3")])
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result, error = asyncio.run(
+        run_grader("accuracy", "Paris", context, {"samples": 3})
+    )
+
+    assert result is None
+    assert error is not None and "all 3 judge votes failed" in error
+
+
+@pytest.mark.parametrize("bad_samples", [0, -1, True, "3"])
+def test_majority_vote_rejects_invalid_samples_as_item_error(bad_samples):
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: FakeJudge())
+    result, error = asyncio.run(
+        run_grader("accuracy", "Paris", context, {"samples": bad_samples})
+    )
+    assert result is None
+    assert error is not None and "samples" in error

@@ -15,6 +15,12 @@ export const VERSION = "0.1.0";
 export { AnvilClient } from "./client.js";
 export type { ClientOptions, FeedbackInput, Stats } from "./client.js";
 export {
+  composeRedactors,
+  createKeyRedactor,
+  createPiiRedactor,
+} from "./redact.js";
+export type { PiiRedactorOptions } from "./redact.js";
+export {
   currentSpan,
   currentTrace,
   observe,

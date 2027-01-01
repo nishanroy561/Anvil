@@ -35,6 +35,7 @@ async def insert_trace(
     tokens_in: int | None = 100,
     tokens_out: int | None = 50,
     search_text: str | None = None,
+    session_id: str | None = None,
     metadata: str = '{"env": "prod"}',
     spans: int = 0,
 ) -> str:
@@ -45,10 +46,10 @@ async def insert_trace(
             text(
                 "INSERT INTO traces (id, project_id, name, status, model, started_at, "
                 "ended_at, latency_ms, total_cost_usd, total_tokens_in, total_tokens_out, "
-                "search_text, metadata, input, output) "
+                "search_text, session_id, metadata, input, output) "
                 "VALUES (:id, :project_id, :name, :status, :model, :started_at, "
                 ":ended_at, :latency_ms, :cost, :tokens_in, :tokens_out, :search_text, "
-                "CAST(:metadata AS jsonb), CAST(:input AS jsonb), CAST(:output AS jsonb))"
+                ":session_id, CAST(:metadata AS jsonb), CAST(:input AS jsonb), CAST(:output AS jsonb))"
             ),
             {
                 "id": trace_id,
@@ -63,6 +64,7 @@ async def insert_trace(
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "search_text": search_text if search_text is not None else name.lower(),
+                "session_id": session_id,
                 "metadata": metadata,
                 "input": '{"question": "hello"}',
                 "output": '{"answer": "hi"}',
@@ -469,3 +471,80 @@ async def test_export_enforces_session_read_rate_limit(tenant, monkeypatch):
     limited = await tenant.client.get(f"/v1/projects/{tenant.project_id}/traces/export")
     assert limited.status_code == 429
     assert limited.json()["error"]["code"] == "rate_limited"
+
+
+# ── session replay ──────────────────────────────────────────────────────
+
+
+async def test_session_replay_orders_turns_chronologically_and_aggregates(tenant):
+    t2 = await insert_trace(
+        tenant.project_id,
+        name="turn 2",
+        status="error",
+        session_id="sess-abc",
+        started_at=ago(minutes=2),
+        latency_ms=250,
+        cost=0.02,
+        tokens_in=200,
+        tokens_out=80,
+    )
+    t1 = await insert_trace(
+        tenant.project_id,
+        name="turn 1",
+        status="ok",
+        session_id="sess-abc",
+        started_at=ago(minutes=5),
+        latency_ms=100,
+        cost=0.01,
+        tokens_in=100,
+        tokens_out=40,
+    )
+    await insert_trace(
+        tenant.project_id,
+        name="other session",
+        session_id="sess-other",
+        started_at=ago(minutes=3),
+    )
+
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/sessions/sess-abc"
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["session_id"] == "sess-abc"
+    assert body["turn_count"] == 2
+    assert [t["id"] for t in body["turns"]] == [t1, t2]
+    assert body["turns"][0]["input"] == {"question": "hello"}
+    assert body["turns"][0]["output"] == {"answer": "hi"}
+    assert body["total_latency_ms"] == 350
+    assert body["total_cost_usd"] == 0.03
+    assert body["total_tokens_in"] == 300
+    assert body["total_tokens_out"] == 120
+    assert body["error_count"] == 1
+
+
+async def test_session_replay_empty_session_returns_zeroed_summary(tenant):
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/sessions/nonexistent"
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["turn_count"] == 0
+    assert body["turns"] == []
+    assert body["total_cost_usd"] == 0.0
+    assert body["total_latency_ms"] == 0
+
+
+async def test_session_replay_enforces_tenancy_and_auth(client, tenant_factory):
+    acme = await tenant_factory("Acme")
+    globex = await tenant_factory("Globex")
+    await insert_trace(acme.project_id, session_id="sess-secret")
+
+    unauth = await client.get(f"/v1/projects/{acme.project_id}/sessions/sess-secret")
+    assert unauth.status_code == 401
+
+    cross = await globex.client.get(
+        f"/v1/projects/{acme.project_id}/sessions/sess-secret"
+    )
+    assert cross.status_code == 404
+    assert cross.json()["error"]["code"] == "not_found"
