@@ -1,11 +1,11 @@
-"""Drift detection and attribution. Pure functions: no services, no keys, no network."""
+"""Drift detection, attribution, and session coherence. Pure functions: no services, no keys."""
 
 import itertools
 import math
 import random
 
 import pytest
-from anvil_worker.drift import classify_drift
+from anvil_worker.drift import classify_drift, compute_session_coherence
 
 
 def noisy(rng, mean, n, spread=8):
@@ -128,3 +128,107 @@ def test_a_shift_away_from_either_end_is_found(mean):
 def test_bad_input_is_refused(kwargs, message):
     with pytest.raises(ValueError, match=message):
         classify_drift(**{"live_scores": [0.5], "baseline_mean": 0.5, **kwargs})
+
+
+def _turn(inp, out=None, status="ok"):
+    return {"input": inp, "output": out, "status": status}
+
+
+def test_coherent_beats_context_loss_and_reask_loops_when_status_ok():
+    coherent = compute_session_coherence(
+        [
+            _turn("Where is order ORD-1234?", "Order ORD-1234 shipped via UPS."),
+            _turn("Update delivery for ord-1234.", "ord-1234 delivery updated."),
+            _turn("Keep ord-1234 delivery updated.", "Confirmed ord-1234."),
+        ]
+    )
+    context_loss = compute_session_coherence(
+        [
+            _turn("Where is order ORD-1234?", "Order ORD-1234 shipped via UPS."),
+            _turn("What is the weather in Tokyo?", "Tokyo is sunny."),
+            _turn("Reset database node pg-42.", "Node pg-42 reset."),
+        ]
+    )
+    reask_loop = compute_session_coherence(
+        [
+            _turn("Cancel invoice INV-900.", "Invoice INV-900 is active."),
+            _turn("No, I meant cancel invoice INV-900.", "Invoice INV-900 is active."),
+            _turn("Try again, cancel invoice INV-900.", "Invoice INV-900 is active."),
+        ]
+    )
+    assert coherent["coherence_score"] > 0.8 and coherent["reask_rate"] == 0.0
+    assert coherent["error_cascade_count"] == 0 and context_loss["communication_closure"] == 0.0
+    assert context_loss["coherence_score"] < coherent["coherence_score"]
+    assert reask_loop["reask_rate"] == 1.0
+    assert all(r["is_reask"] and r["is_correction"] for r in reask_loop["turns"][1:])
+    assert reask_loop["coherence_score"] < coherent["coherence_score"]
+
+
+def test_repeat_reask_and_error_cascades():
+    repeat = compute_session_coherence(
+        [
+            _turn("Reset password for acct-9", "General FAQ link."),
+            _turn("Please reset password for acct-9", "General FAQ link."),
+            _turn("Reset password for acct-9", "General FAQ link."),
+        ]
+    )
+    isolated = compute_session_coherence(
+        [
+            _turn("Step one", "Failed", "error"),
+            _turn("Step one retry", "Ok", "ok"),
+            _turn("Step two", "Failed", "error"),
+        ]
+    )
+    cascade = compute_session_coherence(
+        [
+            _turn("Step one", "Failed", "error"),
+            _turn("Step two", "Failed", "ERROR"),
+            _turn("Step three", "Failed", "timeout"),
+            _turn("Step four", "Recovered", "ok"),
+        ]
+    )
+    assert repeat["reask_rate"] == 1.0 and isolated["error_cascade_count"] == 0
+    assert cascade["error_cascade_count"] == 2
+    assert [t["error_streak"] for t in cascade["turns"]] == [1, 2, 3, 0]
+    assert cascade["coherence_score"] < isolated["coherence_score"]
+
+
+def test_mappings_case_folding_safe_defaults_and_no_pii():
+    nested = compute_session_coherence(
+        [
+            _turn({"query": "Check INV-42"}, {"messages": [{"content": "Invoice INV-42 open"}]}),
+            _turn({"content": "Close inv-42 invoice"}, {"response": "inv-42 closed"}),
+        ]
+    )
+    assert nested["turns"][1]["identifier_overlap"] == 1.0
+    assert nested["turns"][1]["transition_closure"] > 0.7
+    empty = compute_session_coherence([])
+    assert empty["coherence_score"] == 0.5 and empty["turn_count"] == 0 and empty["turns"] == []
+    assert empty["communication_closure"] is None
+    messy = compute_session_coherence([{}, _turn(None, None), "bad"])  # type: ignore[list-item]
+    assert 0.0 <= messy["coherence_score"] <= 1.0
+    assert all(t["transition_closure"] is None for t in messy["turns"])
+    pii = compute_session_coherence(
+        [
+            _turn("Email alice@example.com key ak_secret1234567890", "Sent to 555-0199"),
+            _turn("Confirm alice@example.com", "Done"),
+        ]
+    )
+    assert all(s not in str(pii) for s in ("alice@example.com", "ak_secret1234567890", "555-0199"))
+
+
+def test_consecutive_errors_lower_score_even_without_text():
+    turns = [_turn(None, status="error") for _ in range(3)]
+    report = compute_session_coherence(turns)
+    assert report["error_cascade_count"] == 2
+    assert report["communication_closure"] is None
+    assert report["coherence_score"] == 0.3
+
+
+def test_distinct_ticket_identifiers_break_continuity():
+    first = _turn("Where is my parcel?", "Ticket CASE-33")
+    same = compute_session_coherence([first, _turn("Ticket case-33")])
+    other = compute_session_coherence([first, _turn("Ticket CASE-75")])
+    assert same["coherence_score"] == 1.0
+    assert other["turns"][1]["identifier_overlap"] == 0.0
+    assert other["coherence_score"] < same["coherence_score"]
