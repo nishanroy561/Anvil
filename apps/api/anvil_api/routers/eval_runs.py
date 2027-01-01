@@ -361,15 +361,7 @@ async def get_eval_results(
     )
 
 
-@router.post("/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
-async def cancel_eval_run(
-    run_id: uuid.UUID,
-    caller: Caller = Depends(current_caller),
-    session: AsyncSession = Depends(get_session),
-):
-    """Cooperative cancellation: the runner checks status between items, so a
-    cancel lands within one item rather than mid-call."""
-    run = await owned_run(run_id, caller, session)
+async def cancel_run(run: EvalRun, session: AsyncSession) -> EvalRunOut:
     # Re-read under a row lock: without it, a cancel racing the worker's
     # completion could overwrite a finished run with "cancelled".
     await session.refresh(run, with_for_update=True)
@@ -386,6 +378,32 @@ async def cancel_eval_run(
     await session.commit()
     await session.refresh(run)
     return EvalRunOut.model_validate(run)
+
+
+@router.post("/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
+async def cancel_eval_run(
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Cooperative cancellation: the runner checks status between item batches,
+    so calls already in flight finish and their results are kept."""
+    return await cancel_run(await owned_run(run_id, caller, session), session)
+
+
+@router.post("/projects/{project_id}/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
+async def cancel_project_eval_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Project-scoped form of `POST /eval-runs/{run_id}/cancel`."""
+    project = await owned_project(project_id, caller, session)
+    run = await session.get(EvalRun, run_id)
+    if run is None or run.project_id != project.id:
+        raise NOT_FOUND
+    return await cancel_run(run, session)
 
 
 @router.post("/projects/{project_id}/eval-runs/{run_id}/retry-errors", response_model=EvalRunOut)
