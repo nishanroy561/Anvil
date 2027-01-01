@@ -136,7 +136,7 @@ function CompareView({ projectId }: { projectId: string }) {
       </section>
 
       <section className="grid gap-3 border-b border-line px-4 py-3 sm:grid-cols-2">
-        <div className="rounded-lg border border-line bg-iron-900 p-3">
+        <div className="rounded-md border border-line bg-white p-3">
           <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">Latency</p>
           <p className="mt-1 font-mono text-sm tabular-nums text-ink">
             {formatDuration(comparison.latency.a)} → {formatDuration(comparison.latency.b)}
@@ -145,7 +145,7 @@ function CompareView({ projectId }: { projectId: string }) {
             p95 {formatDuration(comparison.latency.p95_a)} → {formatDuration(comparison.latency.p95_b)}
           </p>
         </div>
-        <div className="rounded-lg border border-line bg-iron-900 p-3">
+        <div className="rounded-md border border-line bg-white p-3">
           <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">Cost</p>
           <p className="mt-1 font-mono text-sm tabular-nums text-ink">
             {formatCost(comparison.cost.a)} → {formatCost(comparison.cost.b)}

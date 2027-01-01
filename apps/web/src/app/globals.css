@@ -12,7 +12,7 @@
   }
 
   ::selection {
-    background: rgba(59, 118, 255, 0.18);
+    background: rgba(59, 118, 255, 0.14);
   }
 
   :focus-visible {
@@ -23,14 +23,14 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #d6d6d5 transparent;
+    scrollbar-color: #d1d5db transparent;
   }
   *::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   *::-webkit-scrollbar-thumb {
-    background: #d6d6d5;
+    background: #d1d5db;
     border-radius: 4px;
   }
   *::-webkit-scrollbar-track {
@@ -84,7 +84,7 @@
   }
 
   .field {
-    @apply h-8 rounded-md border border-line bg-iron-900 px-2.5 text-[13px] text-ink
+    @apply h-8 rounded-md border border-line bg-white px-2.5 text-[13px] text-ink
       placeholder:text-ink-faint transition-colors duration-150
       hover:border-line-strong focus:border-ember focus:outline-none;
   }
@@ -92,13 +92,13 @@
   .btn-ember {
     @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5
       whitespace-nowrap rounded-md bg-ink px-3.5 text-[13px] font-medium text-white
-      transition-colors duration-150 hover:bg-[#2b2b31]
+      transition-colors duration-150 hover:bg-[#1e252d]
       disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-ghost {
     @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5
-      whitespace-nowrap rounded-md border border-line-strong bg-iron-900 px-3 text-[13px]
-      text-ink-muted transition-colors duration-150 hover:border-[#c2c2c0] hover:text-ink;
+      whitespace-nowrap rounded-md border border-line bg-white px-3 text-[13px]
+      text-ink-muted transition-colors duration-150 hover:border-line-strong hover:bg-iron-850 hover:text-ink;
   }
 }

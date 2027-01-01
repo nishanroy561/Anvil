@@ -40,7 +40,7 @@ export function WebhookPanel({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   return (
-    <section className="rounded-lg border border-line bg-iron-900 p-4">
+    <section className="rounded-md border border-line bg-white p-4">
       <h2 className="font-display text-sm font-semibold tracking-tight">Webhook</h2>
       <p className="mt-1 text-2xs leading-relaxed text-ink-muted">
         Fired and resolved events are POSTed here as JSON. Leave it empty and alerts still

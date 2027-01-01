@@ -103,10 +103,10 @@ function ProjectSwitcher({ projectId, projects }: { projectId: string; projects:
         aria-expanded={open}
         className="flex w-full cursor-pointer items-center gap-2 rounded-md border border-line bg-iron-850 px-2.5 py-2 text-left transition-colors duration-150 hover:border-line-strong"
       >
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-ember/15 font-mono text-2xs font-semibold text-ember">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-ember/10 font-mono text-2xs font-semibold text-ember">
           {(current?.name ?? "?").slice(0, 1).toUpperCase()}
         </span>
-        <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
           {current?.name ?? "Select project"}
         </span>
         <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-ink-faint" fill="none" aria-hidden="true">
@@ -117,7 +117,7 @@ function ProjectSwitcher({ projectId, projects }: { projectId: string; projects:
       {open && (
         <ul
           role="listbox"
-          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-md border border-line bg-iron-850 py-1 shadow-panel"
+          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-md border border-line bg-white py-1 shadow-panel"
         >
           {projects.map((p) => (
             <li key={p.id} role="option" aria-selected={p.id === projectId}>
@@ -125,8 +125,8 @@ function ProjectSwitcher({ projectId, projects }: { projectId: string; projects:
                 type="button"
                 onClick={() => switchTo(p.id)}
                 className={clsx(
-                  "flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 hover:bg-iron-800",
-                  p.id === projectId ? "text-ink" : "text-ink-muted",
+                  "flex w-full cursor-pointer items-center gap-2 px-2.5 py-1.5 text-left text-[13px] transition-colors duration-150 hover:bg-iron-850",
+                  p.id === projectId ? "font-medium text-ink" : "text-ink-muted",
                 )}
               >
                 <span className="truncate">{p.name}</span>
@@ -177,8 +177,8 @@ export function Sidebar({ projectId }: { projectId: string }) {
                   className={clsx(
                     "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors duration-150",
                     active
-                      ? "bg-iron-800 text-ink"
-                      : "text-ink-muted hover:bg-iron-850 hover:text-ink",
+                      ? "bg-iron-850 font-medium text-ink"
+                      : "text-ink-muted hover:bg-iron-850/60 hover:text-ink",
                   )}
                 >
                   <span className={clsx(active ? "text-ember" : "text-ink-faint")}>

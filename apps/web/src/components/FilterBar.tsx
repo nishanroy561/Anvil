@@ -126,7 +126,7 @@ export function FilterBar({
         />
       </div>
 
-      <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
+      <div className="flex divide-x divide-line overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
         {RANGES.map((r) => (
           <button
             key={r}
@@ -136,8 +136,8 @@ export function FilterBar({
             className={clsx(
               "cursor-pointer px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
               draft.range === r
-                ? "bg-iron-800 text-ink"
-                : "bg-iron-900 text-ink-muted hover:text-ink",
+                ? "bg-iron-850 font-medium text-ink"
+                : "bg-white text-ink-muted hover:text-ink",
             )}
           >
             {r}
@@ -174,7 +174,7 @@ export function FilterBar({
       />
 
       <div
-        className="flex overflow-hidden rounded-md border border-line"
+        className="flex divide-x divide-line overflow-hidden rounded-md border border-line"
         role="group"
         aria-label="End-user feedback"
       >
@@ -190,7 +190,7 @@ export function FilterBar({
               title={o.title}
               className={clsx(
                 "flex cursor-pointer items-center gap-1 px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
-                active ? "bg-iron-800" : "bg-iron-900 hover:text-ink",
+                active ? "bg-iron-850 font-medium" : "bg-white hover:text-ink",
                 active ? o.activeClass : "text-ink-muted",
               )}
             >

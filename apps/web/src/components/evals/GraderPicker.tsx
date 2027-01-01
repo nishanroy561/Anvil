@@ -43,7 +43,7 @@ export function GraderPicker({
                 <div
                   key={grader.name}
                   className={clsx(
-                    "rounded-lg border p-3 transition-colors duration-150",
+                    "rounded-md border p-3 transition-colors duration-150",
                     unavailable
                       ? "border-line/60 bg-iron-900/50 opacity-60"
                       : active

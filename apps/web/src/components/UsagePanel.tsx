@@ -11,7 +11,7 @@ const ROW =
 
 function Headline({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <div className="flex-1 rounded-lg border border-line bg-iron-900 p-4">
+    <div className="flex-1 rounded-md border border-line bg-white p-4">
       <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">{label}</p>
       <p className="mt-1.5 font-mono text-2xl font-medium tabular-nums tracking-tight text-ink">
         {value}
@@ -55,7 +55,7 @@ export function UsagePanel() {
   if (error) return <ErrorNote message={error} onRetry={load} />;
   if (!usage) {
     return (
-      <div className="flex justify-center rounded-lg border border-line bg-iron-900 p-6">
+      <div className="flex justify-center rounded-md border border-line bg-white p-6">
         <Spinner />
       </div>
     );
@@ -78,7 +78,7 @@ export function UsagePanel() {
         />
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-line bg-iron-900">
+      <div className="overflow-hidden rounded-md border border-line bg-white">
         {months.length === 0 ? (
           <div className="p-4">
             <p className="text-[13px] text-ink-muted">

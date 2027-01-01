@@ -128,7 +128,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
 
         <section>
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Project</h2>
-          <div className="rounded-lg border border-line bg-iron-900 p-4">
+          <div className="rounded-md border border-line bg-white p-4">
             {project ? (
               <dl className="grid grid-cols-[80px_1fr] gap-y-1.5 text-[13px]">
                 <dt className="text-ink-muted">Name</dt>
@@ -149,7 +149,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
 
         <section>
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Quickstart</h2>
-          <div className="rounded-lg border border-line bg-iron-900 p-4">
+          <div className="rounded-md border border-line bg-white p-4">
             <div className="flex items-start gap-2">
               <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-2xs text-ink-muted">
                 <code>{ingestSnippet}</code>
@@ -163,7 +163,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">API keys</h2>
 
           {freshKey && (
-            <div className="mb-3 rounded-lg border border-ember/40 bg-ember/5 p-3">
+            <div className="mb-3 rounded-md border border-ember/40 bg-ember/5 p-3">
               <p className="text-[13px] text-ink">
                 Key created. Copy it now — it won&apos;t be shown again.
               </p>
@@ -174,7 +174,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-line bg-iron-900">
+          <div className="overflow-hidden rounded-md border border-line bg-white">
             {keys === null ? (
               <div className="flex justify-center p-6">
                 <Spinner />

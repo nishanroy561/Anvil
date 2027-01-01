@@ -183,7 +183,7 @@ function NewRunForm({ projectId }: { projectId: string }) {
         </div>
 
         {mode === "generate" && (
-          <div className="mt-3 flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-iron-900 p-3">
+          <div className="mt-3 flex min-w-0 flex-col gap-3 border border-line bg-white p-3">
             <div className="flex flex-wrap gap-4" role="radiogroup" aria-label="Prompt source">
               {(
                 [

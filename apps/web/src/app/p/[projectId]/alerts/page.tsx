@@ -70,7 +70,7 @@ export default function AlertsPage({ params }: { params: { projectId: string } }
 
         <WebhookPanel projectId={projectId} />
 
-        <section className="rounded-lg border border-line bg-iron-900 p-4">
+        <section className="rounded-md border border-line bg-white p-4">
           <h2 className="font-display text-sm font-semibold tracking-tight">Rules</h2>
           {rules === null ? (
             <div className="flex justify-center py-6">
@@ -119,7 +119,7 @@ export default function AlertsPage({ params }: { params: { projectId: string } }
           )}
         </section>
 
-        <section className="rounded-lg border border-line bg-iron-900">
+        <section className="rounded-md border border-line bg-white">
           <h2 className="px-4 pt-4 font-display text-sm font-semibold tracking-tight">History</h2>
           {events === null ? (
             <div className="flex justify-center py-6">

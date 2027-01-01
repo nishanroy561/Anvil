@@ -17,7 +17,7 @@ export function SummaryCards({ run }: { run: EvalRun }) {
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {graders.map(([name, g]) => (
-        <div key={name} className="rounded-lg border border-line bg-iron-900 p-3">
+        <div key={name} className="rounded-md border border-line bg-white p-3">
           <p className="truncate font-mono text-2xs uppercase tracking-wider text-ink-faint" title={name}>
             {name}
           </p>
@@ -42,7 +42,7 @@ export function SummaryCards({ run }: { run: EvalRun }) {
           )}
         </div>
       ))}
-      <div className="rounded-lg border border-line bg-iron-900 p-3">
+      <div className="rounded-md border border-line bg-white p-3">
         <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">Run</p>
         <p className="mt-1 font-mono text-xl font-medium tabular-nums text-ink">
           {formatCost(summary.total_cost_usd)}

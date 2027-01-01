@@ -49,12 +49,12 @@ function StatTile({
   return href ? (
     <Link
       href={href}
-      className="block rounded-lg border border-line bg-iron-900 p-4 transition-colors duration-150 hover:border-line-strong"
+      className="block rounded-md border border-line bg-white p-4 transition-colors duration-150 hover:border-line-strong hover:bg-iron-850/40"
     >
       {body}
     </Link>
   ) : (
-    <div className="rounded-lg border border-line bg-iron-900 p-4">{body}</div>
+    <div className="rounded-md border border-line bg-white p-4">{body}</div>
   );
 }
 
@@ -85,7 +85,7 @@ export default function OverviewPage({ params }: { params: { projectId: string }
     <div className="flex h-screen flex-col overflow-y-auto">
       <header className="flex items-center justify-between border-b border-line px-4 py-3">
         <h1 className="font-display text-base font-semibold tracking-tight">Overview</h1>
-        <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
+        <div className="flex divide-x divide-line overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
           {RANGES.map((r) => (
             <button
               key={r.key}
@@ -95,8 +95,8 @@ export default function OverviewPage({ params }: { params: { projectId: string }
               className={clsx(
                 "cursor-pointer px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
                 range.key === r.key
-                  ? "bg-iron-800 text-ink"
-                  : "bg-iron-900 text-ink-muted hover:text-ink",
+                  ? "bg-iron-850 font-medium text-ink"
+                  : "bg-white text-ink-muted hover:text-ink",
               )}
             >
               {r.key}

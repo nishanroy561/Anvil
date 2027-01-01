@@ -31,7 +31,7 @@ function InboxRow({
   return (
     <li
       className={clsx(
-        "rounded-lg border bg-iron-900 p-4 transition-colors duration-150",
+        "rounded-md border bg-white p-4 transition-colors duration-150",
         selected ? "border-ember/50 bg-ember/[0.04]" : "border-line hover:border-line-strong",
       )}
     >

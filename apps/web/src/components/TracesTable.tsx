@@ -49,7 +49,7 @@ export function TracesTable({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
       <div
-        className={`${GRID} h-8 border-b border-line font-mono text-2xs uppercase tracking-wider text-ink-faint`}
+        className={`${GRID} h-8 border-b border-line bg-iron-850/60 font-mono text-2xs uppercase tracking-wider text-ink-faint`}
       >
         <input
           type="checkbox"

@@ -13,19 +13,19 @@ const config: Config = {
     extend: {
       colors: {
         iron: {
-          950: "#F6F6F5", // page
-          900: "#FFFFFF", // surface
-          850: "#EFEFED", // raised surface / hover
-          800: "#E8E8E6", // active
+          950: "#FFFFFF", // page canvas
+          900: "#FFFFFF", // card / panel surface
+          850: "#F4F4F6", // subtle neutral well / pill / hover
+          800: "#EAEAEF", // active / selected
         },
         line: {
-          DEFAULT: "#E5E5E3",
-          strong: "#D6D6D5",
+          DEFAULT: "#E5E7EB",
+          strong: "#D1D5DB",
         },
         ink: {
-          DEFAULT: "#131316",
-          muted: "#545464",
-          faint: "#72727F", // 4.5:1 on white — timestamps and ticks stay AA
+          DEFAULT: "#0B1015",
+          muted: "#595D60",
+          faint: "#6E7378", // 4.5:1+ on white — timestamps and ticks stay AA
         },
         // Historically the orange brand accent; now the single blue UI accent.
         ember: {
@@ -61,8 +61,8 @@ const config: Config = {
         "2xs": ["0.6875rem", { lineHeight: "1rem" }], // 11px — labels, ticks
       },
       boxShadow: {
-        ember: "0 0 0 3px rgba(59, 118, 255, 0.18)",
-        panel: "0 1px 2px rgba(19, 19, 22, 0.05), 0 12px 32px rgba(19, 19, 22, 0.08)",
+        ember: "0 0 0 3px rgba(59, 118, 255, 0.16)",
+        panel: "0 1px 2px rgba(11, 16, 21, 0.04)",
       },
       animation: {
         "pulse-soft": "pulse-soft 2s cubic-bezier(0.4, 0, 0.6, 1) infinite",

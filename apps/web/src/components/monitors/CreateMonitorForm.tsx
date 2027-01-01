@@ -56,7 +56,7 @@ export function CreateMonitorForm({
           setBusy(false);
         }
       }}
-      className="rounded-lg border border-line bg-iron-900 p-4"
+      className="rounded-md border border-line bg-white p-4"
     >
       <div className="grid gap-3 md:grid-cols-3">
         <label className="flex flex-col gap-1">

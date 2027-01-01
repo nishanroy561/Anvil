@@ -58,7 +58,7 @@ export function Waterfall({
   return (
     <div className="min-w-0 flex-1 overflow-auto">
       <div className="w-full min-w-[520px] sm:min-w-0">
-        <div className="sticky top-0 z-10 flex border-b border-line bg-iron-950">
+        <div className="sticky top-0 z-10 flex border-b border-line bg-iron-850/80">
           <div className="w-[140px] shrink-0 border-r border-line px-3 py-1.5 font-mono text-2xs uppercase tracking-wider text-ink-faint sm:w-[220px]">
             {model.rows.length} spans
           </div>
@@ -82,7 +82,7 @@ export function Waterfall({
             ))}
           </div>
           <div
-            className="sticky right-0 z-[1] w-16 shrink-0 border-l border-line bg-iron-950 px-2 py-1.5 text-right font-mono text-2xs uppercase tracking-wider text-ink-muted"
+            className="sticky right-0 z-[1] w-16 shrink-0 border-l border-line bg-iron-850/80 px-2 py-1.5 text-right font-mono text-2xs uppercase tracking-wider text-ink-muted"
             title="Share of elapsed trace time; spans can overlap"
           >
             % trace

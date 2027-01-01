@@ -98,36 +98,38 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
         </div>
       ) : (
         <div className="flex-1 overflow-auto">
-          <div className="grid grid-cols-[minmax(200px,1fr)_90px_160px_70px] items-center gap-x-3 border-b border-line px-4 py-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
-            <span>Name</span>
-            <span className="text-right">Items</span>
-            <span className="text-right">Created</span>
-            <span />
-          </div>
-          {datasets.map((d) => (
-            <div
-              key={d.id}
-              className="grid grid-cols-[minmax(200px,1fr)_90px_160px_70px] items-center gap-x-3 border-b border-line/50 px-4 py-2.5 transition-colors duration-150 hover:bg-iron-850"
-            >
-              <Link
-                href={`/p/${projectId}/datasets/${d.id}`}
-                className="min-w-0 truncate text-[13px] text-ink hover:underline"
-              >
-                {d.name}
-              </Link>
-              <span className="text-right font-mono text-2xs text-ink">{d.item_count}</span>
-              <span className="text-right font-mono text-2xs text-ink-muted">
-                {formatDateTime(d.created_at)}
-              </span>
-              <button
-                type="button"
-                onClick={() => onDelete(d)}
-                className="cursor-pointer text-right font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-status-error"
-              >
-                delete
-              </button>
+          <div className="min-w-[520px]">
+            <div className="grid grid-cols-[minmax(200px,1fr)_90px_160px_70px] items-center gap-x-3 border-b border-line bg-iron-850/60 px-4 py-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
+              <span>Name</span>
+              <span className="text-right">Items</span>
+              <span className="text-right">Created</span>
+              <span />
             </div>
-          ))}
+            {datasets.map((d) => (
+              <div
+                key={d.id}
+                className="grid grid-cols-[minmax(200px,1fr)_90px_160px_70px] items-center gap-x-3 border-b border-line/50 px-4 py-2.5 transition-colors duration-150 hover:bg-iron-850"
+              >
+                <Link
+                  href={`/p/${projectId}/datasets/${d.id}`}
+                  className="min-w-0 truncate text-[13px] text-ink hover:underline"
+                >
+                  {d.name}
+                </Link>
+                <span className="text-right font-mono text-2xs tabular-nums text-ink">{d.item_count}</span>
+                <span className="text-right font-mono text-2xs tabular-nums text-ink-muted">
+                  {formatDateTime(d.created_at)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onDelete(d)}
+                  className="cursor-pointer text-right font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-status-error"
+                >
+                  delete
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

@@ -49,7 +49,7 @@ export function CompareAgainst({ projectId, run }: { projectId: string; run: Eva
         <div
           role="menu"
           aria-label="Runs over the same dataset"
-          className="absolute right-0 z-20 mt-1 max-h-72 w-72 overflow-y-auto rounded-lg border border-line bg-iron-950 p-1 shadow-lg"
+          className="absolute right-0 z-20 mt-1 max-h-72 w-72 overflow-y-auto rounded-md border border-line bg-white p-1 shadow-panel"
         >
           {candidates === null ? (
             <div className="flex justify-center p-3">

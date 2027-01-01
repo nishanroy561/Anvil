@@ -37,7 +37,7 @@ export function ModelUsagePanel({ projectId, since }: { projectId: string; since
   useEffect(load, [projectId, since]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <section className="min-w-0 overflow-hidden rounded-lg border border-line bg-iron-900">
+    <section className="min-w-0 overflow-hidden rounded-md border border-line bg-white">
       <div className="flex flex-wrap items-baseline gap-x-2 border-b border-line px-4 py-3">
         <h2 className="font-display text-[13px] font-semibold tracking-tight text-ink">
           Usage by model
@@ -59,7 +59,7 @@ export function ModelUsagePanel({ projectId, since }: { projectId: string; since
         </p>
       ) : (
         <>
-          <div className="hidden grid-cols-[minmax(0,1fr)_72px_96px_96px_96px] gap-x-3 border-b border-line px-4 py-2 sm:grid">
+          <div className="hidden grid-cols-[minmax(0,1fr)_72px_96px_96px_96px] gap-x-3 border-b border-line bg-iron-850/50 px-4 py-2 sm:grid">
             <span className={LABEL}>Model</span>
             <span className={`${LABEL} text-right`}>Traces</span>
             <span className={`${LABEL} text-right`}>Tokens in</span>
