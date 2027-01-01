@@ -86,6 +86,9 @@ async def _delete_org(conn, org_id: uuid.UUID) -> None:
             "(SELECT id FROM eval_runs WHERE project_id = ANY($1::uuid[]))",
             projects,
         )
+        await conn.execute(
+            "DELETE FROM eval_schedules WHERE project_id = ANY($1::uuid[])", projects
+        )
         await conn.execute("DELETE FROM eval_runs WHERE project_id = ANY($1::uuid[])", projects)
         await conn.execute(
             "DELETE FROM dataset_items WHERE dataset_id IN "
