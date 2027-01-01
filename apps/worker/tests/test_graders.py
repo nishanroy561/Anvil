@@ -838,6 +838,9 @@ def test_majority_vote_passes_when_majority_passes_and_sums_tokens():
     assert result.detail["tie"] is False
     assert result.score == pytest.approx(0.85)
     assert len(result.detail["votes"]) == 3
+    assert result.detail["sample_scores"] == [0.9, 0.2, 0.8]
+    assert result.detail["sample_std"] == pytest.approx(0.309, abs=0.001)
+    assert result.detail["agreement_rate"] == pytest.approx(2 / 3)
     assert result.tokens_in == 330
     assert result.tokens_out == 75
 
@@ -858,6 +861,7 @@ def test_majority_vote_fails_when_majority_fails():
     assert result.detail["fail_votes"] == 2
     assert result.detail["tie"] is False
     assert result.score == pytest.approx(0.35)
+    assert result.detail["agreement_rate"] == pytest.approx(2 / 3)
 
 
 def test_majority_vote_excludes_minority_error_honestly():
@@ -875,6 +879,9 @@ def test_majority_vote_excludes_minority_error_honestly():
     assert result.detail["valid_votes"] == 2
     assert result.detail["errored_votes"] == 1
     assert result.detail["votes"][1]["error"].startswith("ValueError: bad request")
+    assert result.detail["sample_scores"] == [0.8, 0.9]
+    assert result.detail["sample_std"] == pytest.approx(0.05)
+    assert result.detail["agreement_rate"] == 1.0
 
 
 def test_majority_vote_tie_fails_closed_and_records_tie():
