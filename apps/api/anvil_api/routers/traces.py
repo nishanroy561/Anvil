@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy import and_, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import current_user
@@ -20,11 +20,14 @@ from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import Feedback, Span, Trace, User
 from ..schemas.traces import (
+    MAX_TRACE_DELETE,
     FeedbackCounts,
     MetricsOverview,
     SessionReplay,
     SessionTurn,
     TimeBucket,
+    TraceDeleteRequest,
+    TraceDeleteResult,
     TraceDetail,
     TraceListPage,
     TraceSummary,
@@ -359,6 +362,39 @@ async def export_traces(
             "Content-Disposition": f'attachment; filename="traces-{project.id}.{format}"'
         },
     )
+
+
+@router.post("/projects/{project_id}/traces/delete", response_model=TraceDeleteResult)
+async def delete_traces(
+    project_id: uuid.UUID,
+    body: TraceDeleteRequest,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Permanently delete traces by id, or up to 500 of one user's traces.
+
+    Spans, feedback and monitor scores are deleted with them. Dataset items
+    made from a trace keep their own copy of its data (ADR-0025).
+    """
+    project = await owned_project(project_id, user, session)
+    if body.trace_ids is not None:
+        selector = Trace.id.in_(body.trace_ids)
+    else:
+        selector = Trace.user_ref == body.user_ref
+
+    # Lock in id order, as the ingest worker does, so the two can't deadlock.
+    rows = await session.execute(
+        select(Trace.id)
+        .where(Trace.project_id == project.id, selector)
+        .order_by(Trace.id)
+        .limit(MAX_TRACE_DELETE + 1)
+        .with_for_update()
+    )
+    found = list(rows.scalars())
+    batch = found[:MAX_TRACE_DELETE]
+    await session.execute(delete(Trace).where(Trace.id.in_(batch)))
+    await session.commit()
+    return TraceDeleteResult(deleted=len(batch), has_more=len(found) > len(batch))
 
 
 def _summary(trace: Trace, counts: FeedbackCounts | None = None) -> TraceSummary:
