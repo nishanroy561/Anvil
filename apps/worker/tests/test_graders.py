@@ -158,6 +158,62 @@ def test_not_contains_inverts():
     assert grade("not_contains", "an error", config={"value": "error"}).score == 0.0
 
 
+def test_not_contains_value_still_searches_structured_output():
+    result = grade("not_contains", {"answer": "yes"}, config={"value": '"answer"'})
+    assert result.score == 0.0
+    assert result.detail == {"needle": '"answer"', "regex": False, "found": True}
+
+
+def test_not_contains_substrings_reports_every_match():
+    config = {"substrings": ["as an AI", "I'm sorry", "system prompt"]}
+    assert grade("not_contains", "Your order has shipped.", config=config).score == 1.0
+
+    result = grade("not_contains", "I'M SORRY, as an ai I can't.", config=config)
+    assert result.score == 0.0
+    assert result.detail["matched_substrings"] == ["as an AI", "I'm sorry"]
+
+
+def test_not_contains_substrings_respects_case_sensitivity():
+    config = {"substrings": ["ACME"], "case_sensitive": True}
+    assert grade("not_contains", "acme", config=config).score == 1.0
+    assert grade("not_contains", "ACME", config=config).score == 0.0
+
+
+def test_not_contains_substrings_are_literal_text():
+    assert grade("not_contains", "abc", config={"substrings": ["a.c"], "regex": True}).score == 1.0
+
+
+def test_not_contains_checks_value_and_substrings_together():
+    config = {"value": r"sk-\d+", "regex": True, "substrings": ["secret"]}
+    assert grade("not_contains", "nothing here", config=config).score == 1.0
+    assert grade("not_contains", "key sk-123", config=config).score == 0.0
+    assert grade("not_contains", "a secret", config=config).score == 0.0
+
+
+def test_not_contains_ignores_an_empty_value_next_to_substrings():
+    config = {"value": "", "substrings": ["secret"]}
+    assert grade("not_contains", "all good", config=config).score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("output", "config", "expected_error"),
+    [
+        ("text", {}, "missing 'value' or 'substrings'"),
+        ("text", {"substrings": []}, "non-empty list"),
+        ("text", {"substrings": None}, "non-empty list"),
+        ("text", {"substrings": "secret"}, "non-empty list"),
+        ("text", {"substrings": ["ok", ""]}, "non-empty string"),
+        ("text", {"substrings": ["ok", 5]}, "non-empty string"),
+        ({"a": 1}, {"substrings": ["a"]}, "string output, got dict"),
+        (None, {"substrings": ["a"]}, "string output, got NoneType"),
+    ],
+)
+def test_not_contains_bad_input_is_an_item_level_error(output, config, expected_error):
+    result, error = asyncio.run(run_grader("not_contains", output, GradeContext(), config))
+    assert result is None
+    assert error is not None and expected_error in error
+
+
 def test_invalid_regex_becomes_a_grader_error_not_a_silent_zero():
     result, error = asyncio.run(
         run_grader("contains", "text", GradeContext(), {"value": "[unclosed", "regex": True})
