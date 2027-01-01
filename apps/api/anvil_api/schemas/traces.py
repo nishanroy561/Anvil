@@ -2,7 +2,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
+
+# Postgres checks every table that references a trace for each one deleted, so a
+# request stays small enough to finish quickly.
+MAX_TRACE_DELETE = 500
 
 
 class SpanOut(BaseModel):
@@ -66,6 +70,29 @@ class TraceDetail(TraceSummary):
     spans: list[SpanOut]
     # Untyped dict to avoid circular import with schemas/feedback.py.
     feedback_events: list[dict] = []
+
+
+class TraceDeleteRequest(BaseModel):
+    """Traces to delete. Unknown fields are rejected, so a filter this endpoint
+    doesn't support can't be ignored and delete more than the caller meant."""
+
+    trace_ids: list[uuid.UUID] | None = Field(
+        default=None, min_length=1, max_length=MAX_TRACE_DELETE
+    )
+    user_ref: str | None = Field(default=None, min_length=1, max_length=256)
+
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def _exactly_one_selector(self):
+        if (self.trace_ids is None) == (self.user_ref is None):
+            raise ValueError("set exactly one of trace_ids or user_ref")
+        return self
+
+
+class TraceDeleteResult(BaseModel):
+    deleted: int
+    has_more: bool  # the user has traces left; repeat the request
 
 
 class SessionTurn(TraceSummary):

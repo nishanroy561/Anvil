@@ -246,7 +246,7 @@ flowchart LR
 | [`scripts/`](scripts/) | End-to-end acceptance, load-test, and HTTP feature-sweep scripts |
 | [`infra/observability/`](infra/observability/) | Optional Prometheus, Grafana, Tempo, and OTel Collector configs |
 | [`docs/wiki/`](docs/wiki/index.md) | As-built architecture overview, engineering log, and refactor backlog |
-| [`plan/`](plan/) | Subsystem specs and [24 Architecture Decision Records](plan/adr/README.md) |
+| [`plan/`](plan/) | Subsystem specs and [25 Architecture Decision Records](plan/adr/README.md) |
 
 ---
 

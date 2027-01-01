@@ -41,7 +41,7 @@ flowchart LR
   - `auth.py` (signup, login, logout, `/auth/me`; signed `itsdangerous` session cookie + `bcrypt` password hash)
   - `projects.py` (projects + `ak_...` API key lifecycle)
   - `ingest.py` (`POST /v1/ingest` batch validation, normalization, rate-limiting, `XADD` to Redis)
-  - `traces.py` (keyset-paginated trace list, `pg_trgm` free-text search with 3-char minimum, trace detail + spans, overview metrics)
+  - `traces.py` (keyset-paginated trace list, `pg_trgm` free-text search with 3-char minimum, trace detail + spans, batched trace deletion, overview metrics)
   - `datasets.py` (datasets, trace promotion copying payloads per ADR-0018, item CRUD)
   - `eval_runs.py` (grader catalog from `graders_catalog.json` + Redis worker announcement & `announced_judges_available`, run creation/cancel/results, statistical comparison via `services/analysis.py`)
   - `eval_schedules.py` (recurring dataset eval runs: UTC cron or `interval_hours`, `enabled`, `next_run_at`; shares run validation with `eval_runs.py`)

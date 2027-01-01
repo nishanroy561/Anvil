@@ -219,7 +219,7 @@ sdks/typescript/  @anvil/sdk TypeScript client & tracer
 packages/shared/  Canonical JSON schemas (synced into API and worker via scripts/sync_schemas.py)
 examples/         demo-rag-app · ci-gate · plugin-example
 docs/wiki/        As-built architecture overview, engineering log, and refactor backlog
-plan/             Subsystem specs and 24 Architecture Decision Records (ADRs)
+plan/             Subsystem specs and 25 Architecture Decision Records (ADRs)
 scripts/          Acceptance, load-test, schema-sync, and HTTP feature-sweep scripts
 infra/            Prometheus / Grafana / Tempo / OTel Collector configs
 ```
