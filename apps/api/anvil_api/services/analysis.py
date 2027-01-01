@@ -35,6 +35,70 @@ ClusterBy = Literal["session_id", "cluster_id"]
 Verdict = str  # "improved" | "regressed" | "inconclusive"
 
 
+# Matched against the start of the model name once any provider path is dropped.
+_FAMILY_PREFIXES = (
+    ("gpt-", "openai"),
+    ("chatgpt-", "openai"),
+    ("o1", "openai"),
+    ("o3", "openai"),
+    ("o4", "openai"),
+    ("claude-", "anthropic"),
+    ("gemini-", "google"),
+    ("gemma", "google"),
+    ("llama", "meta"),
+    ("mistral", "mistral"),
+    ("mixtral", "mistral"),
+    ("qwen", "alibaba"),
+    ("deepseek", "deepseek"),
+)
+# Used when the name itself says nothing. A host such as `groq/` serves several
+# families, so it is not listed.
+_FAMILY_PROVIDERS = {"openai": "openai", "anthropic": "anthropic", "gemini": "google"}
+
+
+def model_family(model: str | None) -> str | None:
+    """Who made `model`, or `None` when the name does not say."""
+    if not isinstance(model, str) or not model.strip():
+        return None
+    parts = model.strip().lower().split("/")
+    for prefix, family in _FAMILY_PREFIXES:
+        if parts[-1].startswith(prefix):
+            return family
+    return _FAMILY_PROVIDERS.get(parts[0]) if len(parts) > 1 else None
+
+
+def self_enhancement_warnings(
+    target_config: dict | None, grader_config: dict | None, judge_names: set[str]
+) -> list[dict]:
+    """One warning for each judge from the same family as the model it grades.
+
+    Only models named in the run's config are compared: which model a judge
+    falls back to is decided by the worker's keys, which the API cannot see.
+    """
+    target = target_config or {}
+    if target.get("mode", "generate") != "generate":
+        return []
+    family = model_family(target.get("model"))
+    if family is None:
+        return []
+    warnings = []
+    for spec in (grader_config or {}).get("graders", []):
+        judge = (spec.get("config") or {}).get("model")
+        if spec.get("name") in judge_names and model_family(judge) == family:
+            warnings.append(
+                {
+                    "code": "self_enhancement_bias",
+                    "grader": spec["name"],
+                    "message": (
+                        f"Judge model {judge} is from the same family ({family}) as the "
+                        f"evaluated model {target['model']}. Judges tend to score their own "
+                        "family's output higher."
+                    ),
+                }
+            )
+    return warnings
+
+
 def _usable(entry: Any) -> bool:
     """A score that can take part in a pair.
 

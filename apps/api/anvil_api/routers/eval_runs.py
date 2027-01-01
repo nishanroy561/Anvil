@@ -39,11 +39,18 @@ from ..schemas.evaluation import (
     RunComparison,
     TargetConfig,
 )
-from ..services.analysis import ClusterBy, add_grader_cis, compare_runs, estimate_required_n
+from ..services.analysis import (
+    ClusterBy,
+    add_grader_cis,
+    compare_runs,
+    estimate_required_n,
+    self_enhancement_warnings,
+)
 from ..services.graders_catalog import (
     announced_judges_available,
     announced_plugins,
     builtin_graders,
+    builtin_judge_names,
     builtin_names,
     validate_grader_config,
 )
@@ -494,7 +501,14 @@ async def compare_eval_runs(
         rows_b,
         cluster_by=cluster_by,
     )
-    return RunComparison(**comparison)
+    warnings = [
+        {**warning, "run_id": run.id}
+        for run in (run_a, run_b)
+        for warning in self_enhancement_warnings(
+            run.target_config, run.grader_config, builtin_judge_names()
+        )
+    ]
+    return RunComparison(**comparison, warnings=warnings)
 
 
 @router.get("/eval-runs/{run_id}", response_model=EvalRunOut)
@@ -512,6 +526,11 @@ async def get_eval_run(
             .order_by(EvalResult.created_at, EvalResult.id)
         )
         out.summary = add_grader_cis(out.summary, list(rows))
+    warnings = self_enhancement_warnings(
+        out.target_config, out.grader_config, builtin_judge_names()
+    )
+    if warnings and out.summary is not None:
+        out.summary = {**out.summary, "warnings": warnings}
     return out
 
 

@@ -283,6 +283,13 @@ class CostComparison(BaseModel):
     mean_b: float | None
 
 
+class RunWarning(BaseModel):
+    code: str
+    grader: str
+    message: str
+    run_id: uuid.UUID
+
+
 class RunComparison(BaseModel):
     run_a: RunRef
     run_b: RunRef
@@ -291,6 +298,7 @@ class RunComparison(BaseModel):
     graders: list[GraderComparison]
     latency: LatencyComparison
     cost: CostComparison
+    warnings: list[RunWarning] = Field(default_factory=list)
 
 
 class PowerEstimateOut(BaseModel):
