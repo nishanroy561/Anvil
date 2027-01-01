@@ -24,7 +24,7 @@ This is the README's "job queue for long-running eval batches" challenge. Reuse 
 - **Item snapshot:** at run start, freeze the dataset's current item IDs into `eval_runs.item_ids`; the run iterates the snapshot so mid-run dataset edits can't shift the ground. Comparison (§below) depends on this.
 - **Provider rate limits:** target/judge calls retry on 429/overloaded with exponential backoff + jitter (cap ~60 s); after max retries the item records `error`, the run continues.
 - **Grader-error aggregation rule:** an item whose grader errored is **excluded from that grader's mean/pass-rate** (never scored 0); `summary` reports `errored_items` per grader so degraded coverage is visible.
-- Run APIs: list, get run + paginated results, `POST /v1/eval-runs/{id}/cancel`.
+- Run APIs: list, get run + paginated results, `POST /v1/eval-runs/{id}/cancel`, and `DELETE /v1/projects/{project_id}/eval-runs/{run_id}` for terminal runs. Deletion locks the run and removes its results in the same transaction; queued or running runs must be cancelled first.
 - UI: "New eval run" form (dataset → target: model + prompt textarea with `{{var}}` + params → graders with per-grader config); run detail with live progress (2 s poll), per-item results (input, output, scores, expandable judge reasoning), summary header.
 
 **Tests:** graders exhaustively; e2e run with mocked LLMs over a 10-item dataset (statuses/progress/results/summary correct); cancellation; one item erroring doesn't fail the run; killing the runner mid-run and restarting resumes from the snapshot without duplicating results; grader-errored item excluded from that grader's aggregate.

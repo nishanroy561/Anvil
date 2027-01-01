@@ -339,6 +339,92 @@ async def test_deleting_a_dataset_with_runs_is_refused(tenant):
     assert res.json()["error"]["code"] == "dataset_in_use"
 
 
+async def test_delete_completed_eval_run_cleans_results_but_keeps_dataset(tenant):
+    dataset = await make_dataset_with_items(tenant, n=1)
+    run = (await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))).json()
+    item = (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["items"][0]
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_runs SET status = 'completed' WHERE id = :id"),
+            {"id": run["id"]},
+        )
+        await conn.execute(
+            text("INSERT INTO eval_results (id, run_id, item_id) VALUES (:id, :run, :item)"),
+            {"id": uuid.uuid4(), "run": run["id"], "item": item["id"]},
+        )
+
+    deleted = await tenant.client.delete(
+        f"/v1/projects/{tenant.project_id}/eval-runs/{run['id']}"
+    )
+    assert deleted.status_code == 204, deleted.text
+    assert (
+        await tenant.client.get(f"/v1/eval-runs/{run['id']}")
+    ).status_code == 404
+    assert (
+        await tenant.client.get(f"/v1/eval-runs/{run['id']}/results")
+    ).status_code == 404
+    async with engine.begin() as conn:
+        result_count = await conn.scalar(
+            text("SELECT count(*) FROM eval_results WHERE run_id = :id"),
+            {"id": run["id"]},
+        )
+    assert result_count == 0
+    assert (await tenant.client.get(f"/v1/datasets/{dataset['id']}")).status_code == 200
+    assert (await tenant.client.get(f"/v1/datasets/{dataset['id']}")).json()["item_count"] == 1
+
+
+async def test_delete_queued_or_running_eval_run_returns_conflict(tenant):
+    dataset = await make_dataset_with_items(tenant, n=1)
+    for status in ("queued", "running"):
+        run = (await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))).json()
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE eval_runs SET status = :status WHERE id = :id"),
+                {"status": status, "id": run["id"]},
+            )
+
+        deleted = await tenant.client.delete(
+            f"/v1/projects/{tenant.project_id}/eval-runs/{run['id']}"
+        )
+        assert deleted.status_code == 409
+        assert deleted.json()["error"]["code"] == "run_active"
+        assert (await tenant.client.get(f"/v1/eval-runs/{run['id']}")).status_code == 200
+
+
+async def test_delete_eval_run_is_scoped_to_the_project_and_tenant(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    my_dataset = await make_dataset_with_items(mine, n=1)
+    their_dataset = await make_dataset_with_items(theirs, n=1)
+    my_run = (
+        await mine.client.post("/v1/eval-runs", json=run_body(my_dataset["id"]))
+    ).json()
+    their_run = (
+        await theirs.client.post("/v1/eval-runs", json=run_body(their_dataset["id"]))
+    ).json()
+
+    assert (
+        await mine.client.delete(
+            f"/v1/projects/{mine.project_id}/eval-runs/{their_run['id']}"
+        )
+    ).status_code == 404
+    assert (
+        await theirs.client.delete(
+            f"/v1/projects/{mine.project_id}/eval-runs/{my_run['id']}"
+        )
+    ).status_code == 404
+    assert (
+        await mine.client.delete(
+            f"/v1/projects/{mine.project_id}/eval-runs/{uuid.uuid4()}"
+        )
+    ).status_code == 404
+    assert (
+        await mine.client.delete(
+            f"/v1/projects/{uuid.uuid4()}/eval-runs/{my_run['id']}"
+        )
+    ).status_code == 404
+
+
 # ---- grader catalog ---------------------------------------------------------
 
 
