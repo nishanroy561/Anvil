@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 // This pure module has only type imports. Use the existing TypeScript compiler
 // so the dependency-free test also runs on Node 20, without a TS loader.
@@ -79,4 +81,81 @@ test("an in-progress trace uses elapsed time so far, but hides unfinished span s
   });
   assert.equal(model.elapsedMs, 2000);
   assert.deepEqual(shares(model), { completed: "25%", running: null });
+});
+
+const asModuleUrl = (source) => {
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+    },
+  });
+  return `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`;
+};
+
+const paletteUrl = asModuleUrl(readFileSync(
+  new URL("../src/components/spanColors.ts", import.meta.url), "utf8",
+));
+const { SPAN_COLORS } = await import(paletteUrl);
+const badgeSource = readFileSync(
+  new URL("../src/components/SpanTypeBadge.tsx", import.meta.url), "utf8",
+);
+const { outputText: badgeJs } = ts.transpileModule(badgeSource, {
+  compilerOptions: {
+    module: ts.ModuleKind.ESNext,
+    target: ts.ScriptTarget.ES2022,
+    jsx: ts.JsxEmit.ReactJSX,
+  },
+});
+const { SpanTypeBadge } = await import(
+  `data:text/javascript;base64,${Buffer.from(
+    badgeJs.replace("./spanColors", paletteUrl)
+      .replace("react/jsx-runtime", import.meta.resolve("react/jsx-runtime")),
+  ).toString("base64")}`
+);
+
+function luminance(hex) {
+  const channels = hex.slice(1).match(/../g).map((channel) => {
+    const srgb = parseInt(channel, 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+test("agent span colors are distinct and readable on dashboard surfaces", () => {
+  const types = ["agent", "handoff", "guardrail"];
+  const colors = types.map((type) => SPAN_COLORS[type]);
+  assert.equal(new Set(Object.values(SPAN_COLORS)).size, Object.keys(SPAN_COLORS).length);
+  for (const color of colors) {
+    for (const surface of ["#FFFFFF", "#F6F6F5", "#EFEFED", "#E8E8E6"]) {
+      assert.ok((luminance(surface) + 0.05) / (luminance(color) + 0.05) >= 4.5);
+    }
+  }
+});
+
+test("agent span badges have distinct icons and keep labels accessible in compact rows", () => {
+  const icons = [];
+  for (const type of ["agent", "handoff", "guardrail"]) {
+    const detail = renderToStaticMarkup(createElement(SpanTypeBadge, { type }));
+    const compact = renderToStaticMarkup(createElement(SpanTypeBadge, { type, compact: true }));
+    assert.ok(detail.includes(`>${type}</span>`));
+    assert.ok(detail.includes(SPAN_COLORS[type]));
+    assert.ok(compact.includes("sr-only sm:not-sr-only"));
+    assert.ok(compact.includes(`>${type}</span>`));
+    const icon = detail.match(/<svg[\s\S]*?<\/svg>/)?.[0];
+    assert.ok(icon?.includes('aria-hidden="true"'));
+    icons.push(icon);
+  }
+  assert.equal(new Set(icons).size, 3);
+});
+
+test("existing span types keep their compact markers and detail labels", () => {
+  for (const type of ["llm", "retrieval", "tool", "embedding", "chain", "custom"]) {
+    const detail = renderToStaticMarkup(createElement(SpanTypeBadge, { type }));
+    const compact = renderToStaticMarkup(createElement(SpanTypeBadge, { type, compact: true }));
+    assert.equal(detail, `<span>${type}</span>`);
+    assert.ok(compact.includes(SPAN_COLORS[type]));
+    assert.ok(!compact.includes("<svg"));
+  }
 });

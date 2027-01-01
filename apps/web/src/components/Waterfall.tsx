@@ -6,6 +6,7 @@ import { formatDuration } from "@/lib/format";
 import type { TraceDetail } from "@/lib/types";
 import { buildWaterfall, rulerTicks, spanDurationShare, type WaterfallRow } from "@/lib/waterfall";
 import { SPAN_COLORS } from "./spanColors";
+import { SpanTypeBadge } from "./SpanTypeBadge";
 
 const ROW_H = 28;
 
@@ -147,11 +148,7 @@ export function Waterfall({
                     onClick={() => onSelect(s.id)}
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                   >
-                    <span
-                      className="h-2 w-2 shrink-0 rounded-sm"
-                      style={{ background: color }}
-                      aria-hidden="true"
-                    />
+                    <SpanTypeBadge type={s.type} compact />
                     <span
                       className={clsx(
                         "truncate text-[13px]",
