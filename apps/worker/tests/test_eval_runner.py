@@ -465,3 +465,66 @@ def test_summary_counts_tautological_scores_without_excluding_them():
     assert acc["scored_items"] == 2
     assert acc["tautological_items"] == 1
     assert acc["mean"] == pytest.approx(0.75)
+
+
+async def _requeue(run_id: uuid.UUID) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE eval_runs SET status = 'queued' WHERE id = :id"), {"id": run_id})
+
+
+async def test_retrying_runs_only_the_item_whose_result_was_removed(project_factory, redis_client):
+    """What the retry endpoint does to a failed target call."""
+    project_id = await project_factory()
+    dataset_id, _ = await _make_dataset(project_id, n=5)
+    run_id = await _make_run(project_id, dataset_id)
+    await EvalRunner(redis_client, model_factory=lambda _m: FakeModel(fail_on="q3")).execute(run_id)
+    before = {r["item_id"]: r["id"] for r in await _results(run_id) if not r["error"]}
+
+    async with engine.begin() as conn:
+        await conn.execute(text("DELETE FROM eval_results WHERE error IS NOT NULL"))
+    await _requeue(run_id)
+    model = FakeModel()
+    await EvalRunner(redis_client, model_factory=lambda _m: model).execute(run_id)
+
+    assert model.calls == 1
+    after = {r["item_id"]: r["id"] for r in await _results(run_id)}
+    assert len(after) == 5
+    assert all(after[item] == result for item, result in before.items())
+    summary = (await _run_row(run_id))["summary"]
+    assert summary["failed_items"] == 0
+    assert summary["graders"]["exact_match"]["mean"] == 1.0
+
+
+async def test_retrying_a_failed_grader_keeps_the_output_and_other_scores(
+    project_factory, redis_client
+):
+    """What the retry endpoint does to a failed grader: its entry is removed."""
+    project_id = await project_factory()
+    dataset_id, _ = await _make_dataset(project_id, n=3)
+    graders = [
+        {"name": "exact_match", "config": {}},
+        {"name": "contains", "config": {"value": "answer"}},
+    ]
+    run_id = await _make_run(project_id, dataset_id, graders=graders)
+    await EvalRunner(redis_client, model_factory=lambda _m: FakeModel()).execute(run_id)
+
+    async with engine.begin() as conn:
+        # Marks the surviving score so a re-grade of it would show.
+        await conn.execute(
+            text(
+                "UPDATE eval_results SET scores = jsonb_set(scores, '{exact_match,score}', '0.25') "
+                "- 'contains'"
+            )
+        )
+    await _requeue(run_id)
+    model = FakeModel("something else")
+    await EvalRunner(redis_client, model_factory=lambda _m: model).execute(run_id)
+
+    assert model.calls == 0
+    for row in await _results(run_id):
+        assert row["scores"]["exact_match"]["score"] == 0.25
+        assert row["scores"]["contains"]["score"] == 1.0
+        assert row["output"] == {"value": "an answer"}
+    run = await _run_row(run_id)
+    assert run["status"] == "completed"
+    assert run["summary"]["graders"]["contains"]["scored_items"] == 3

@@ -1,7 +1,7 @@
 """Feedback wire shapes (plan/evaluation.md §7)."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -50,3 +50,16 @@ class FailureInboxItem(BaseModel):
 class FailureInboxPage(BaseModel):
     items: list[FailureInboxItem]
     total: int
+
+
+class FeedbackTrendDay(BaseModel):
+    date: date
+    positive: int
+    negative: int
+    total: int
+    # Share of positive votes, 0..1; null on a day with no feedback.
+    approval_rate: float | None
+
+
+class FeedbackTrend(BaseModel):
+    days: list[FeedbackTrendDay]

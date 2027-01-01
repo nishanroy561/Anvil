@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Text,
     Uuid,
@@ -36,11 +37,18 @@ class User(Base, PkUuidMixin, CreatedAtMixin):
 
 class Project(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "projects"
+    __table_args__ = (
+        CheckConstraint(
+            "retention_days IS NULL OR retention_days >= 1",
+            name="ck_projects_retention_days_gte_1",
+        ),
+    )
 
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("organizations.id"))
     name: Mapped[str] = mapped_column(String(256))
     slug: Mapped[str] = mapped_column(String(256))
     alert_webhook_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class ApiKey(Base, PkUuidMixin, CreatedAtMixin):

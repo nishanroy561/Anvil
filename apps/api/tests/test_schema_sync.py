@@ -68,3 +68,19 @@ def test_cost_under_config_validation():
     assert validate_grader_config("cost_under", {"max_usd": "0.05"}) is not None
     assert validate_grader_config("cost_under", {"max_usd": True}) is not None
     assert validate_grader_config("cost_under", {"max_usd": 0.05, "extra": 1}) is not None
+
+
+def test_not_contains_config_validation():
+    from anvil_api.services.graders_catalog import validate_grader_config
+
+    for config in (
+        {"value": "I'm sorry"},
+        {"value": r"sk-\d+", "regex": True, "case_sensitive": True},
+        {"substrings": ["I'm sorry", "as an AI"]},
+        {"value": "error", "substrings": ["secret"]},
+    ):
+        assert validate_grader_config("not_contains", config) is None, config
+
+    assert validate_grader_config("not_contains", {}) == "'value' or 'substrings' is required"
+    for config in ({"substrings": []}, {"substrings": [""]}, {"substrings": "secret"}):
+        assert validate_grader_config("not_contains", config) is not None, config

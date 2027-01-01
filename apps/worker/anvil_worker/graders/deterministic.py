@@ -229,11 +229,38 @@ class Contains:
         return GradeResult(1.0 if hit else 0.0, {**detail, "found": hit})
 
 
+def _find_substrings(output: Any, config: dict) -> list[str]:
+    substrings = config["substrings"]
+    if not isinstance(substrings, list) or not substrings:
+        raise ValueError("'substrings' must be a non-empty list of strings")
+    if not all(isinstance(s, str) and s for s in substrings):
+        raise ValueError("every item in 'substrings' must be a non-empty string")
+    if not isinstance(output, str):
+        raise ValueError(f"'substrings' needs a string output, got {type(output).__name__}")
+
+    if config.get("case_sensitive"):
+        return [s for s in substrings if s in output]
+    text = output.lower()
+    return [s for s in substrings if s.lower() in text]
+
+
 class NotContains:
     name = "not_contains"
 
     async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
-        hit, detail = _matches(_as_text(output), config)
+        if "substrings" not in config:
+            if "value" not in config:
+                raise ValueError("missing 'value' or 'substrings'")
+            hit, detail = _matches(_as_text(output), config)
+            return GradeResult(0.0 if hit else 1.0, {**detail, "found": hit})
+
+        matched = _find_substrings(output, config)
+        hit, detail = bool(matched), {"matched_substrings": matched}
+        # The eval form sends value="" once the field has been cleared.
+        if config.get("value"):
+            value_hit, value_detail = _matches(output, config)
+            hit = hit or value_hit
+            detail.update(value_detail)
         return GradeResult(0.0 if hit else 1.0, {**detail, "found": hit})
 
 

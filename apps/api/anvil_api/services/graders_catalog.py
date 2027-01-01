@@ -109,6 +109,8 @@ def validate_grader_config(name: str, config: dict | None) -> str | None:
     try:
         jsonschema.validate(config or {}, json.loads(raw))
     except jsonschema.ValidationError as exc:
+        if name == "not_contains" and exc.validator == "anyOf":
+            return "'value' or 'substrings' is required"
         where = ".".join(str(p) for p in exc.absolute_path)
         return f"{where}: {exc.message}" if where else exc.message
     if name == "json_schema":

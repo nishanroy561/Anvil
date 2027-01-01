@@ -179,7 +179,9 @@ async def project_factory():
     cross-tenant tests meaningful.
     """
 
-    async def _make(name: str = "Test Project") -> uuid.UUID:
+    async def _make(
+        name: str = "Test Project", retention_days: int | None = None
+    ) -> uuid.UUID:
         org_id, project_id = uuid.uuid4(), uuid.uuid4()
         async with engine.begin() as conn:
             await conn.execute(
@@ -191,10 +193,16 @@ async def project_factory():
             )
             await conn.execute(
                 text(
-                    "INSERT INTO projects (id, org_id, name, slug) "
-                    "VALUES (:id, :org_id, :name, :slug)"
+                    "INSERT INTO projects (id, org_id, name, slug, retention_days) "
+                    "VALUES (:id, :org_id, :name, :slug, :retention_days)"
                 ),
-                {"id": project_id, "org_id": org_id, "name": name, "slug": name.lower()},
+                {
+                    "id": project_id,
+                    "org_id": org_id,
+                    "name": name,
+                    "slug": name.lower(),
+                    "retention_days": retention_days,
+                },
             )
         return project_id
 
