@@ -1,7 +1,7 @@
 from .base import Base
 from .core import ApiKey, Organization, OrgUsage, Project, User
 from .evaluation import Dataset, DatasetItem, EvalResult, EvalRun, EvalSchedule
-from .monitoring import AlertEvent, AlertRule, MonitorConfig, MonitorScore
+from .monitoring import AlertDelivery, AlertEvent, AlertRule, MonitorConfig, MonitorScore
 from .tracing import Feedback, Span, Trace
 
 __all__ = [
@@ -9,5 +9,5 @@ __all__ = [
     "Organization", "User", "Project", "ApiKey", "OrgUsage",
     "Trace", "Span", "Feedback",
     "Dataset", "DatasetItem", "EvalRun", "EvalSchedule", "EvalResult",
-    "AlertRule", "AlertEvent", "MonitorConfig", "MonitorScore",
+    "AlertRule", "AlertEvent", "AlertDelivery", "MonitorConfig", "MonitorScore",
 ]

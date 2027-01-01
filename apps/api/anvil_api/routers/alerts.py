@@ -13,8 +13,9 @@ from ..auth import Caller, current_caller, current_full_access_caller
 from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import AlertEvent, AlertRule
+from ..models import AlertDelivery, AlertEvent, AlertRule
 from ..schemas.monitoring import (
+    AlertDeliveryOut,
     AlertEventOut,
     AlertRuleCreate,
     AlertRuleOut,
@@ -124,6 +125,33 @@ async def list_alert_events(
         )
         for event, rule_name, metric in rows
     ]
+
+
+@router.get(
+    "/projects/{project_id}/alert-events/{event_id}/deliveries",
+    response_model=list[AlertDeliveryOut],
+)
+async def list_alert_deliveries(
+    project_id: uuid.UUID,
+    event_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Delivery attempts for one alert, oldest first."""
+    project = await owned_project(project_id, caller, session)
+    found = await session.scalar(
+        select(AlertEvent.id)
+        .join(AlertRule, AlertRule.id == AlertEvent.rule_id)
+        .where(AlertEvent.id == event_id, AlertRule.project_id == project.id)
+    )
+    if found is None:
+        raise NOT_FOUND
+    rows = await session.execute(
+        select(AlertDelivery)
+        .where(AlertDelivery.event_id == event_id)
+        .order_by(AlertDelivery.attempted_at, AlertDelivery.attempt)
+    )
+    return [AlertDeliveryOut.model_validate(r) for r in rows.scalars()]
 
 
 @router.get("/projects/{project_id}/alert-events/count")
