@@ -12,12 +12,14 @@ Eval uses `ANVIL_API_KEY` (ADR-0021). Trace reads require an Anvil session.
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import math
 import os
 import sys
 import time
 from typing import Any
+from urllib.parse import quote
 
 DEFAULT_BASE_URL = "http://localhost:8000"
 POLL_INTERVAL_S = 3.0
@@ -333,6 +335,74 @@ def _eval_run_payload(
     }
 
 
+def _markdown_cell(value: Any) -> str:
+    """Keep grader names and failure messages inside Markdown cells."""
+    text = html.escape(" ".join(str(value).splitlines()))
+    return "".join("\\" + char if char in "\\|[]_*~`" else char for char in text)
+
+
+def print_markdown_results(
+    run: dict,
+    out,
+    *,
+    base_url: str,
+    web_url: str | None,
+    thresholds: dict[str, float],
+    passed: bool | None,
+    exit_code: int,
+    failures: list[str] | None = None,
+    comparison: dict | None = None,
+) -> None:
+    """Print a single GitHub-flavored summary without polling output."""
+    summary = run.get("summary") or {}
+    graders = summary.get("graders") or {}
+    run_id = quote(str(run["id"]), safe="")
+    if web_url and run.get("project_id"):
+        project_id = quote(str(run["project_id"]), safe="")
+        url = f"{web_url.rstrip('/')}/p/{project_id}/evals/{run_id}"
+        label = "View run"
+    else:
+        url = f"{base_url.rstrip('/')}/v1/eval-runs/{run_id}"
+        label = "Run API details"
+    link = f"[{label}]({quote(url, safe=':/%?=&#+@')})"
+    if passed is None:
+        verdict = "NOT GATED"
+    elif exit_code == EXIT_RUN_INCOMPLETE:
+        verdict = "INCOMPLETE"
+    else:
+        verdict = "PASSED" if passed else "FAILED"
+    latency = _fmt(summary.get("p95_latency_ms"), 2)
+    cost = _fmt(summary.get("total_cost_usd"), 6)
+    regressions = {
+        g["grader"]: g["verdict"] for g in (comparison or {}).get("graders", [])
+    }
+    print(f"## Anvil evaluation - {verdict}\n", file=out)
+    print("| Grader | Mean score | Gate | Run p95 (ms) | Run cost (USD) | Run |", file=out)
+    print("| --- | ---: | --- | ---: | ---: | --- |", file=out)
+    for name, grader in sorted(graders.items()):
+        status = "NOT GATED"
+        if passed is not None and exit_code != EXIT_RUN_INCOMPLETE:
+            if regressions.get(name) == "regressed" or (
+                name in thresholds and check_thresholds(run, {name: thresholds[name]}, out)
+            ):
+                status = "FAIL"
+            elif name in thresholds or regressions.get(name) == "improved":
+                status = "PASS"
+            elif regressions.get(name) == "inconclusive":
+                status = "INCONCLUSIVE"
+        mean = _fmt(grader.get("mean"))
+        print(
+            f"| {_markdown_cell(name)} | {mean} | {status} | {latency} | {cost} | {link} |",
+            file=out,
+        )
+    if not graders:
+        print(f"| No grader results | - | {verdict} | {latency} | {cost} | {link} |", file=out)
+    if failures:
+        print("\nGate details:", file=out)
+        for failure in failures:
+            print(f"- {_markdown_cell(failure)}", file=out)
+
+
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
     base_url, api_key = _resolve_api_config(args)
 
@@ -343,10 +413,21 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
     body = build_run_body(config, dataset_id, args.name)
     thresholds = parse_thresholds(args.min_score or [])
 
+    markdown = args.format == "markdown"
+    quiet = args.json or markdown
+
     api = Api(base_url, api_key)
     try:
         run = api.create_run(body)
-        if not args.json:
+
+        def emit_markdown(passed, exit_code, failures=None, comparison=None):
+            print_markdown_results(
+                run, out, base_url=base_url, web_url=args.web_url or os.getenv("ANVIL_WEB_URL"),
+                thresholds=thresholds, passed=passed, exit_code=exit_code,
+                failures=failures, comparison=comparison,
+            )
+
+        if not quiet:
             print(f"run {run['id']} created ({run['total']} items)", file=out)
         if not args.wait:
             if args.json:
@@ -354,12 +435,14 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
                     _eval_run_payload(run, wait=False, passed=None, exit_code=EXIT_OK),
                     out,
                 )
+            elif markdown:
+                emit_markdown(None, EXIT_OK)
             else:
                 print("not waiting (--wait not given); no gate applied", file=out)
             return EXIT_OK
 
         try:
-            run = wait_for(api, run["id"], args.timeout, out, quiet=args.json)
+            run = wait_for(api, run["id"], args.timeout, out, quiet=quiet)
         except TimeoutError as exc:
             if args.json:
                 _emit_json(
@@ -372,6 +455,8 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
                     ),
                     out,
                 )
+            elif markdown:
+                emit_markdown(False, EXIT_RUN_INCOMPLETE, [str(exc)])
             else:
                 print(f"\nFAIL: {exc}", file=out)
             return EXIT_RUN_INCOMPLETE
@@ -388,18 +473,20 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
                     ),
                     out,
                 )
+            elif markdown:
+                emit_markdown(False, EXIT_RUN_INCOMPLETE, [f"run {run['status']}"])
             else:
                 print(f"\nFAIL: run {run['status']}", file=out)
             return EXIT_RUN_INCOMPLETE
 
-        if not args.json:
+        if not quiet:
             print_results(run, out)
 
         failures = check_thresholds(run, thresholds, out)
         comparison = None
         if args.baseline_run:
             comparison = api.compare(args.baseline_run, run["id"])
-            failures += check_regressions(comparison, out, quiet=args.json)
+            failures += check_regressions(comparison, out, quiet=quiet)
 
         if failures:
             if args.json:
@@ -414,6 +501,8 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
                     ),
                     out,
                 )
+            elif markdown:
+                emit_markdown(False, EXIT_GATE_FAILED, failures, comparison)
             else:
                 print("\nFAILED:", file=out)
                 for f in failures:
@@ -431,6 +520,8 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
                 ),
                 out,
             )
+        elif markdown:
+            emit_markdown(True, EXIT_OK, comparison=comparison)
         else:
             print("\nPASSED", file=out)
         return EXIT_OK
@@ -663,7 +754,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="fail if any grader significantly regressed against this run",
     )
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds to wait")
-    run.add_argument("--json", action="store_true", help="output raw JSON")
+    output = run.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="output raw JSON")
+    output.add_argument(
+        "--format", choices=("text", "markdown"), default="text",
+        help="result format (default: text)",
+    )
+    run.add_argument("--web-url", help="dashboard URL for Markdown links (or $ANVIL_WEB_URL)")
     _add_connection_args(run)
     run.set_defaults(func=cmd_eval_run)
     traces = sub.add_parser("traces", help="trace commands").add_subparsers(
