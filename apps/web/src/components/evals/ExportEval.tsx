@@ -56,7 +56,7 @@ export function ExportEval({ run, graderNames }: { run: EvalRun; graderNames: st
     try {
       const [results, datasetItems] = await Promise.all([
         fetchAllPages((limit, offset) => getEvalResults(run.id, limit, offset)),
-        fetchAllPages((limit, offset) => listDatasetItems(run.dataset_id, limit, offset)),
+        fetchAllPages((limit, offset) => listDatasetItems(run.dataset_id, { limit, offset })),
       ]);
       const allGraders = collectGraderNames(graderNames, results);
       const rows = parseEvalExportRows(results, datasetItems, allGraders);
