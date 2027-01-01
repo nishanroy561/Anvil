@@ -1,22 +1,25 @@
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import current_user, generate_api_key
+from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND as _NOT_FOUND
 from ..deps import owned_project as _owned_project
-from ..models import ApiKey, Project, User
+from ..models import ApiKey, Project, Trace, User
 from ..schemas.projects import (
     ApiKeyCreate,
     ApiKeyCreated,
     ApiKeyOut,
     ProjectCreate,
     ProjectOut,
+    ProjectRetentionPreview,
+    ProjectUpdate,
 )
 
 router = APIRouter(prefix="/v1", tags=["projects"])
@@ -39,10 +42,61 @@ async def create_project(
     session: AsyncSession = Depends(get_session),
 ):
     slug = re.sub(r"[^a-z0-9]+", "-", body.name.lower()).strip("-") or "project"
-    project = Project(org_id=user.org_id, name=body.name, slug=slug)
+    project = Project(
+        org_id=user.org_id,
+        name=body.name,
+        slug=slug,
+        retention_days=body.retention_days,
+    )
     session.add(project)
     await session.commit()
     return project
+
+
+@router.patch("/projects/{project_id}", response_model=ProjectOut)
+async def update_project(
+    project_id: uuid.UUID,
+    body: ProjectUpdate,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await _owned_project(project_id, user, session)
+    if "retention_days" in body.model_fields_set:
+        project.retention_days = body.retention_days
+    await session.commit()
+    return project
+
+
+@router.get(
+    "/projects/{project_id}/retention-preview",
+    response_model=ProjectRetentionPreview,
+)
+async def preview_project_retention(
+    project_id: uuid.UUID,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await _owned_project(project_id, user, session)
+    retention_days = project.retention_days
+    if retention_days is None:
+        default_days = get_settings().retention_days
+        retention_days = default_days if default_days is not None and default_days >= 1 else None
+
+    traces_to_prune = 0
+    if retention_days is not None:
+        cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+        traces_to_prune = (
+            await session.execute(
+                select(func.count())
+                .select_from(Trace)
+                .where(Trace.project_id == project.id, Trace.started_at < cutoff)
+            )
+        ).scalar_one()
+
+    return ProjectRetentionPreview(
+        effective_retention_days=retention_days,
+        traces_to_prune=traces_to_prune,
+    )
 
 
 @router.post("/projects/{project_id}/api-keys", response_model=ApiKeyCreated, status_code=201)
