@@ -2,29 +2,17 @@
 
 import clsx from "clsx";
 import { useEffect, useState } from "react";
+import {
+  DEFAULT_FILTERS,
+  PRESETS,
+  RANGES,
+  STATUSES,
+  isPresetActive,
+  sameFilters,
+  togglePreset,
+  type Filters,
+} from "@/lib/traceFilters";
 import { ThumbIcon } from "./Feedback";
-
-export interface Filters {
-  q: string;
-  status: string;
-  name: string;
-  model: string;
-  feedback: string; // "" | "negative" | "positive" | "none"
-  range: string; // "1h" | "24h" | "7d" | "30d"
-  metadataKey: string;
-  metadataValue: string;
-}
-
-export const DEFAULT_FILTERS: Filters = {
-  q: "",
-  status: "",
-  name: "",
-  model: "",
-  feedback: "",
-  range: "24h",
-  metadataKey: "",
-  metadataValue: "",
-};
 
 export function rangeToSince(range: string): string | undefined {
   const hours: Record<string, number> = { "1h": 1, "24h": 24, "7d": 168, "30d": 720 };
@@ -32,9 +20,6 @@ export function rangeToSince(range: string): string | undefined {
   if (!h) return undefined;
   return new Date(Date.now() - h * 3_600_000).toISOString();
 }
-
-const RANGES = ["1h", "24h", "7d", "30d"];
-const STATUSES = ["", "ok", "error", "in_progress", "abandoned"];
 
 const FEEDBACK_OPTIONS = [
   {
@@ -74,7 +59,7 @@ export function FilterBar({
 
   useEffect(() => {
     const t = setTimeout(() => {
-      if (JSON.stringify(draft) !== JSON.stringify(value)) onChange(draft);
+      if (!sameFilters(draft, value)) onChange(draft);
     }, 400);
     return () => clearTimeout(t);
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -85,7 +70,42 @@ export function FilterBar({
   const searchTooShort = draft.q.trim().length > 0 && draft.q.trim().length < 3;
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Filter presets">
+        {PRESETS.map((p) => {
+          const active = isPresetActive(draft, p.patch);
+          return (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => commit(togglePreset(draft, p.patch))}
+              aria-pressed={active}
+              title={p.title}
+              className={clsx(
+                "cursor-pointer rounded-full border px-2.5 py-1 font-mono text-2xs transition-colors duration-150",
+                active
+                  ? "border-ember/40 bg-ember/10 text-ember"
+                  : "border-line text-ink-muted hover:text-ink",
+              )}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(DEFAULT_FILTERS);
+            onChange(DEFAULT_FILTERS);
+          }}
+          disabled={sameFilters(draft, DEFAULT_FILTERS)}
+          title="Reset every filter and the time range"
+          className="cursor-pointer px-1.5 py-1 text-2xs text-ink-muted transition-colors duration-150 hover:text-ink disabled:cursor-default disabled:opacity-40"
+        >
+          Reset
+        </button>
+      </div>
+
       <div className="relative">
         <svg
           viewBox="0 0 16 16"
@@ -221,14 +241,6 @@ export function FilterBar({
             aria-hidden="true"
           />
           live 10s
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onChange({ ...DEFAULT_FILTERS, range: draft.range })}
-          className="cursor-pointer text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
-        >
-          clear
         </button>
       </div>
     </div>

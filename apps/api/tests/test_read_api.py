@@ -169,6 +169,41 @@ async def test_time_range_filters_are_inclusive_of_the_window(tenant):
     assert [t["name"] for t in res.json()["items"]] == ["recent"]
 
 
+async def test_min_latency_filter_is_inclusive_and_skips_unfinished_traces(tenant):
+    await insert_trace(tenant.project_id, name="fast", latency_ms=1999)
+    await insert_trace(tenant.project_id, name="boundary", latency_ms=2000)
+    await insert_trace(tenant.project_id, name="slow", latency_ms=5000)
+    await insert_trace(tenant.project_id, name="running", status="in_progress", latency_ms=None)
+    base = f"/v1/projects/{tenant.project_id}/traces"
+
+    listed = await tenant.client.get(f"{base}?min_latency_ms=2000")
+    assert sorted(t["name"] for t in listed.json()["items"]) == ["boundary", "slow"]
+
+    exported = await tenant.client.get(f"{base}/export?min_latency_ms=2000")
+    names = [json.loads(line)["name"] for line in exported.text.splitlines()]
+    assert sorted(names) == ["boundary", "slow"]
+
+
+async def test_min_latency_filter_rejects_out_of_range_values(tenant):
+    base = f"/v1/projects/{tenant.project_id}/traces"
+    for path in (base, f"{base}/export"):
+        for value in ("-1", "2147483648", "slow"):
+            res = await tenant.client.get(f"{path}?min_latency_ms={value}")
+            assert res.status_code == 422
+            assert set(res.json()["error"]) >= {"code", "message"}
+
+
+async def test_min_latency_filter_keeps_other_tenants_hidden(tenant_factory):
+    acme = await tenant_factory("Acme")
+    globex = await tenant_factory("Globex")
+    await insert_trace(acme.project_id, latency_ms=5000)
+
+    res = await globex.client.get(
+        f"/v1/projects/{acme.project_id}/traces?min_latency_ms=2000"
+    )
+    assert res.status_code == 404
+
+
 async def test_cursor_pagination_walks_every_row_exactly_once(tenant):
     created = [
         await insert_trace(tenant.project_id, started_at=ago(minutes=i)) for i in range(1, 8)

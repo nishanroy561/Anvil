@@ -1,10 +1,18 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, listTraces, type TraceFilters } from "@/lib/api";
 import type { TraceSummary } from "@/lib/types";
-import { DEFAULT_FILTERS, FilterBar, rangeToSince, type Filters } from "@/components/FilterBar";
+import {
+  DEFAULT_FILTERS,
+  filtersFromSearch,
+  filtersToSearch,
+  sameFilters,
+  type Filters,
+} from "@/lib/traceFilters";
+import { FilterBar, rangeToSince } from "@/components/FilterBar";
 import { TracesTable } from "@/components/TracesTable";
 import { ExportTraces } from "@/components/ExportTraces";
 import { EmptyTraces } from "@/components/EmptyTraces";
@@ -19,6 +27,7 @@ function toApiFilters(f: Filters): TraceFilters {
     model: f.model.trim() || undefined,
     feedback: f.feedback || undefined,
     since: rangeToSince(f.range),
+    minLatencyMs: f.minLatencyMs ? Number(f.minLatencyMs) : undefined,
     metadataKey: f.metadataKey.trim() || undefined,
     metadataValue: f.metadataValue.trim() || undefined,
     limit: 50,
@@ -27,7 +36,9 @@ function toApiFilters(f: Filters): TraceFilters {
 
 export default function TracesPage({ params }: { params: { projectId: string } }) {
   const { projectId } = params;
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [filters, setFilters] = useState<Filters>(() => filtersFromSearch(searchParams.toString()));
   const [traces, setTraces] = useState<TraceSummary[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -36,6 +47,20 @@ export default function TracesPage({ params }: { params: { projectId: string } }
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Monotonic token: a stale response from an abandoned filter set must not land.
   const fetchSeq = useRef(0);
+
+  // Back/forward and in-app links change the URL without going through the bar.
+  // Read the address bar, not `searchParams`: after quick edits the hook can still
+  // be reporting an earlier URL, which would undo the newest filter.
+  useEffect(() => {
+    const next = filtersFromSearch(window.location.search);
+    setFilters((prev) => (sameFilters(prev, next) ? prev : next));
+  }, [searchParams]);
+
+  function applyFilters(next: Filters) {
+    setFilters(next);
+    const search = filtersToSearch(next, window.location.search);
+    window.history.pushState(null, "", search ? `${pathname}?${search}` : pathname);
+  }
 
   const fetchFirstPage = useCallback(
     async (f: Filters, quiet = false) => {
@@ -87,8 +112,7 @@ export default function TracesPage({ params }: { params: { projectId: string } }
     }
   }
 
-  const isFiltered =
-    JSON.stringify({ ...filters, range: "" }) !== JSON.stringify({ ...DEFAULT_FILTERS, range: "" });
+  const isFiltered = !sameFilters({ ...filters, range: DEFAULT_FILTERS.range }, DEFAULT_FILTERS);
 
   return (
     <div className="flex min-w-0 h-screen flex-col">
@@ -105,7 +129,7 @@ export default function TracesPage({ params }: { params: { projectId: string } }
         </div>
         <FilterBar
           value={filters}
-          onChange={setFilters}
+          onChange={applyFilters}
           autoRefresh={autoRefresh}
           onAutoRefresh={setAutoRefresh}
         />
@@ -157,7 +181,7 @@ export default function TracesPage({ params }: { params: { projectId: string } }
       ) : traces.length === 0 ? (
         <div className="flex flex-1 items-center justify-center">
           <p className="text-[13px] text-ink-muted">
-            Nothing matches these filters. Widen the time range or clear them.
+            Nothing matches these filters. Widen the time range or reset them.
           </p>
         </div>
       ) : (

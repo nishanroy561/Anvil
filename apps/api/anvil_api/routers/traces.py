@@ -36,6 +36,8 @@ from ..schemas.traces import (
 router = APIRouter(prefix="/v1", tags=["traces"])
 
 METADATA_PREFIX = "metadata."
+# `traces.latency_ms` is an int4; a larger bound would fail in the driver as a 500.
+MAX_LATENCY_MS = 2**31 - 1
 
 
 def _encode_cursor(started_at: datetime, trace_id: uuid.UUID) -> str:
@@ -149,6 +151,7 @@ def _build_trace_filters(
     feedback: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
+    min_latency_ms: int | None = None,
 ) -> list:
     filters = [Trace.project_id == project_id]
 
@@ -176,6 +179,8 @@ def _build_trace_filters(
 
     if until is not None:
         filters.append(Trace.started_at <= until)
+    if min_latency_ms is not None:
+        filters.append(Trace.latency_ms >= min_latency_ms)
     if status is not None:
         filters.append(Trace.status == status)
     if name is not None:
@@ -241,6 +246,12 @@ async def list_traces(
     ),
     since: datetime | None = None,
     until: datetime | None = None,
+    min_latency_ms: int | None = Query(
+        None,
+        ge=0,
+        le=MAX_LATENCY_MS,
+        description="Only traces that took at least this long; unfinished traces never match",
+    ),
     limit: int = Query(50, ge=1),
     cursor: str | None = None,
     user: User = Depends(current_user),
@@ -262,6 +273,7 @@ async def list_traces(
         feedback=feedback,
         since=since,
         until=until,
+        min_latency_ms=min_latency_ms,
     )
 
     if cursor is not None:
@@ -308,6 +320,12 @@ async def export_traces(
     ),
     since: datetime | None = None,
     until: datetime | None = None,
+    min_latency_ms: int | None = Query(
+        None,
+        ge=0,
+        le=MAX_LATENCY_MS,
+        description="Only traces that took at least this long; unfinished traces never match",
+    ),
     format: Literal["jsonl", "csv"] = Query(
         "jsonl",
         description="Export format: jsonl or csv",
@@ -329,6 +347,7 @@ async def export_traces(
         feedback=feedback,
         since=since,
         until=until,
+        min_latency_ms=min_latency_ms,
     )
 
     async def _stream_export():
