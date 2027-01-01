@@ -200,6 +200,20 @@ alert_events = Table(
     Column("notified", Boolean, nullable=False),
 )
 
+alert_deliveries = Table(
+    "alert_deliveries",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("event_id", Uuid, nullable=False),
+    Column("channel", String(64), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("ok", Boolean, nullable=False),
+    Column("status_code", Integer),
+    Column("error", String(256)),
+    Column("attempted_at", DateTime(timezone=True), nullable=False),
+)
+
 projects = Table(
     "projects",
     metadata,
