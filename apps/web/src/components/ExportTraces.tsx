@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ApiError, exportTraces, type TraceFilters } from "@/lib/api";
+import { Select } from "./ui";
 
 export function ExportTraces({ projectId, filters }: { projectId: string; filters: TraceFilters }) {
   const [format, setFormat] = useState<"jsonl" | "csv">("jsonl");
@@ -38,16 +39,17 @@ export function ExportTraces({ projectId, filters }: { projectId: string; filter
 
   return (
     <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2" aria-busy={loading}>
-      <select
+      <Select
         aria-label="Trace export format"
         value={format}
         disabled={loading}
-        onChange={(event) => setFormat(event.target.value as "jsonl" | "csv")}
-        className="field min-w-0 cursor-pointer disabled:opacity-50"
-      >
-        <option value="jsonl">JSONL</option>
-        <option value="csv">CSV</option>
-      </select>
+        onChange={(v) => setFormat(v as "jsonl" | "csv")}
+        options={[
+          { value: "jsonl", label: "JSONL" },
+          { value: "csv", label: "CSV" },
+        ]}
+        className="min-w-0"
+      />
       <button
         type="button"
         disabled={loading}

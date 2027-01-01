@@ -7,7 +7,7 @@ import { ApiError, createEvalRun, listDatasets, listGraders } from "@/lib/api";
 import type { Dataset, GraderInfo, PromptVersion } from "@/lib/types";
 import { GraderPicker, type GraderSelection } from "@/components/evals/GraderPicker";
 import { PromptPicker } from "@/components/evals/PromptPicker";
-import { ErrorNote, Spinner } from "@/components/ui";
+import { ErrorNote, Select, Spinner } from "@/components/ui";
 
 function NewRunForm({ projectId }: { projectId: string }) {
   const router = useRouter();
@@ -127,17 +127,16 @@ function NewRunForm({ projectId }: { projectId: string }) {
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-w-56 flex-1 flex-col gap-1">
             <span className="text-2xs font-medium text-ink-muted">Dataset to score</span>
-            <select
+            <Select
+              aria-label="Dataset to score"
               value={datasetId}
-              onChange={(e) => setDatasetId(e.target.value)}
-              className="field cursor-pointer"
-            >
-              {datasets.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name} ({d.item_count} items)
-                </option>
-              ))}
-            </select>
+              onChange={setDatasetId}
+              options={datasets.map((d) => ({
+                value: d.id,
+                label: `${d.name} (${d.item_count} items)`,
+              }))}
+              className="w-full"
+            />
           </label>
           <label className="flex min-w-56 flex-1 flex-col gap-1">
             <span className="text-2xs font-medium text-ink-muted">Run name</span>
@@ -158,7 +157,7 @@ function NewRunForm({ projectId }: { projectId: string }) {
         <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
           2 · Target
         </h2>
-        <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Target mode">
+        <div className="flex overflow-hidden border border-line" role="group" aria-label="Target mode">
           {(
             [
               ["rescore", "Re-score existing outputs", "Grade what each item already carries — no model calls"],
@@ -230,7 +229,7 @@ function NewRunForm({ projectId }: { projectId: string }) {
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   rows={4}
-                  className="rounded-md border border-line bg-iron-950 p-2 font-mono text-2xs leading-relaxed text-ink focus:border-ember focus:outline-none"
+                  className="border border-line bg-iron-950 p-2 font-mono text-2xs leading-relaxed text-ink focus:border-ember focus:outline-none"
                 />
               </label>
             )}

@@ -5,7 +5,7 @@ import { listApiKeys, listProjects } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { ApiKey, ApiKeyScope, Project } from "@/lib/types";
 import { UsagePanel } from "@/components/UsagePanel";
-import { CopyButton, ErrorNote, Spinner } from "@/components/ui";
+import { CopyButton, ErrorNote, Select, Spinner } from "@/components/ui";
 
 const SCOPES: { value: ApiKeyScope; label: string }[] = [
   { value: "full", label: "Full access" },
@@ -224,17 +224,13 @@ export default function SettingsPage({ params }: { params: { projectId: string }
             />
             <label className="flex min-w-48 flex-1 flex-col gap-1">
               <span className="font-mono text-2xs text-ink-faint">Scope</span>
-              <select
+              <Select
+                aria-label="Scope"
                 value={newKeyScope}
-                onChange={(e) => setNewKeyScope(e.target.value as ApiKeyScope)}
-                className="field w-full cursor-pointer"
-              >
-                {SCOPES.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setNewKeyScope(v as ApiKeyScope)}
+                options={SCOPES}
+                className="w-full"
+              />
             </label>
             <label className="flex min-w-48 flex-1 flex-col gap-1">
               <span className="font-mono text-2xs text-ink-faint">Expires (optional)</span>

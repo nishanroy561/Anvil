@@ -16,7 +16,7 @@ import type { Prompt, PromptVersion, PromptVersionSummary } from "@/lib/types";
 import { usePromptVersion } from "@/lib/usePromptVersion";
 import { PromptFields } from "@/components/prompts/PromptFields";
 import { PromptVersionDiff, PromptVersionView } from "@/components/prompts/PromptVersionView";
-import { ErrorNote, Spinner } from "@/components/ui";
+import { ErrorNote, Select, Spinner } from "@/components/ui";
 
 function Loading({ failed }: { failed: boolean }) {
   return failed ? <ErrorNote message="Couldn't load this version. Try again." /> : <Spinner />;
@@ -41,17 +41,16 @@ function VersionSelect({
   return (
     <label className="flex items-center gap-2 text-[13px] text-ink-muted">
       {label}
-      <select
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="field cursor-pointer font-mono"
-      >
-        {Array.from({ length: latest }, (_, i) => latest - i).map((n) => (
-          <option key={n} value={n}>
-            v{n}
-          </option>
-        ))}
-      </select>
+      <Select
+        aria-label={label}
+        value={String(value)}
+        onChange={(v) => onChange(Number(v))}
+        options={Array.from({ length: latest }, (_, i) => {
+          const n = latest - i;
+          return { value: String(n), label: `v${n}` };
+        })}
+        className="font-mono"
+      />
     </label>
   );
 }

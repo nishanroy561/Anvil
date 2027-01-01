@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { createAlertRule } from "@/lib/api";
 import type { AlertComparison, AlertMetric } from "@/lib/types";
-import { Spinner } from "@/components/ui";
+import { Select, Spinner } from "@/components/ui";
 
 export const METRICS: { value: AlertMetric; label: string; unit: string; hint: string }[] = [
   {
@@ -79,7 +79,7 @@ export function CreateRuleForm({
           setBusy(false);
         }
       }}
-      className="rounded-md border border-line bg-white p-4"
+      className="border border-line bg-white p-4"
     >
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
         <label className="flex flex-col gap-1 xl:col-span-2">
@@ -89,40 +89,32 @@ export function CreateRuleForm({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="error rate spike"
-            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink placeholder:text-ink-faint focus:border-ember focus:outline-none"
+            className="field"
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
             Metric
           </span>
-          <select
+          <Select
+            aria-label="Metric"
             value={metric}
-            onChange={(e) => setMetric(e.target.value as AlertMetric)}
-            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink focus:border-ember focus:outline-none"
-          >
-            {METRICS.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setMetric(v as AlertMetric)}
+            options={METRICS.map((m) => ({ value: m.value, label: m.label }))}
+            className="w-full"
+          />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
             Condition
           </span>
-          <select
+          <Select
+            aria-label="Condition"
             value={comparison}
-            onChange={(e) => setComparison(e.target.value as AlertComparison)}
-            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink focus:border-ember focus:outline-none"
-          >
-            {COMPARISONS.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setComparison(v as AlertComparison)}
+            options={COMPARISONS}
+            className="w-full"
+          />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
@@ -134,7 +126,7 @@ export function CreateRuleForm({
             step="any"
             value={threshold}
             onChange={(e) => setThreshold(e.target.value)}
-            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 font-mono text-[13px] text-ink focus:border-ember focus:outline-none"
+            className="field font-mono"
           />
         </label>
       </div>

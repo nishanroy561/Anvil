@@ -82,7 +82,7 @@ export function Waterfall({
             ))}
           </div>
           <div
-            className="sticky right-0 z-[1] w-16 shrink-0 border-l border-line bg-iron-850 px-2 py-1.5 text-right font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted"
+            className="sticky right-0 z-[1] w-[72px] shrink-0 whitespace-nowrap border-l border-line bg-iron-850 px-2 py-1.5 text-right font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted"
             title="Share of elapsed trace time; spans can overlap"
           >
             % trace
@@ -217,7 +217,7 @@ export function Waterfall({
                   aria-hidden="true"
                   title={share === null ? "Share unavailable" : `${share} of elapsed trace time`}
                   className={clsx(
-                    "sticky right-0 z-[1] flex w-16 shrink-0 items-center justify-end border-l border-line/60 px-2 font-mono text-2xs tabular-nums",
+                    "sticky right-0 z-[1] flex w-[72px] shrink-0 items-center justify-end border-l border-line/60 px-2 font-mono text-2xs tabular-nums",
                     isSelected ? "bg-[#EEF4FF]" : "bg-iron-950 group-hover:bg-iron-850",
                     isHot ? "font-medium text-ember-bright" : "text-ink-muted",
                   )}

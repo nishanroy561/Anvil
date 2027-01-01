@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import type { GraderInfo } from "@/lib/types";
+import { Select } from "@/components/ui";
 
 export type GraderSelection = Record<string, Record<string, unknown>>;
 
@@ -147,17 +148,13 @@ function ConfigForm({
           return (
             <label key={key} className="flex flex-col gap-1">
               {label}
-              <select
+              <Select
+                aria-label={key}
                 value={String(value ?? prop.default ?? prop.enum[0])}
-                onChange={(e) => onSet(grader.name, key, e.target.value)}
-                className="field h-7 cursor-pointer text-2xs"
-              >
-                {prop.enum.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => onSet(grader.name, key, v)}
+                options={prop.enum.map((option) => ({ value: option, label: option }))}
+                className="h-7 w-full text-2xs"
+              />
             </label>
           );
         }

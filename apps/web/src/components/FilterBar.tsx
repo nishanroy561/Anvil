@@ -13,6 +13,7 @@ import {
   type Filters,
 } from "@/lib/traceFilters";
 import { ThumbIcon } from "./Feedback";
+import { Select } from "./ui";
 
 export function rangeToSince(range: string): string | undefined {
   const hours: Record<string, number> = { "1h": 1, "24h": 24, "7d": 168, "30d": 720 };
@@ -70,7 +71,7 @@ export function FilterBar({
   const searchTooShort = draft.q.trim().length > 0 && draft.q.trim().length < 3;
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Filter presets">
         {PRESETS.map((p) => {
           const active = isPresetActive(draft, p.patch);
@@ -121,7 +122,7 @@ export function FilterBar({
           onChange={(e) => set({ q: e.target.value })}
           placeholder="Search input/output…"
           aria-label="Free-text search"
-          className={clsx("field w-52 pl-8", searchTooShort && "border-status-error/60")}
+          className={clsx("field w-44 pl-8", searchTooShort && "border-status-error/60")}
           title={searchTooShort ? "Search needs at least 3 characters" : undefined}
         />
       </div>
@@ -145,32 +146,29 @@ export function FilterBar({
         ))}
       </div>
 
-      <select
+      <Select
         value={draft.status}
-        onChange={(e) => commit({ status: e.target.value })}
+        onChange={(v) => commit({ status: v })}
         aria-label="Status filter"
-        className="field cursor-pointer pr-7"
-      >
-        {STATUSES.map((s) => (
-          <option key={s} value={s}>
-            {s === "" ? "any status" : s.replace("_", " ")}
-          </option>
-        ))}
-      </select>
+        options={STATUSES.map((s) => ({
+          value: s,
+          label: s === "" ? "any status" : s.replace("_", " "),
+        }))}
+      />
 
       <input
         value={draft.name}
         onChange={(e) => set({ name: e.target.value })}
         placeholder="name"
         aria-label="Trace name filter"
-        className="field w-28"
+        className="field w-24"
       />
       <input
         value={draft.model}
         onChange={(e) => set({ model: e.target.value })}
         placeholder="model"
         aria-label="Model filter"
-        className="field w-36"
+        className="field w-28"
       />
 
       <div
@@ -208,7 +206,7 @@ export function FilterBar({
           onChange={(e) => set({ metadataKey: e.target.value })}
           placeholder="meta key"
           aria-label="Metadata key"
-          className="h-8 w-24 bg-transparent px-2.5 text-[13px] placeholder:text-ink-faint focus:outline-none"
+          className="h-8 w-20 bg-transparent px-2 text-[13px] placeholder:text-ink-faint focus:outline-none"
         />
         <span className="font-mono text-2xs text-ink-faint">=</span>
         <input
@@ -216,17 +214,17 @@ export function FilterBar({
           onChange={(e) => set({ metadataValue: e.target.value })}
           placeholder="value"
           aria-label="Metadata value"
-          className="h-8 w-24 bg-transparent px-2.5 text-[13px] placeholder:text-ink-faint focus:outline-none"
+          className="h-8 w-20 bg-transparent px-2 text-[13px] placeholder:text-ink-faint focus:outline-none"
         />
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={() => onAutoRefresh(!autoRefresh)}
           aria-pressed={autoRefresh}
           className={clsx(
-            "flex cursor-pointer items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-150",
+            "flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-150",
             autoRefresh
               ? "border-ember/35 bg-[#EEF4FF] font-medium text-ember"
               : "border-line bg-white text-ink-muted hover:border-line-strong hover:text-ink",
