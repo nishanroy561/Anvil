@@ -4,6 +4,7 @@ Trace instrumentation for LLM apps. Spec: [`plan/sdk.md`](../../plan/sdk.md).
 
 ```bash
 pip install anvil-sdk           # + [langchain] for the callback handler
+# pip install "anvil-sdk[gemini]" for Google Gemini instrumentation
 ```
 
 ```python
@@ -27,6 +28,18 @@ from anvil_sdk.langchain import AnvilCallbackHandler
 chain.invoke(question, config={"callbacks": [AnvilCallbackHandler()]})
 ```
 
+Google Gemini apps can wrap the `google-genai` client:
+
+```python
+from google import genai
+from anvil_sdk.gemini import wrap_gemini
+
+client = wrap_gemini(genai.Client())
+response = client.models.generate_content(model="gemini-2.5-flash", contents="Hi!")
+```
+
+The helper records model, prompt, output text, and token usage for
+`generate_content` calls, including calls through `client.aio`.
 ## OpenAI Python client
 
 `openai` is an optional dependency — install it separately (`pip install openai`)
