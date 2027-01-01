@@ -17,7 +17,8 @@ export function middleware(request: NextRequest) {
   if (!hasSession && !isLanding && !isAuthPage) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
-    url.search = pathname === "/home" ? "" : `?next=${encodeURIComponent(pathname)}`;
+    url.search =
+      pathname === "/home" ? "" : `?next=${encodeURIComponent(pathname + request.nextUrl.search)}`;
     return NextResponse.redirect(url);
   }
 

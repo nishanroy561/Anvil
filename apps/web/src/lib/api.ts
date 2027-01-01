@@ -122,6 +122,7 @@ export interface TraceFilters {
   feedback?: string;
   since?: string;
   until?: string;
+  minLatencyMs?: number;
   metadataKey?: string;
   metadataValue?: string;
   cursor?: string;
@@ -137,6 +138,7 @@ function traceQueryString(f: TraceFilters): string {
   if (f.feedback) params.set("feedback", f.feedback);
   if (f.since) params.set("since", f.since);
   if (f.until) params.set("until", f.until);
+  if (f.minLatencyMs) params.set("min_latency_ms", String(f.minLatencyMs));
   if (f.metadataKey && f.metadataValue) params.set(`metadata.${f.metadataKey}`, f.metadataValue);
   if (f.cursor) params.set("cursor", f.cursor);
   if (f.limit) params.set("limit", String(f.limit));
