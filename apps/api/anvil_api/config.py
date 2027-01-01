@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     search_default_days: int = 7
     search_max_days: int = 30
     traces_page_size_max: int = 200
+    traces_export_max_rows: int = 5_000
 
     max_eval_items: int = 500
     max_concurrent_runs: int = 3
@@ -47,6 +48,7 @@ class Settings(BaseSettings):
     retention_days: int | None = None
 
     admin_api_key: str = ""
+    allow_private_webhooks: bool = False
 
     @property
     def cookie_secure(self) -> bool:

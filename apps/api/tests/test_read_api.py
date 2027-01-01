@@ -5,6 +5,9 @@ suite is about query correctness, tenant scoping, and the search fences. The
 pipeline's own round trip is covered in the worker suite.
 """
 
+import csv
+import io
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -32,6 +35,7 @@ async def insert_trace(
     tokens_in: int | None = 100,
     tokens_out: int | None = 50,
     search_text: str | None = None,
+    session_id: str | None = None,
     metadata: str = '{"env": "prod"}',
     spans: int = 0,
 ) -> str:
@@ -42,10 +46,10 @@ async def insert_trace(
             text(
                 "INSERT INTO traces (id, project_id, name, status, model, started_at, "
                 "ended_at, latency_ms, total_cost_usd, total_tokens_in, total_tokens_out, "
-                "search_text, metadata, input, output) "
+                "search_text, session_id, metadata, input, output) "
                 "VALUES (:id, :project_id, :name, :status, :model, :started_at, "
                 ":ended_at, :latency_ms, :cost, :tokens_in, :tokens_out, :search_text, "
-                "CAST(:metadata AS jsonb), CAST(:input AS jsonb), CAST(:output AS jsonb))"
+                ":session_id, CAST(:metadata AS jsonb), CAST(:input AS jsonb), CAST(:output AS jsonb))"
             ),
             {
                 "id": trace_id,
@@ -60,6 +64,7 @@ async def insert_trace(
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "search_text": search_text if search_text is not None else name.lower(),
+                "session_id": session_id,
                 "metadata": metadata,
                 "input": '{"question": "hello"}',
                 "output": '{"answer": "hi"}',
@@ -319,3 +324,227 @@ async def test_overview_rejects_an_unknown_interval(tenant):
         f"/v1/projects/{tenant.project_id}/metrics/overview?interval=week"
     )
     assert res.status_code == 422
+
+
+# ── trace export ────────────────────────────────────────────────────────
+
+async def test_export_jsonl_returns_filtered_traces_newest_first(tenant):
+    old_id = await insert_trace(
+        tenant.project_id,
+        name="checkout",
+        status="error",
+        model="gpt-4o",
+        started_at=ago(hours=2),
+        metadata='{"tier": "pro"}',
+    )
+    new_id = await insert_trace(
+        tenant.project_id,
+        name="checkout",
+        status="error",
+        model="gpt-4o",
+        started_at=ago(minutes=1),
+        metadata='{"tier": "pro"}',
+    )
+    await insert_trace(
+        tenant.project_id,
+        name="checkout",
+        status="ok",
+        model="gpt-4o",
+        metadata='{"tier": "pro"}',
+    )
+    await insert_trace(
+        tenant.project_id,
+        name="checkout",
+        status="error",
+        model="claude-sonnet-5",
+        metadata='{"tier": "free"}',
+    )
+
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/traces/export",
+        params={"status": "error", "model": "gpt-4o", "metadata.tier": "pro", "format": "jsonl"},
+    )
+
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("application/x-ndjson")
+    assert f'filename="traces-{tenant.project_id}.jsonl"' in res.headers["content-disposition"]
+
+    lines = [json.loads(line) for line in res.text.splitlines() if line]
+    assert [row["id"] for row in lines] == [new_id, old_id]
+    assert all(row["status"] == "error" and row["model"] == "gpt-4o" for row in lines)
+    assert lines[0]["metadata"] == {"tier": "pro"}
+    assert lines[0]["feedback"] == {"negative": 0, "positive": 0}
+
+
+async def test_export_csv_includes_headers_and_escapes_special_characters(tenant):
+    trace_id = await insert_trace(
+        tenant.project_id,
+        name='quote, "comma"\nand newline',
+        status="error",
+        model="gpt-4o",
+        metadata='{"note": "a, b", "tag": "x"}',
+    )
+
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/traces/export?format=csv"
+    )
+
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/csv")
+    assert f'filename="traces-{tenant.project_id}.csv"' in res.headers["content-disposition"]
+
+    rows = list(csv.reader(io.StringIO(res.text)))
+    assert len(rows) == 2
+    header, row = rows
+    assert header[:4] == ["id", "project_id", "name", "status"]
+    assert header[-2:] == ["feedback_negative", "feedback_positive"]
+    by_col = dict(zip(header, row, strict=True))
+    assert by_col["id"] == trace_id
+    assert by_col["name"] == 'quote, "comma"\nand newline'
+    assert json.loads(by_col["metadata"]) == {"note": "a, b", "tag": "x"}
+
+
+async def test_export_empty_results(tenant):
+    jsonl_res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/traces/export?format=jsonl"
+    )
+    assert jsonl_res.status_code == 200
+    assert jsonl_res.text == ""
+
+    csv_res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/traces/export?format=csv"
+    )
+    assert csv_res.status_code == 200
+    rows = list(csv.reader(io.StringIO(csv_res.text)))
+    assert len(rows) == 1
+    assert rows[0][0] == "id"
+
+
+async def test_export_enforces_row_cap(tenant, monkeypatch):
+    from anvil_api.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "traces_export_max_rows", 3, raising=False)
+    created = [
+        await insert_trace(tenant.project_id, started_at=ago(minutes=i)) for i in range(1, 6)
+    ]
+
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/traces/export?format=jsonl"
+    )
+    assert res.status_code == 200
+    lines = [json.loads(line) for line in res.text.splitlines() if line]
+    assert [row["id"] for row in lines] == created[:3]
+
+
+async def test_export_rejects_invalid_format_with_error_envelope(tenant):
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/traces/export?format=xml"
+    )
+    assert res.status_code == 422
+    body = res.json()
+    assert set(body) == {"error"}
+    assert body["error"]["code"] == "invalid_request"
+    assert isinstance(body["error"]["message"], str) and body["error"]["message"]
+
+
+async def test_export_enforces_tenancy_and_auth(client, tenant_factory):
+    acme = await tenant_factory("Acme")
+    globex = await tenant_factory("Globex")
+    await insert_trace(acme.project_id, name="acme secret")
+
+    unauth = await client.get(f"/v1/projects/{acme.project_id}/traces/export")
+    assert unauth.status_code == 401
+
+    cross = await globex.client.get(f"/v1/projects/{acme.project_id}/traces/export")
+    assert cross.status_code == 404
+    assert cross.json()["error"]["code"] == "not_found"
+
+
+async def test_export_enforces_session_read_rate_limit(tenant, monkeypatch):
+    from anvil_api.config import get_settings
+
+    # Fixture setup already issued 1 GET (/v1/projects), so limit=2 allows 1 more read.
+    monkeypatch.setattr(get_settings(), "session_read_limit_pm", 2, raising=False)
+    first = await tenant.client.get(f"/v1/projects/{tenant.project_id}/traces/export")
+    assert first.status_code == 200
+
+    limited = await tenant.client.get(f"/v1/projects/{tenant.project_id}/traces/export")
+    assert limited.status_code == 429
+    assert limited.json()["error"]["code"] == "rate_limited"
+
+
+# ── session replay ──────────────────────────────────────────────────────
+
+
+async def test_session_replay_orders_turns_chronologically_and_aggregates(tenant):
+    t2 = await insert_trace(
+        tenant.project_id,
+        name="turn 2",
+        status="error",
+        session_id="sess-abc",
+        started_at=ago(minutes=2),
+        latency_ms=250,
+        cost=0.02,
+        tokens_in=200,
+        tokens_out=80,
+    )
+    t1 = await insert_trace(
+        tenant.project_id,
+        name="turn 1",
+        status="ok",
+        session_id="sess-abc",
+        started_at=ago(minutes=5),
+        latency_ms=100,
+        cost=0.01,
+        tokens_in=100,
+        tokens_out=40,
+    )
+    await insert_trace(
+        tenant.project_id,
+        name="other session",
+        session_id="sess-other",
+        started_at=ago(minutes=3),
+    )
+
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/sessions/sess-abc"
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["session_id"] == "sess-abc"
+    assert body["turn_count"] == 2
+    assert [t["id"] for t in body["turns"]] == [t1, t2]
+    assert body["turns"][0]["input"] == {"question": "hello"}
+    assert body["turns"][0]["output"] == {"answer": "hi"}
+    assert body["total_latency_ms"] == 350
+    assert body["total_cost_usd"] == 0.03
+    assert body["total_tokens_in"] == 300
+    assert body["total_tokens_out"] == 120
+    assert body["error_count"] == 1
+
+
+async def test_session_replay_empty_session_returns_zeroed_summary(tenant):
+    res = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/sessions/nonexistent"
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["turn_count"] == 0
+    assert body["turns"] == []
+    assert body["total_cost_usd"] == 0.0
+    assert body["total_latency_ms"] == 0
+
+
+async def test_session_replay_enforces_tenancy_and_auth(client, tenant_factory):
+    acme = await tenant_factory("Acme")
+    globex = await tenant_factory("Globex")
+    await insert_trace(acme.project_id, session_id="sess-secret")
+
+    unauth = await client.get(f"/v1/projects/{acme.project_id}/sessions/sess-secret")
+    assert unauth.status_code == 401
+
+    cross = await globex.client.get(
+        f"/v1/projects/{acme.project_id}/sessions/sess-secret"
+    )
+    assert cross.status_code == 404
+    assert cross.json()["error"]["code"] == "not_found"

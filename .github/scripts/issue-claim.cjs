@@ -6,6 +6,12 @@ const CLAIM_CMD = /^\s*\/(?:claim|assign)\b/im;
 const UNCLAIM_CMD = /^\s*\/(?:unclaim|unassign)\b/im;
 const MAINTAINER_ROLES = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 const DECISIVE_REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
+const ASSIGN_REQUEST_PATTERN =
+  /\b(?:assign\s+(?:this|it|me)\b|assign\s+.*\bto\s+me\b|(?:would\s+like|want|love|happy|glad|interested)\s+(?:to\s+(?:work|do|take|pick|handle|tackle|contribute)|in\s+(?:working|taking|picking|contributing))|can\s+i\s+(?:work\s+on|take|pick|do|handle|contribute)|may\s+i\s+(?:work\s+on|take|pick|do|handle))\b/i;
+
+function isAssignRequest(body) {
+  return ASSIGN_REQUEST_PATTERN.test(body);
+}
 
 function extractLinkedIssueNumbers(pr) {
   const text = `${pr.title ?? ""}\n${pr.body ?? ""}`;
@@ -79,6 +85,65 @@ async function handleComment({ github, context, core }) {
   const isUnclaim = UNCLAIM_CMD.test(body);
   const isClaim = !isUnclaim && CLAIM_CMD.test(body);
   if (!isClaim && !isUnclaim) {
+    if (
+      action !== "created" ||
+      MAINTAINER_ROLES.has(comment.author_association) ||
+      !isAssignRequest(body)
+    ) {
+      return;
+    }
+
+    const params = { ...context.repo, issue_number: issue.number };
+    const { data: current } = await github.rest.issues.get(params);
+    if (current.state !== "open") {
+      return;
+    }
+
+    const assignees = current.assignees ?? [];
+    if (assignees.some((a) => a.login === author.login)) {
+      return;
+    }
+
+    const { data: comments } = await github.rest.issues.listComments({
+      ...params,
+      per_page: 100,
+    });
+    const alreadyNudged = comments.some(
+      (c) =>
+        c.user?.type === "Bot" &&
+        c.body?.includes(`@${author.login}`) &&
+        (c.body?.includes("/claim") || c.body?.includes("already assigned"))
+    );
+    if (alreadyNudged) {
+      return;
+    }
+
+    if (assignees.length > 0) {
+      const holders = assignees.map((a) => `@${a.login}`).join(", ");
+      const openIssuesUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee`;
+      await github.rest.issues.createComment({
+        ...params,
+        body: [
+          `Hi @${author.login}, this issue is already assigned to ${holders}.`,
+          "",
+          `- Browse [unassigned open issues](${openIssuesUrl}) and comment \`/claim\` on one you'd like to pick up!`,
+          `- Join the [Anvil Discord](${DISCORD_URL}) for help and updates.`,
+        ].join("\n"),
+      });
+      return;
+    }
+
+    const contributingUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md`;
+    await github.rest.issues.createComment({
+      ...params,
+      body: [
+        `Hi @${author.login}! You can comment \`/claim\` (or \`/assign\`) right here on this issue and our bot will auto-assign it to you.`,
+        "",
+        `- Please read [CONTRIBUTING.md](${contributingUrl}) before starting.`,
+        `- You can hold up to ${MAX_OPEN_CLAIMS} in-progress issues at a time (maintainer-approved open PRs don't count against this limit).`,
+        `- If you enjoy Anvil, please consider **starring the repository** ⭐ and joining our [Anvil Discord](${DISCORD_URL})!`,
+      ].join("\n"),
+    });
     return;
   }
 
@@ -232,6 +297,7 @@ module.exports = {
   MAX_OPEN_CLAIMS,
   STALE_DAYS,
   extractLinkedIssueNumbers,
+  isAssignRequest,
   isMaintainerApproved,
   handleComment,
   unassignStaleClaims,

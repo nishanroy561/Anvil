@@ -10,6 +10,10 @@ from .registry import resolve_price
 SEARCH_TEXT_MAX = 4096
 TOKENS_PER_MILLION = 1_000_000
 
+# Set by the API when a span's parent is missing from its payload (services/normalize.py).
+ORPHANED_FLAG = "anvil_orphaned"
+ORPHANED_PARENT_KEY = "anvil_orphaned_parent_id"
+
 
 def parse_uuid(value: Any) -> uuid.UUID | None:
     if isinstance(value, uuid.UUID):
@@ -115,13 +119,14 @@ def derive_trace_fields(trace: dict) -> dict:
             total_in += tokens_in or 0
             total_out += tokens_out or 0
 
-        cost = None
-        if span.get("type") == "llm":
+        # A span already priced by an earlier batch keeps its stored cost.
+        cost = span.get("cost_usd")
+        if cost is None and span.get("type") == "llm":
             cost = span_cost_usd(span_model(span, trace_model), tokens_in, tokens_out)
         span["cost_usd"] = cost
         if cost is not None:
             saw_cost = True
-            total_cost += cost
+            total_cost += float(cost)
 
     started_at = parse_ts(trace.get("started_at"))
     ended_at = parse_ts(trace.get("ended_at"))
@@ -135,3 +140,79 @@ def derive_trace_fields(trace: dict) -> dict:
     trace["latency_ms"] = latency_ms
     trace["search_text"] = build_search_text(trace)
     return trace
+
+
+def _reaches(spans: dict[uuid.UUID, dict], start: uuid.UUID, target: uuid.UUID) -> bool:
+    """Whether walking up the parent links from `start` arrives at `target`."""
+    seen = set()
+    cursor: uuid.UUID | None = start
+    while cursor in spans and cursor not in seen:
+        if cursor == target:
+            return True
+        seen.add(cursor)
+        cursor = spans[cursor]["parent_span_id"]
+    return False
+
+
+def merge_spans(rows: list[dict]) -> list[dict]:
+    """Collapse span rows by id, then restore parent links the API had to null.
+
+    An ended span is final; an open one is replaced by whatever arrives next.
+    """
+    spans: dict[uuid.UUID, dict] = {}
+    for row in rows:
+        kept = spans.get(row["id"])
+        if kept is None or kept["ended_at"] is None:
+            spans[row["id"]] = row
+
+    for span in spans.values():
+        attributes = span["attributes"]
+        if span["parent_span_id"] is not None or not isinstance(attributes, dict):
+            continue
+        parent = parse_uuid(attributes.get(ORPHANED_PARENT_KEY))
+        if parent not in spans or _reaches(spans, parent, span["id"]):
+            continue
+        span["parent_span_id"] = parent
+        span["attributes"] = {
+            key: value
+            for key, value in attributes.items()
+            if key not in (ORPHANED_FLAG, ORPHANED_PARENT_KEY)
+        }
+    return list(spans.values())
+
+
+def merge_traces(old: dict, new: dict) -> dict:
+    """Combine two partial views of one trace (rows carrying their `spans`).
+
+    The completed view is authoritative and the other only fills its gaps, so
+    the result does not depend on which of them arrived first. Totals, latency
+    and search_text are left for `derive_trace_fields` to recompute.
+    """
+    old_done, new_done = old["ended_at"] is not None, new["ended_at"] is not None
+    if old_done != new_done:
+        head, rest = (old, new) if old_done else (new, old)
+    elif not new_done and old["started_at"] < new["started_at"]:
+        head, rest = old, new
+    else:
+        head, rest = new, old
+
+    merged = {key: rest[key] if value is None else value for key, value in head.items()}
+    merged["spans"] = merge_spans([*old["spans"], *new["spans"]])
+
+    if old_done == new_done:
+        merged["started_at"] = min(old["started_at"], new["started_at"])
+        if new_done:
+            merged["ended_at"] = max(old["ended_at"], new["ended_at"])
+        else:
+            # New spans revive a trace the reaper had marked abandoned.
+            merged["status"] = new["status"]
+
+    # The completed view's status already accounts for the spans it carried (an
+    # SDK trace can be ok with a handled span error), but not for any others.
+    judged = {span["id"] for span in head["spans"]}
+    unjudged_error = old_done != new_done and any(
+        span["status"] == "error" and span["id"] not in judged for span in rest["spans"]
+    )
+    if unjudged_error or "error" in (old["status"], new["status"]):
+        merged["status"] = "error"
+    return merged

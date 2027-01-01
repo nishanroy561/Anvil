@@ -7,6 +7,7 @@ import { metricsOverview } from "@/lib/api";
 import { formatCost, formatCount, formatDuration } from "@/lib/format";
 import type { MetricsOverview } from "@/lib/types";
 import { CostChart, FeedbackChart, TracesChart } from "@/components/OverviewCharts";
+import { ModelUsagePanel } from "@/components/ModelUsagePanel";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 const RANGES = [
@@ -61,12 +62,17 @@ export default function OverviewPage({ params }: { params: { projectId: string }
   const [range, setRange] = useState(RANGES[0]);
   const [metrics, setMetrics] = useState<MetricsOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Computed once per range so the overview and the model breakdown query the
+  // exact same window.
+  const [windowSince, setWindowSince] = useState<string | null>(null);
 
   const load = () => {
     setError(null);
     setMetrics(null);
+    const since = new Date(Date.now() - range.hours * 3_600_000).toISOString();
+    setWindowSince(since);
     metricsOverview(params.projectId, {
-      since: new Date(Date.now() - range.hours * 3_600_000).toISOString(),
+      since,
       interval: range.interval,
     })
       .then(setMetrics)
@@ -148,6 +154,10 @@ export default function OverviewPage({ params }: { params: { projectId: string }
                 <CostChart metrics={metrics} />
                 <FeedbackChart metrics={metrics} />
               </div>
+            )}
+
+            {windowSince && (
+              <ModelUsagePanel projectId={params.projectId} since={windowSince} />
             )}
           </>
         ) : null}

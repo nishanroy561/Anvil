@@ -9,6 +9,9 @@ ORIGINAL_BYTES = "original_bytes"
 CLOCK_ADJUSTED_FLAG = "anvil_clock_adjusted"
 # Distinguishes repaired orphan spans from genuine roots.
 ORPHANED_FLAG = "anvil_orphaned"
+# Id of a parent missing from this payload. It may arrive in another batch of the
+# same trace, in which case the worker restores the link.
+ORPHANED_PARENT_KEY = "anvil_orphaned_parent_id"
 
 PREVIEW_CHARS = 2048
 
@@ -64,12 +67,14 @@ def _parse_ts(value: Any) -> datetime | None:
         return None
 
 
-def _orphan(span: dict) -> None:
+def _orphan(span: dict, missing_parent: str | None = None) -> None:
     """Nulls a span's parent link and flags that it once had one."""
     span["parent_span_id"] = None
     attributes = span.get("attributes") or {}
     if isinstance(attributes, dict):
         attributes[ORPHANED_FLAG] = True
+        if missing_parent is not None:
+            attributes[ORPHANED_PARENT_KEY] = missing_parent
         span["attributes"] = attributes
 
 
@@ -90,7 +95,7 @@ def _null_bad_parents(spans: list[dict]) -> int:
         if parent is None:
             continue
         if parent not in ids or parent == span.get("id"):
-            _orphan(span)
+            _orphan(span, missing_parent=parent if parent not in ids else None)
             repaired += 1
             continue
         seen = {span.get("id")}

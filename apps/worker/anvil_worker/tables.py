@@ -84,6 +84,25 @@ eval_runs = Table(
     Column("created_at", DateTime(timezone=True)),
 )
 
+eval_schedules = Table(
+    "eval_schedules",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("project_id", Uuid, nullable=False),
+    Column("dataset_id", Uuid, nullable=False),
+    Column("name", String(200), nullable=False),
+    Column("target_config", JSONB),
+    Column("grader_config", JSONB),
+    # Exactly one of these two is set (CHECK constraint).
+    Column("schedule_cron", String(64)),
+    Column("interval_hours", Integer),
+    Column("enabled", Boolean, nullable=False),
+    Column("next_run_at", DateTime(timezone=True)),
+    Column("last_run_id", Uuid),
+    Column("last_error", String(64)),
+    Column("created_at", DateTime(timezone=True)),
+)
+
 eval_results = Table(
     "eval_results",
     metadata,

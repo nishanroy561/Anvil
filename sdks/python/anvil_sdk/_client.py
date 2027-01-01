@@ -9,17 +9,19 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import copy
+import json
 import logging
 import random
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import httpx
 
-from ._wire import Trace, apply_redact
+from ._wire import Trace, apply_redact, normalize_keys
 
 log = logging.getLogger("anvil_sdk")
 
@@ -65,11 +67,15 @@ class AnvilClient:
         timeout: float = 5.0,
         transport: httpx.BaseTransport | None = None,
         start_worker: bool = True,
+        before_send: Callable[[dict], dict | None] | None = None,
+        redact_keys: Iterable[str] | None = None,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.flush_interval = flush_interval
         self.redact = redact
+        self.before_send = before_send
+        self.redact_keys = normalize_keys(redact_keys)
         self.stats = Stats()
 
         self._queue: deque = deque(maxlen=max_queue)
@@ -108,7 +114,9 @@ class AnvilClient:
         try:
             if not apply_redact(trace, self.redact):
                 return
-            payload = trace.to_wire()
+            payload = self._apply_before_send(trace.to_wire(self.redact_keys))
+            if payload is None:
+                return
             with self._lock:
                 was_full = len(self._queue) == self._queue.maxlen
                 self._queue.append(payload)
@@ -118,6 +126,25 @@ class AnvilClient:
             self._wake.set()
         except Exception:  # noqa: BLE001 - the whole point of ADR-0013
             log.debug("anvil: dropped a trace during submit", exc_info=True)
+
+    def _apply_before_send(self, payload: dict) -> dict | None:
+        """Run the user's hook; None means the trace should not be sent."""
+        if self.before_send is None:
+            return payload
+        try:
+            # The payload can share dicts with the host app, so the hook gets a copy.
+            result = self.before_send(copy.deepcopy(payload))
+            if result is None:
+                return None
+            if not isinstance(result, dict):
+                raise TypeError("before_send must return a dict or None")
+            # An unserializable payload would fail every flush and block the queue.
+            json.dumps(result, allow_nan=False)
+            return result
+        except Exception as exc:  # noqa: BLE001 - ADR-0013
+            # Only the type: the message could contain the data being scrubbed.
+            log.warning("anvil: before_send failed (%s); trace dropped", type(exc).__name__)
+            return None
 
     def feedback(
         self,

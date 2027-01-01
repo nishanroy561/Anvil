@@ -54,11 +54,15 @@ async def create_api_key(
 ):
     project = await _owned_project(project_id, user, session)
     full, prefix, key_hash = generate_api_key()
-    key = ApiKey(project_id=project.id, key_hash=key_hash, key_prefix=prefix, name=body.name)
+    key = ApiKey(
+        project_id=project.id, key_hash=key_hash, key_prefix=prefix, name=body.name,
+        scope=body.scope, expires_at=body.expires_at,
+    )
     session.add(key)
     await session.commit()
     return ApiKeyCreated(
         id=key.id, key_prefix=key.key_prefix, name=key.name,
+        scope=key.scope, expires_at=key.expires_at,
         created_at=key.created_at, revoked_at=None, key=full,
     )
 

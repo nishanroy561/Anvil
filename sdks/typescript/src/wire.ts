@@ -217,30 +217,31 @@ export class Trace {
   }
 }
 
-export type RedactHook = (obj: Trace | Span) => Trace | Span | null | undefined;
+export type RedactHook = (obj: Trace | Span) => Trace | Span | null | undefined | false;
 
 /**
- * Run `redact` over the trace and each span; return false to drop the trace.
- * If `redact` throws, drop the object rather than shipping un-scrubbed data or
- * crashing the host.
+ * Run `redact` over the trace and each span, returning the scrubbed trace or
+ * `null` if it should be dropped. If `redact` throws, drop the object rather
+ * than shipping un-scrubbed data or crashing the host.
  */
-export function applyRedact(trace: Trace, redact: RedactHook | undefined): boolean {
-  if (!redact) return true;
-  let result: Trace | Span | null | undefined;
+export function runRedact(trace: Trace, redact: RedactHook | undefined): Trace | null {
+  if (!redact) return trace;
+  let result: Trace | Span | null | undefined | false;
   try {
     result = redact(trace);
   } catch {
-    return false;
+    return null;
   }
-  if (!result) return false;
+  if (!result) return null;
+  const scrubbedTrace = result as Trace;
   const kept: Span[] = [];
-  for (const span of (result as Trace).spans) {
+  for (const span of scrubbedTrace.spans) {
     try {
       const scrubbed = redact(span);
       if (scrubbed) kept.push(scrubbed as Span);
     } catch {
     }
   }
-  (result as Trace).spans = kept;
-  return true;
+  scrubbedTrace.spans = kept;
+  return scrubbedTrace;
 }
