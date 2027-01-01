@@ -26,7 +26,7 @@ from .metrics import EVAL_ITEMS, EVAL_RUNS
 from .providers import build_chat_model
 from .registry import resolve_price
 from .streams import EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, StreamGroup, make_consumer_name
-from .tables import dataset_items, eval_results, eval_runs
+from .tables import dataset_items, dataset_snapshot_items, eval_results, eval_runs
 
 log = logging.getLogger(__name__)
 
@@ -330,12 +330,20 @@ class EvalRunner:
 
             run = dict(row)
             if not run.get("item_ids"):
-                item_rows = await conn.execute(
-                    select(dataset_items.c.id)
-                    .where(dataset_items.c.dataset_id == run["dataset_id"])
-                    .order_by(dataset_items.c.id)
-                )
-                run["item_ids"] = [str(r.id) for r in item_rows]
+                if run.get("snapshot_id") is not None:
+                    item_rows = await conn.execute(
+                        select(dataset_snapshot_items.c.source_item_id)
+                        .where(dataset_snapshot_items.c.snapshot_id == run["snapshot_id"])
+                        .order_by(dataset_snapshot_items.c.source_item_id)
+                    )
+                    run["item_ids"] = [str(r.source_item_id) for r in item_rows]
+                else:
+                    item_rows = await conn.execute(
+                        select(dataset_items.c.id)
+                        .where(dataset_items.c.dataset_id == run["dataset_id"])
+                        .order_by(dataset_items.c.id)
+                    )
+                    run["item_ids"] = [str(r.id) for r in item_rows]
 
             await conn.execute(
                 update(eval_runs)
@@ -356,8 +364,21 @@ class EvalRunner:
         if not ids:
             return []
         async with transaction() as conn:
-            rows = await conn.execute(select(dataset_items).where(dataset_items.c.id.in_(ids)))
-            by_id = {r["id"]: dict(r) for r in rows.mappings()}
+            if run.get("snapshot_id") is not None:
+                rows = await conn.execute(
+                    select(dataset_snapshot_items).where(
+                        dataset_snapshot_items.c.snapshot_id == run["snapshot_id"],
+                        dataset_snapshot_items.c.source_item_id.in_(ids),
+                    )
+                )
+                by_id = {}
+                for row in rows.mappings():
+                    item = dict(row)
+                    item["id"] = item["source_item_id"]
+                    by_id[item["id"]] = item
+            else:
+                rows = await conn.execute(select(dataset_items).where(dataset_items.c.id.in_(ids)))
+                by_id = {r["id"]: dict(r) for r in rows.mappings()}
         return [by_id[i] for i in ids if i in by_id]
 
     async def _existing_results(self, run_id: uuid.UUID) -> set[uuid.UUID]:

@@ -69,6 +69,14 @@ class DatasetItemPage(BaseModel):
     total: int
 
 
+class DatasetSnapshotOut(BaseModel):
+    id: uuid.UUID
+    dataset_id: uuid.UUID
+    version: int
+    created_at: datetime
+    item_count: int
+
+
 class PromoteRequest(BaseModel):
     trace_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
 
@@ -95,6 +103,7 @@ class GraderConfig(BaseModel):
 
 class EvalRunCreate(BaseModel):
     dataset_id: uuid.UUID
+    snapshot_id: uuid.UUID | None = None
     name: str = Field(min_length=1, max_length=256)
     target: TargetConfig = Field(default_factory=TargetConfig)
     graders: list[GraderConfig] = Field(min_length=1, max_length=20)
@@ -104,6 +113,7 @@ class EvalRunOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     dataset_id: uuid.UUID
+    snapshot_id: uuid.UUID | None
     name: str
     status: str
     target_config: dict | None

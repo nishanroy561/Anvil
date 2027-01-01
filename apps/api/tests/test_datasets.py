@@ -5,6 +5,7 @@ the spend guards — the guards are the only thing standing between a mistyped
 loop and an unbounded judge bill.
 """
 
+import json
 import uuid
 
 from anvil_api.db import engine
@@ -164,6 +165,87 @@ async def test_item_delete_and_cross_tenant_404(tenant_factory):
 
     assert (await theirs.client.delete(f"/v1/dataset-items/{item['id']}")).status_code == 404
     assert (await mine.client.delete(f"/v1/dataset-items/{item['id']}")).status_code == 204
+
+
+async def test_dataset_snapshots_are_versioned_and_survive_item_changes(tenant):
+    dataset = await make_dataset(tenant)
+    item = (
+        await tenant.client.post(
+            f"/v1/datasets/{dataset['id']}/items",
+            json={
+                "items": [
+                    {
+                        "input": {"q": "original"},
+                        "expected_output": "original answer",
+                        "metadata": {"source": "test"},
+                    }
+                ]
+            },
+        )
+    ).json()[0]
+
+    snapshot_res = await tenant.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    assert snapshot_res.status_code == 201, snapshot_res.text
+    snapshot = snapshot_res.json()
+    assert snapshot["version"] == 1
+    assert snapshot["item_count"] == 1
+
+    update = await tenant.client.patch(
+        f"/v1/dataset-items/{item['id']}",
+        json={"input": {"q": "edited"}, "expected_output": "edited answer"},
+    )
+    assert update.status_code == 200
+    assert (await tenant.client.delete(f"/v1/dataset-items/{item['id']}")).status_code == 204
+
+    async with engine.begin() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT source_item_id, input::text, expected_output::text, metadata::text "
+                    "FROM dataset_snapshot_items WHERE snapshot_id = :id"
+                ),
+                {"id": snapshot["id"]},
+            )
+        ).one()
+    assert str(row.source_item_id) == item["id"]
+    assert json.loads(row[1]) == {"q": "original"}
+    assert json.loads(row[2]) == "original answer"
+    assert json.loads(row[3]) == {"source": "test"}
+
+    run_res = await tenant.client.post(
+        "/v1/eval-runs",
+        json=run_body(dataset["id"], snapshot_id=snapshot["id"]),
+    )
+    assert run_res.status_code == 201, run_res.text
+    assert run_res.json()["snapshot_id"] == snapshot["id"]
+    assert run_res.json()["total"] == 1
+
+    next_snapshot = await tenant.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    assert next_snapshot.status_code == 201
+    assert next_snapshot.json()["version"] == 2
+    assert next_snapshot.json()["item_count"] == 0
+
+
+async def test_snapshot_creation_and_run_pinning_are_tenant_scoped(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    await mine.client.post(
+        f"/v1/datasets/{dataset['id']}/items",
+        json={"items": [{"input": {"q": "x"}, "expected_output": "a"}]},
+    )
+    snapshot = (
+        await mine.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    ).json()
+
+    assert (
+        await theirs.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    ).status_code == 404
+    own_dataset = await make_dataset_with_items(theirs)
+    foreign_snapshot_run = await theirs.client.post(
+        "/v1/eval-runs",
+        json=run_body(own_dataset["id"], snapshot_id=snapshot["id"]),
+    )
+    assert foreign_snapshot_run.status_code == 404
 
 
 # ---- promotion --------------------------------------------------------------

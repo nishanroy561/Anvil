@@ -13,7 +13,7 @@ from ..auth import Caller, current_caller
 from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalResult, EvalRun
+from ..models import Dataset, DatasetItem, DatasetSnapshot, DatasetSnapshotItem, EvalResult, EvalRun
 from ..redis_client import get_redis
 from ..schemas.evaluation import (
     EvalResultOut,
@@ -76,12 +76,20 @@ async def owned_run(run_id: uuid.UUID, caller: Caller, session: AsyncSession) ->
     return run
 
 
-async def runnable_item_count(dataset: Dataset, session: AsyncSession) -> int:
+async def runnable_item_count(
+    dataset: Dataset, session: AsyncSession, snapshot: DatasetSnapshot | None = None
+) -> int:
     """Item count of a dataset a run may cover; 400 when it is empty or over the limit."""
     settings = get_settings()
-    item_count = await session.scalar(
-        select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
-    ) or 0
+    if snapshot is None:
+        item_count_query = select(func.count()).select_from(DatasetItem).where(
+            DatasetItem.dataset_id == dataset.id
+        )
+    else:
+        item_count_query = select(func.count()).select_from(DatasetSnapshotItem).where(
+            DatasetSnapshotItem.snapshot_id == snapshot.id
+        )
+    item_count = await session.scalar(item_count_query) or 0
     if item_count == 0:
         raise HTTPException(
             400,
@@ -143,7 +151,25 @@ async def create_eval_run(
         raise NOT_FOUND
     project = await owned_project(dataset.project_id, caller, session)
 
-    item_count = await runnable_item_count(dataset, session)
+    snapshot = None
+    if body.snapshot_id is not None:
+        snapshot = await session.get(DatasetSnapshot, body.snapshot_id)
+        if snapshot is None:
+            raise NOT_FOUND
+        snapshot_dataset = await session.get(Dataset, snapshot.dataset_id)
+        if snapshot_dataset is None:
+            raise NOT_FOUND
+        await owned_project(snapshot_dataset.project_id, caller, session)
+        if snapshot.dataset_id != dataset.id:
+            raise HTTPException(
+                400,
+                detail={
+                    "code": "snapshot_dataset_mismatch",
+                    "message": "The snapshot does not belong to the requested dataset.",
+                },
+            )
+
+    item_count = await runnable_item_count(dataset, session, snapshot)
 
     active = await session.scalar(
         select(func.count())
@@ -167,6 +193,7 @@ async def create_eval_run(
     run = EvalRun(
         project_id=project.id,
         dataset_id=dataset.id,
+        snapshot_id=body.snapshot_id,
         name=body.name,
         status="queued",
         target_config=body.target.model_dump(),
