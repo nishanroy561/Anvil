@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     reaper_interval_s: int = 300
     stale_trace_minutes: int = 30
 
+    # Spend guards for scheduled runs; same env vars and defaults as the API's.
+    max_eval_items: int = 500
+    max_concurrent_runs: int = 3
+
     eval_item_concurrency: int = 5
     # Judges get a separate timeout because LLM calls routinely exceed grader_timeout_s.
     grader_timeout_s: int = 30
@@ -45,12 +49,16 @@ class Settings(BaseSettings):
     retention_batch_sleep_s: float = 0.5
     retention_interval_s: int = 24 * 3600
 
-    metrics_port: int = 9101
+    # Inline JSON or a path to a JSON file, merged over the built-in price table.
+    anvil_model_pricing_json: str | None = None
 
-    @field_validator("retention_days", mode="before")
+    metrics_port: int = 9101
+    allow_private_webhooks: bool = False
+
+    @field_validator("retention_days", "anvil_model_pricing_json", mode="before")
     @classmethod
     def _blank_means_unset(cls, value):
-        """Treat empty RETENTION_DAYS= as unset."""
+        """Treat an empty value (e.g. RETENTION_DAYS=) as unset."""
         if isinstance(value, str) and not value.strip():
             return None
         return value

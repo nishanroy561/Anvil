@@ -8,6 +8,7 @@ import { formatAgo, formatCost, formatDateTime, formatDuration } from "@/lib/for
 import type { FailureInboxItem } from "@/lib/types";
 import { AddToDataset } from "@/components/evals/AddToDataset";
 import { FeedbackQuote, ThumbIcon } from "@/components/Feedback";
+import { FeedbackTrend } from "@/components/FeedbackTrend";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ErrorNote, Spinner } from "@/components/ui";
 
@@ -142,6 +143,8 @@ export default function InboxPage({ params }: { params: { projectId: string } })
           one to a dataset turns a complaint into a test case — and clears it from here.
         </p>
       </header>
+
+      <FeedbackTrend projectId={projectId} />
 
       {selected.size > 0 && (
         <div className="flex items-center gap-3 border-b border-ember/30 bg-ember/5 px-4 py-2">

@@ -9,6 +9,7 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from anvil_api.db import engine
 from sqlalchemy import text
 
@@ -333,6 +334,26 @@ async def test_a_non_http_webhook_is_refused(tenant):
     assert res.json()["error"]["code"] == "invalid_webhook_url"
 
 
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://127.0.0.1:8000/hook",
+        "http://169.254.169.254/latest/meta-data",
+        "http://localhost:9000/hook",
+        "http://10.0.0.1/hook",
+        "http://redis:6379/",
+        "https://user:pass@hooks.example/anvil",
+    ],
+)
+async def test_private_or_credentialed_webhook_urls_are_refused(tenant, bad_url):
+    res = await tenant.client.patch(
+        f"/v1/projects/{tenant.project_id}/alert-webhook",
+        json={"alert_webhook_url": bad_url},
+    )
+    assert res.status_code == 400
+    assert res.json()["error"]["code"] == "invalid_webhook_url"
+
+
 # ---- tenancy ----------------------------------------------------------------
 
 
@@ -356,3 +377,51 @@ async def test_cross_tenant_access_is_404_never_403(tenant_factory):
             json={"alert_webhook_url": "https://evil.example"},
         )
     ).status_code == 404
+
+
+# ---- delivery history -------------------------------------------------------
+
+
+async def insert_event_with_delivery(tenant) -> uuid.UUID:
+    rule = await make_rule(tenant)
+    event_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO alert_events (id, rule_id, fired_at, value, notified) "
+                "VALUES (:id, :rid, now(), 0.9, false)"
+            ),
+            {"id": event_id, "rid": rule["id"]},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO alert_deliveries (id, event_id, channel, kind, attempt, ok, "
+                "status_code, error, attempted_at) VALUES (:id, :eid, 'webhook', 'fired', 1, "
+                "false, 503, 'HTTP 503', now())"
+            ),
+            {"id": uuid.uuid4(), "eid": event_id},
+        )
+    return event_id
+
+
+async def test_delivery_history_is_listed(tenant):
+    event_id = await insert_event_with_delivery(tenant)
+    response = await tenant.client.get(
+        f"/v1/projects/{tenant.project_id}/alert-events/{event_id}/deliveries"
+    )
+    assert response.status_code == 200
+    [row] = response.json()
+    assert (row["channel"], row["attempt"], row["status_code"]) == ("webhook", 1, 503)
+
+
+async def test_delivery_history_is_tenant_isolated(tenant_factory):
+    mine = await tenant_factory("Mine")
+    theirs = await tenant_factory("Theirs")
+    event_id = await insert_event_with_delivery(mine)
+    # Neither through my project id, nor by smuggling my event under theirs.
+    for project_id in (mine.project_id, theirs.project_id):
+        response = await theirs.client.get(
+            f"/v1/projects/{project_id}/alert-events/{event_id}/deliveries"
+        )
+        assert response.status_code == 404
+        assert "error" in response.json()

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addDatasetItems,
   deleteDatasetItem,
@@ -9,7 +9,9 @@ import {
   listDatasetItems,
   updateDatasetItem,
 } from "@/lib/api";
+import { diffTextLines } from "@/lib/diff";
 import type { Dataset, DatasetItem } from "@/lib/types";
+import { DatasetImportPanel } from "@/components/datasets/DatasetImportPanel";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 function asEditorText(value: unknown): string {
@@ -137,6 +139,79 @@ function EditableCell({
   );
 }
 
+function ExpectedOutputCell({
+  item,
+  onSave,
+}: {
+  item: DatasetItem;
+  onSave: (next: unknown) => Promise<void>;
+}) {
+  const [showDiff, setShowDiff] = useState(false);
+  const recorded = asEditorText(item.metadata?.recorded_output);
+  const expected = asEditorText(item.expected_output);
+  const canCompare = recorded !== "" && expected !== "";
+  const lines = canCompare && showDiff ? diffTextLines(recorded, expected) : null;
+
+  return (
+    <div>
+      <EditableCell label="expected output" value={item.expected_output} onSave={onSave} />
+      {canCompare && (
+        <>
+          <button
+            type="button"
+            onClick={() => setShowDiff((v) => !v)}
+            aria-expanded={showDiff}
+            className="mt-1 cursor-pointer font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
+          >
+            {showDiff ? "hide comparison" : "compare with original"}
+          </button>
+          {showDiff && (
+            <div className="mt-2 rounded-md border border-line bg-iron-950 p-2">
+              <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
+                Original recorded output (immutable) vs current expected
+              </p>
+              {lines ? (
+                <div className="mt-1 font-mono text-2xs leading-relaxed">
+                  {lines.map((line, idx) => (
+                    <div
+                      key={idx}
+                      className={`whitespace-pre-wrap break-words ${
+                        line.kind === "removed"
+                          ? "bg-status-error/5 text-status-error"
+                          : line.kind === "added"
+                            ? "bg-status-ok/5 text-status-ok"
+                            : "text-ink"
+                      }`}
+                    >
+                      <span aria-hidden>
+                        {line.kind === "removed" ? "− " : line.kind === "added" ? "+ " : "  "}
+                      </span>
+                      {line.text || " "}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-1 grid gap-2 font-mono text-2xs leading-relaxed">
+                  <div>
+                    <p className="text-status-error">Recorded (immutable)</p>
+                    <pre className="whitespace-pre-wrap break-words text-ink">{recorded}</pre>
+                  </div>
+                  <div>
+                    <p className="text-status-ok">Current expected</p>
+                    <pre className="whitespace-pre-wrap break-words text-ink">{expected}</pre>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+type EditedFilter = "all" | "edited" | "unedited";
+
 export default function DatasetDetailPage({
   params,
 }: {
@@ -146,24 +221,47 @@ export default function DatasetDetailPage({
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [items, setItems] = useState<DatasetItem[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [editedFilter, setEditedFilter] = useState<EditedFilter>("all");
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [newInput, setNewInput] = useState("");
   const [newExpected, setNewExpected] = useState("");
   const [busy, setBusy] = useState(false);
+  const fetchSeq = useRef(0);
 
-  const load = () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const load = useCallback(() => {
+    const seq = ++fetchSeq.current;
     setError(null);
-    Promise.all([getDataset(datasetId), listDatasetItems(datasetId)])
+    const edited =
+      editedFilter === "edited" ? true : editedFilter === "unedited" ? false : undefined;
+    Promise.all([
+      getDataset(datasetId),
+      listDatasetItems(datasetId, { q: debouncedQuery || undefined, edited }),
+    ])
       .then(([d, page]) => {
+        if (seq !== fetchSeq.current) return;
         setDataset(d);
         setItems(page.items);
         setTotal(page.total);
       })
-      .catch(() => setError("Couldn't load the dataset. Check that the API is running."));
-  };
+      .catch(() => {
+        if (seq !== fetchSeq.current) return;
+        setError("Couldn't load the dataset. Check that the API is running.");
+      });
+  }, [datasetId, debouncedQuery, editedFilter]);
 
-  useEffect(load, [datasetId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const isFiltered = debouncedQuery !== "" || editedFilter !== "all";
 
   async function onAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -218,6 +316,66 @@ export default function DatasetDetailPage({
         </div>
       )}
 
+      {dataset && (
+        <DatasetImportPanel
+          key={datasetId}
+          projectId={projectId}
+          datasetId={datasetId}
+          onImported={load}
+        />
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+        <input
+          type="search"
+          value={searchInput}
+          onChange={(e) => setSearchInput(e.target.value)}
+          placeholder="Search input or expected output…"
+          aria-label="Search dataset items"
+          className="min-w-0 flex-1 rounded-md border border-line bg-iron-950 px-2.5 py-1.5 font-mono text-2xs text-ink placeholder:text-ink-faint focus:border-ember focus:outline-none sm:max-w-xs"
+        />
+        <div
+          role="group"
+          aria-label="Filter by expected output status"
+          className="flex min-w-0 flex-wrap items-center gap-1 rounded-md border border-line bg-iron-950 p-0.5"
+        >
+          {(
+            [
+              { value: "all", label: "All" },
+              { value: "edited", label: "Edited" },
+              { value: "unedited", label: "Unedited" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              aria-pressed={editedFilter === opt.value}
+              onClick={() => setEditedFilter(opt.value)}
+              className={`cursor-pointer rounded px-2 py-1 font-mono text-2xs transition-colors duration-150 ${
+                editedFilter === opt.value
+                  ? "bg-iron-800 text-ink"
+                  : "text-ink-faint hover:text-ink"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        {(searchInput !== "" || editedFilter !== "all") && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearchInput("");
+              setDebouncedQuery("");
+              setEditedFilter("all");
+            }}
+            className="btn-ghost h-7 px-2.5 text-2xs"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
       {adding && (
         <form onSubmit={onAdd} className="border-b border-line bg-iron-900 px-4 py-3">
           <div className="grid gap-3 md:grid-cols-2">
@@ -257,11 +415,25 @@ export default function DatasetDetailPage({
           <Spinner />
         </div>
       ) : items.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-8">
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8">
           <p className="max-w-md text-center text-[13px] leading-relaxed text-ink-muted">
-            No items yet. Add one above, or select traces on the Traces page and
-            use “Add to dataset”.
+            {isFiltered
+              ? "No items match your search or edited-status filter."
+              : "No items yet. Add one above, or select traces on the Traces page and use “Add to dataset”."}
           </p>
+          {isFiltered && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchInput("");
+                setDebouncedQuery("");
+                setEditedFilter("all");
+              }}
+              className="btn-ghost text-2xs"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="flex-1 overflow-auto">
@@ -288,9 +460,8 @@ export default function DatasetDetailPage({
                     />
                   </td>
                   <td className="w-[40%] px-3 py-2">
-                    <EditableCell
-                      label="expected output"
-                      value={item.expected_output}
+                    <ExpectedOutputCell
+                      item={item}
                       onSave={async (next) => {
                         await updateDatasetItem(item.id, { expected_output: next });
                         load();

@@ -15,7 +15,15 @@ from sqlalchemy import and_, case, func, select, update
 from .channels import deliver
 from .db import transaction
 from .metrics import ALERT_DELIVERY_FAILURES, ALERTS_FIRED, ALERTS_RESOLVED
-from .tables import alert_events, alert_rules, monitor_configs, monitor_scores, projects, traces
+from .tables import (
+    alert_deliveries,
+    alert_events,
+    alert_rules,
+    monitor_configs,
+    monitor_scores,
+    projects,
+    traces,
+)
 
 log = logging.getLogger(__name__)
 
@@ -134,6 +142,18 @@ async def channel_config(project_id: uuid.UUID) -> dict[str, dict]:
     return {"webhook": {"url": url}} if url else {}
 
 
+def _recorder(event_id: uuid.UUID, kind: str):
+    async def record(attempt: dict) -> None:
+        async with transaction() as conn:
+            await conn.execute(
+                alert_deliveries.insert().values(
+                    id=uuid.uuid4(), event_id=event_id, kind=kind, **attempt
+                )
+            )
+
+    return record
+
+
 async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
     """Evaluates one rule. Returns "fired", "resolved", or None."""
     value = await measure(rule, now)
@@ -153,7 +173,12 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
         async with transaction() as conn:
             await conn.execute(alert_events.insert().values(**event))
 
-        delivered = await deliver(event, rule, await channel_config(rule["project_id"]))
+        delivered = await deliver(
+            event,
+            rule,
+            await channel_config(rule["project_id"]),
+            record=_recorder(event["id"], "fired"),
+        )
         if delivered:
             async with transaction() as conn:
                 await conn.execute(
@@ -187,6 +212,7 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
             {**existing, "resolved_at": resolved_at, "value": value if value is not None else existing["value"]},
             rule,
             await channel_config(rule["project_id"]),
+            record=_recorder(existing["id"], "resolved"),
         )
         ALERTS_RESOLVED.labels(metric=rule["metric"]).inc()
         log.info("alert resolved: %s (value %s)", rule["name"], value)

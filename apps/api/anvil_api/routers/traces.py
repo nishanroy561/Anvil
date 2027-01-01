@@ -2,22 +2,32 @@
 
 import base64
 import binascii
+import csv
+import io
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import and_, func, select, tuple_
+from fastapi.responses import StreamingResponse
+from sqlalchemy import and_, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import current_user
-from ..config import get_settings
+from ..config import Settings, get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import Feedback, Span, Trace, User
 from ..schemas.traces import (
+    MAX_TRACE_DELETE,
     FeedbackCounts,
     MetricsOverview,
+    SessionReplay,
+    SessionTurn,
     TimeBucket,
+    TraceDeleteRequest,
+    TraceDeleteResult,
     TraceDetail,
     TraceListPage,
     TraceSummary,
@@ -88,31 +98,41 @@ def _metadata_filters(request: Request) -> list:
     return clauses
 
 
-@router.get("/projects/{project_id}/traces", response_model=TraceListPage)
-async def list_traces(
+_EXPORT_BATCH_SIZE = 500
+_CSV_COLUMNS = (
+    "id",
+    "project_id",
+    "name",
+    "status",
+    "model",
+    "latency_ms",
+    "total_tokens_in",
+    "total_tokens_out",
+    "total_cost_usd",
+    "session_id",
+    "user_ref",
+    "metadata",
+    "started_at",
+    "ended_at",
+    "feedback_negative",
+    "feedback_positive",
+)
+
+
+def _build_trace_filters(
     project_id: uuid.UUID,
     request: Request,
-    q: str | None = Query(None, description="Free text over trace name + root input/output"),
+    settings: Settings,
+    *,
+    q: str | None = None,
     status: str | None = None,
     name: str | None = None,
     model: str | None = None,
-    feedback: str | None = Query(
-        None,
-        pattern="^(negative|positive|any|none)$",
-        description="Filter by end-user feedback attached to the trace",
-    ),
+    feedback: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
-    limit: int = Query(50, ge=1),
-    cursor: str | None = None,
-    user: User = Depends(current_user),
-    session: AsyncSession = Depends(get_session),
-):
-    settings = get_settings()
-    project = await owned_project(project_id, user, session)
-    limit = min(limit, settings.traces_page_size_max)
-
-    filters = [Trace.project_id == project.id]
+) -> list:
+    filters = [Trace.project_id == project_id]
 
     # Free text is the expensive path, so it is fenced: a trigram floor plus a
     # server-enforced time bound keep cost capped when selectivity is poor.
@@ -153,6 +173,73 @@ async def list_traces(
     elif feedback == "none":
         filters.append(~_feedback_exists())
     filters.extend(_metadata_filters(request))
+    return filters
+
+
+def _csv_line(values: list | tuple) -> str:
+    buf = io.StringIO()
+    csv.writer(buf).writerow(values)
+    return buf.getvalue()
+
+
+def _trace_csv_values(trace: Trace, counts: FeedbackCounts | None) -> list:
+    fc = counts or FeedbackCounts()
+    return [
+        str(trace.id),
+        str(trace.project_id),
+        trace.name,
+        trace.status,
+        trace.model if trace.model is not None else "",
+        trace.latency_ms if trace.latency_ms is not None else "",
+        trace.total_tokens_in if trace.total_tokens_in is not None else "",
+        trace.total_tokens_out if trace.total_tokens_out is not None else "",
+        float(trace.total_cost_usd) if trace.total_cost_usd is not None else "",
+        trace.session_id if trace.session_id is not None else "",
+        trace.user_ref if trace.user_ref is not None else "",
+        json.dumps(trace.meta, separators=(",", ":")) if trace.meta is not None else "",
+        trace.started_at.isoformat(),
+        trace.ended_at.isoformat() if trace.ended_at is not None else "",
+        fc.negative,
+        fc.positive,
+    ]
+
+
+@router.get("/projects/{project_id}/traces", response_model=TraceListPage)
+async def list_traces(
+    project_id: uuid.UUID,
+    request: Request,
+    q: str | None = Query(None, description="Free text over trace name + root input/output"),
+    status: str | None = None,
+    name: str | None = None,
+    model: str | None = None,
+    feedback: str | None = Query(
+        None,
+        pattern="^(negative|positive|any|none)$",
+        description="Filter by end-user feedback attached to the trace",
+    ),
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = Query(50, ge=1),
+    cursor: str | None = None,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    settings = get_settings()
+    project = await owned_project(project_id, user, session)
+    limit = min(limit, settings.traces_page_size_max)
+
+    filters = _build_trace_filters(
+        project.id,
+        request,
+        settings,
+        q=q,
+        status=status,
+        name=name,
+        model=model,
+        feedback=feedback,
+        since=since,
+        until=until,
+    )
 
     if cursor is not None:
         cursor_ts, cursor_id = _decode_cursor(cursor)
@@ -178,6 +265,136 @@ async def list_traces(
         items=[_summary(t, counts.get(t.id)) for t in traces],
         next_cursor=next_cursor,
     )
+
+
+@router.get("/projects/{project_id}/traces/export")
+async def export_traces(
+    project_id: uuid.UUID,
+    request: Request,
+    q: str | None = Query(None, description="Free text over trace name + root input/output"),
+    status: str | None = None,
+    name: str | None = None,
+    model: str | None = None,
+    feedback: str | None = Query(
+        None,
+        pattern="^(negative|positive|any|none)$",
+        description="Filter by end-user feedback attached to the trace",
+    ),
+    since: datetime | None = None,
+    until: datetime | None = None,
+    format: Literal["jsonl", "csv"] = Query(
+        "jsonl",
+        description="Export format: jsonl or csv",
+    ),
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Stream filtered traces as JSONL or CSV, bounded by `traces_export_max_rows`."""
+    settings = get_settings()
+    project = await owned_project(project_id, user, session)
+    filters = _build_trace_filters(
+        project.id,
+        request,
+        settings,
+        q=q,
+        status=status,
+        name=name,
+        model=model,
+        feedback=feedback,
+        since=since,
+        until=until,
+    )
+
+    async def _stream_export():
+        if format == "csv":
+            yield _csv_line(_CSV_COLUMNS)
+
+        remaining = settings.traces_export_max_rows
+        cursor_ts: datetime | None = None
+        cursor_id: uuid.UUID | None = None
+
+        while remaining > 0:
+            batch_filters = list(filters)
+            if cursor_ts is not None and cursor_id is not None:
+                batch_filters.append(
+                    tuple_(Trace.started_at, Trace.id) < tuple_(cursor_ts, cursor_id)
+                )
+            batch_limit = min(_EXPORT_BATCH_SIZE, remaining)
+            rows = await session.execute(
+                select(Trace)
+                .where(and_(*batch_filters))
+                .order_by(Trace.started_at.desc(), Trace.id.desc())
+                .limit(batch_limit)
+            )
+            batch = list(rows.scalars())
+            if not batch:
+                break
+
+            counts = await feedback_counts(session, [t.id for t in batch])
+            if format == "csv":
+                for trace in batch:
+                    yield _csv_line(_trace_csv_values(trace, counts.get(trace.id)))
+            else:
+                for trace in batch:
+                    yield (
+                        json.dumps(
+                            _summary(trace, counts.get(trace.id)).model_dump(mode="json"),
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+
+            remaining -= len(batch)
+            if len(batch) < batch_limit:
+                break
+            cursor_ts = batch[-1].started_at
+            cursor_id = batch[-1].id
+
+    media_type = (
+        "text/csv; charset=utf-8"
+        if format == "csv"
+        else "application/x-ndjson; charset=utf-8"
+    )
+    return StreamingResponse(
+        _stream_export(),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="traces-{project.id}.{format}"'
+        },
+    )
+
+
+@router.post("/projects/{project_id}/traces/delete", response_model=TraceDeleteResult)
+async def delete_traces(
+    project_id: uuid.UUID,
+    body: TraceDeleteRequest,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Permanently delete traces by id, or up to 500 of one user's traces.
+
+    Spans, feedback and monitor scores are deleted with them. Dataset items
+    made from a trace keep their own copy of its data (ADR-0025).
+    """
+    project = await owned_project(project_id, user, session)
+    if body.trace_ids is not None:
+        selector = Trace.id.in_(body.trace_ids)
+    else:
+        selector = Trace.user_ref == body.user_ref
+
+    # Lock in id order, as the ingest worker does, so the two can't deadlock.
+    rows = await session.execute(
+        select(Trace.id)
+        .where(Trace.project_id == project.id, selector)
+        .order_by(Trace.id)
+        .limit(MAX_TRACE_DELETE + 1)
+        .with_for_update()
+    )
+    found = list(rows.scalars())
+    batch = found[:MAX_TRACE_DELETE]
+    await session.execute(delete(Trace).where(Trace.id.in_(batch)))
+    await session.commit()
+    return TraceDeleteResult(deleted=len(batch), has_more=len(found) > len(batch))
 
 
 def _summary(trace: Trace, counts: FeedbackCounts | None = None) -> TraceSummary:
@@ -247,6 +464,54 @@ async def get_trace(
         for e in events
     ]
     return TraceDetail.model_validate(detail)
+
+
+@router.get("/projects/{project_id}/sessions/{session_id}", response_model=SessionReplay)
+async def get_session_replay(
+    project_id: uuid.UUID,
+    session_id: str,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return all traces for `session_id` in chronological order (started_at ASC)."""
+    project = await owned_project(project_id, user, session)
+    rows = await session.execute(
+        select(Trace)
+        .where(Trace.project_id == project.id, Trace.session_id == session_id)
+        .order_by(Trace.started_at.asc(), Trace.id.asc())
+        .limit(500)
+    )
+    traces = list(rows.scalars())
+    counts = await feedback_counts(session, [t.id for t in traces])
+
+    turns = []
+    for trace in traces:
+        turn_data = _summary(trace, counts.get(trace.id)).model_dump()
+        turn_data["input"] = trace.input
+        turn_data["output"] = trace.output
+        turns.append(SessionTurn.model_validate(turn_data))
+
+    return SessionReplay(
+        project_id=project.id,
+        session_id=session_id,
+        turn_count=len(turns),
+        total_cost_usd=sum(
+            float(t.total_cost_usd) for t in traces if t.total_cost_usd is not None
+        ),
+        total_latency_ms=sum(t.latency_ms for t in traces if t.latency_ms is not None),
+        total_tokens_in=sum(
+            t.total_tokens_in for t in traces if t.total_tokens_in is not None
+        ),
+        total_tokens_out=sum(
+            t.total_tokens_out for t in traces if t.total_tokens_out is not None
+        ),
+        error_count=sum(1 for t in traces if t.status == "error"),
+        feedback_negative=sum(c.negative for c in counts.values()),
+        feedback_positive=sum(c.positive for c in counts.values()),
+        started_at=traces[0].started_at if traces else None,
+        ended_at=(traces[-1].ended_at or traces[-1].started_at) if traces else None,
+        turns=turns,
+    )
 
 
 @router.get("/projects/{project_id}/metrics/overview", response_model=MetricsOverview)

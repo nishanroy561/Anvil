@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { cancelEvalRun, getEvalResults, getEvalRun } from "@/lib/api";
 import type { EvalResult, EvalRun } from "@/lib/types";
 import { CompareAgainst } from "@/components/evals/CompareAgainst";
+import { ExportEval } from "@/components/evals/ExportEval";
 import { ResultRow, SummaryCards } from "@/components/evals/RunResults";
 import { RunProgress, RunStatus } from "@/components/evals/RunStatus";
 import { ErrorNote, Spinner } from "@/components/ui";
@@ -78,8 +79,9 @@ export default function EvalRunPage({
               ? `generate · ${run.target_config.model}`
               : "re-score"}
           </span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             <CompareAgainst projectId={projectId} run={run} />
+            <ExportEval run={run} graderNames={graderNames} />
             <Link href={`/p/${projectId}/datasets/${run.dataset_id}`} className="btn-ghost">
               Dataset
             </Link>

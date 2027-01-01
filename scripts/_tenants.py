@@ -86,6 +86,9 @@ async def _delete_org(conn, org_id: uuid.UUID) -> None:
             "(SELECT id FROM eval_runs WHERE project_id = ANY($1::uuid[]))",
             projects,
         )
+        await conn.execute(
+            "DELETE FROM eval_schedules WHERE project_id = ANY($1::uuid[])", projects
+        )
         await conn.execute("DELETE FROM eval_runs WHERE project_id = ANY($1::uuid[])", projects)
         await conn.execute(
             "DELETE FROM dataset_items WHERE dataset_id IN "
@@ -107,6 +110,14 @@ async def _delete_org(conn, org_id: uuid.UUID) -> None:
             projects,
         )
         await conn.execute("DELETE FROM alert_rules WHERE project_id = ANY($1::uuid[])", projects)
+        await conn.execute(
+            "DELETE FROM prompt_versions WHERE template_id IN "
+            "(SELECT id FROM prompt_templates WHERE project_id = ANY($1::uuid[]))",
+            projects,
+        )
+        await conn.execute(
+            "DELETE FROM prompt_templates WHERE project_id = ANY($1::uuid[])", projects
+        )
         # Traces last of the project-scoped tables: spans, feedback and any
         # remaining monitor scores cascade from here.
         await conn.execute("DELETE FROM traces WHERE project_id = ANY($1::uuid[])", projects)

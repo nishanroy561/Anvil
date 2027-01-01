@@ -102,6 +102,7 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-}
       # Derived from WEB_ORIGIN when unset: https origin -> Secure cookie.
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-}
+      ALLOW_PRIVATE_WEBHOOKS: ${ALLOW_PRIVATE_WEBHOOKS:-false}
     ports:
       - "8000:8000"
     depends_on:
@@ -126,6 +127,8 @@ services:
       REDIS_URL: redis://redis:6379/0
       DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-self_hosted}
       RETENTION_DAYS: ${RETENTION_DAYS:-}
+      ALLOW_PRIVATE_WEBHOOKS: ${ALLOW_PRIVATE_WEBHOOKS:-false}
+      ANVIL_MODEL_PRICING_JSON: ${ANVIL_MODEL_PRICING_JSON:-}
       # Judge providers. Only needed for LLM-backed graders, and the image needs
       # building with WORKER_EXTRAS=[judges] for them to be importable.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

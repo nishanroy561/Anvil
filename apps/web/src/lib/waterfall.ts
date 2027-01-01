@@ -14,6 +14,8 @@ export interface WaterfallModel {
   roots: WaterfallRow[];
   rows: WaterfallRow[];
   totalMs: number;
+  // The unpadded extent: zero or invalid timing must not be shown as a share.
+  elapsedMs: number;
   hottestSpanId: string | null;
 }
 
@@ -36,7 +38,8 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
     const en = s.ended_at ? Date.parse(s.ended_at) : null;
     if (en !== null && en > t1) t1 = en;
   }
-  const totalMs = Math.max(t1 - t0, 1);
+  const elapsedMs = t1 - t0;
+  const totalMs = Number.isFinite(elapsedMs) ? Math.max(elapsedMs, 1) : 1;
 
   const nodes = new Map<string, WaterfallRow>();
   for (const s of spans) {
@@ -105,7 +108,19 @@ export function buildWaterfall(trace: TraceDetail): WaterfallModel {
     }
   }
 
-  return { roots, rows, totalMs, hottestSpanId };
+  return { roots, rows, totalMs, elapsedMs, hottestSpanId };
+}
+
+/** Share of wall-clock trace extent, not a share of summed (possibly overlapping) spans. */
+export function spanDurationShare(row: WaterfallRow, elapsedMs: number): string | null {
+  if (row.openEnded || !row.span.ended_at || !Number.isFinite(elapsedMs) || elapsedMs <= 0) return null;
+
+  const duration = Date.parse(row.span.ended_at) - Date.parse(row.span.started_at);
+  if (!Number.isFinite(duration) || duration < 0) return null;
+
+  const percentage = (duration / elapsedMs) * 100;
+  if (percentage > 0 && percentage < 0.1) return "<0.1%";
+  return `${Math.round(percentage * 10) / 10}%`;
 }
 
 export function rulerTicks(totalMs: number): { atPct: number; label: string }[] {
