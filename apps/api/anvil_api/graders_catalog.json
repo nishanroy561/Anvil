@@ -139,6 +139,24 @@
       }
     },
     {
+      "name": "no_pii",
+      "kind": "deterministic",
+      "description": "Scores 1 when the output contains no PII or secrets.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": { "type": "string", "enum": ["email", "phone", "ssn", "credit_card", "api_key"] },
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Categories"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",
