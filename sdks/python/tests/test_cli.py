@@ -970,3 +970,77 @@ def test_json_flag_formats_api_errors_as_json():
     assert code == cli.EXIT_USAGE
     assert "Invalid API key" in payload["error"]
     assert "Traceback" not in out
+
+
+@pytest.mark.parametrize(
+    "threshold, expected_code, verdict, grader_gate",
+    [("0.8", cli.EXIT_OK, "PASSED", "PASS"),
+     ("0.95", cli.EXIT_GATE_FAILED, "FAILED", "FAIL")],
+)
+@respx.mock
+def test_eval_run_markdown_gate(tmp_path, threshold, expected_code, verdict, grader_gate):
+    row = dict(run_row(), project_id=PROJECT_ID)
+    row["summary"]["p95_latency_ms"] = 120
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(base_args(
+        write_config(tmp_path), "--wait", "--min-score", f"accuracy={threshold}",
+        "--format", "markdown", "--web-url", "https://web.test",
+    ))
+
+    assert code == expected_code
+    assert out.startswith(f"## Anvil evaluation - {verdict}\n")
+    assert f"| accuracy | 0.900 | {grader_gate} | 120.00 | 0.001200 |" in out
+    assert f"[View run](https://web.test/p/{PROJECT_ID}/evals/{RUN_ID})" in out
+    assert "created (" not in out
+    assert "completed: 3/3" not in out
+    if expected_code == cli.EXIT_GATE_FAILED:
+        assert "0.900 &lt; 0.950" in out
+
+
+@respx.mock
+def test_eval_run_markdown_baseline_regression(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANVIL_WEB_URL", raising=False)
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(200, json=comparison("regressed"))
+    )
+
+    code, out = invoke(base_args(
+        write_config(tmp_path), "--wait", "--baseline-run", BASELINE_ID, "--format", "markdown",
+    ))
+
+    assert code == cli.EXIT_GATE_FAILED
+    assert "| accuracy | 0.900 | FAIL | - | 0.001200 |" in out
+    assert f"[Run API details]({BASE}/v1/eval-runs/{RUN_ID})" in out
+    assert "accuracy regressed" in out
+    assert "compared on" not in out
+
+
+@respx.mock
+def test_eval_run_markdown_no_wait_and_timeout(tmp_path):
+    row = run_row(status="running")
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+
+    config = write_config(tmp_path)
+    code, out = invoke(base_args(config, "--format", "markdown"))
+    assert code == cli.EXIT_OK
+    assert out.startswith("## Anvil evaluation - NOT GATED\n")
+
+    code, out = invoke(base_args(config, "--format", "markdown", "--wait", "--timeout", "0"))
+    assert code == cli.EXIT_RUN_INCOMPLETE
+    assert out.startswith("## Anvil evaluation - INCOMPLETE\n")
+    assert "did not finish" in out
+
+
+@respx.mock
+def test_eval_run_explicit_text_matches_default(tmp_path):
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    args = base_args(write_config(tmp_path), "--wait", "--min-score", "accuracy=0.8")
+    assert invoke(args + ["--format", "text"]) == invoke(args)
