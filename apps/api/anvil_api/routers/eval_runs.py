@@ -1,6 +1,7 @@
 """Eval run APIs and job-queue producer (plan/evaluation.md §3)."""
 
 import logging
+import math
 import uuid
 from datetime import UTC, datetime
 
@@ -33,11 +34,12 @@ from ..schemas.evaluation import (
     EvalRunOut,
     GraderConfig,
     GraderInfo,
+    PowerEstimateOut,
     PromptVersionRef,
     RunComparison,
     TargetConfig,
 )
-from ..services.analysis import ClusterBy, compare_runs
+from ..services.analysis import ClusterBy, compare_runs, estimate_required_n
 from ..services.graders_catalog import (
     announced_judges_available,
     announced_plugins,
@@ -320,6 +322,71 @@ async def list_eval_runs(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
     return await run_outs(list(rows.scalars()), session)
+
+
+@router.get("/projects/{project_id}/evals/power-estimate", response_model=PowerEstimateOut)
+async def estimate_eval_power(
+    project_id: uuid.UUID,
+    mde: float = Query(gt=0, le=1),
+    baseline_std: float | None = Query(default=None, gt=0),
+    baseline_rate: float | None = Query(default=None, gt=0, lt=1),
+    alpha: float = Query(default=0.05, gt=0, lt=1),
+    power: float = Query(default=0.8, gt=0, lt=1),
+    correlation: float | None = Query(default=None, ge=-1, le=1),
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """How many items a dataset needs to detect an `mde` shift at the given power."""
+    await owned_project(project_id, caller, session)
+
+    def invalid(message: str) -> HTTPException:
+        return HTTPException(
+            422, detail={"code": "invalid_power_params", "message": message}
+        )
+
+    numbers = [mde, alpha, power]
+    if baseline_std is not None:
+        numbers.append(baseline_std)
+    if baseline_rate is not None:
+        numbers.append(baseline_rate)
+    if correlation is not None:
+        numbers.append(correlation)
+    if not all(math.isfinite(value) for value in numbers):
+        raise invalid("Power-estimate parameters must be finite numbers")
+    if (baseline_std is None) == (baseline_rate is None):
+        raise invalid("Provide exactly one of baseline_std or baseline_rate")
+    if correlation is not None and correlation >= 1:
+        raise invalid("correlation must be less than 1 for a paired estimate")
+
+    std = (
+        baseline_std
+        if baseline_std is not None
+        else math.sqrt(baseline_rate * (1 - baseline_rate))
+    )
+    paired = correlation is not None
+    note = (
+        "Paired estimate: required_n is the number of paired items, using the "
+        "assumed correlation between paired scores."
+        if paired
+        else "Unpaired estimate: required_n is the sample size per group for two "
+        "independent sets of items."
+    )
+    return PowerEstimateOut(
+        required_n=estimate_required_n(
+            mde=mde,
+            baseline_std=std,
+            alpha=alpha,
+            power=power,
+            correlation=correlation,
+        ),
+        mode="paired" if paired else "unpaired",
+        mde=mde,
+        baseline_std=std,
+        alpha=alpha,
+        power=power,
+        correlation=correlation,
+        note=note,
+    )
 
 
 @router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)

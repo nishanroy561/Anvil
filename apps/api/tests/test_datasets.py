@@ -808,3 +808,55 @@ async def test_list_dataset_items_filters_by_query_and_edited_status(tenant, ten
             f"/v1/datasets/{dataset['id']}/items", params={"q": "reset", "edited": "true"}
         )
     ).status_code == 404
+
+
+async def test_power_estimate_unpaired_paired_binary_and_floor(tenant):
+    url = f"/v1/projects/{tenant.project_id}/evals/power-estimate"
+
+    unpaired = await tenant.client.get(
+        url, params={"mde": 0.1, "baseline_std": 1.0}
+    )
+    assert unpaired.status_code == 200, unpaired.text
+    body = unpaired.json()
+    assert body["required_n"] == 1570
+    assert body["mode"] == "unpaired"
+    assert "per group" in body["note"]
+
+    paired = await tenant.client.get(
+        url, params={"mde": 0.1, "baseline_std": 1.0, "correlation": 0.5}
+    )
+    assert paired.json()["required_n"] == 785
+    assert paired.json()["mode"] == "paired"
+
+    binary = await tenant.client.get(
+        url, params={"mde": 0.1, "baseline_rate": 0.5}
+    )
+    assert binary.json()["required_n"] == 393
+    assert binary.json()["baseline_std"] == 0.5
+
+    floored = await tenant.client.get(
+        url, params={"mde": 1.0, "baseline_std": 0.1}
+    )
+    assert floored.json()["required_n"] == 30
+
+
+async def test_power_estimate_validates_params_and_tenancy(tenant, tenant_factory):
+    url = f"/v1/projects/{tenant.project_id}/evals/power-estimate"
+    bad_params = [
+        {"mde": 0, "baseline_std": 1.0},
+        {"mde": 1.1, "baseline_std": 1.0},
+        {"mde": 0.1},
+        {"mde": 0.1, "baseline_std": 1.0, "baseline_rate": 0.5},
+        {"mde": 0.1, "baseline_std": 1.0, "alpha": 0},
+        {"mde": 0.1, "baseline_std": 1.0, "power": 1},
+        {"mde": 0.1, "baseline_std": 1.0, "correlation": 1},
+    ]
+    for params in bad_params:
+        res = await tenant.client.get(url, params=params)
+        assert res.status_code == 422, params
+
+    other = await tenant_factory()
+    cross_tenant = await other.client.get(
+        url, params={"mde": 0.1, "baseline_std": 1.0}
+    )
+    assert cross_tenant.status_code == 404
