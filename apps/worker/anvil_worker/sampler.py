@@ -112,12 +112,14 @@ def sample(rows: list[dict], rate: float, cap: int = MAX_PER_RUN) -> list[dict]:
 async def score_trace(monitor: dict, trace: dict, model_factory=None) -> dict:
     """Grades one trace's root input/output. Never raises."""
     graders = (monitor.get("grader_config") or {}).get("graders", [])
+    raw_cost = trace.get("total_cost_usd")
     context = GradeContext(
         input=trace.get("input"),
         # Live traffic has no expected_output; reference-comparing graders error.
         expected_output=None,
         metadata=trace.get("metadata"),
         model_factory=model_factory,
+        cost_usd=float(raw_cost) if raw_cost is not None else None,
     )
     scores: dict = {}
     for spec in graders:

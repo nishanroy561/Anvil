@@ -106,6 +106,12 @@ async def test_import_checks_project_and_dataset_ownership(tenant_factory):
     ("jsonl", b"\xff", 422),
     ("csv", b'input\nfirst\n"unterminated', 422),
     ("csv", b"unknown\nfirst", 422),
+], ids=[
+    "jsonl-payload-too-large",
+    "jsonl-too-many-rows",
+    "jsonl-invalid-utf8",
+    "csv-malformed-quoting",
+    "csv-unknown-column",
 ])
 async def test_import_rejects_invalid_files_without_writing(tenant, format, data, status):
     dataset = await make_dataset(tenant)

@@ -76,6 +76,35 @@ async def owned_run(run_id: uuid.UUID, caller: Caller, session: AsyncSession) ->
     return run
 
 
+async def require_free_run_slot(project_id: uuid.UUID, session: AsyncSession) -> None:
+    limit = get_settings().max_concurrent_runs
+    active = await session.scalar(
+        select(func.count())
+        .select_from(EvalRun)
+        .where(EvalRun.project_id == project_id, EvalRun.status.in_(ACTIVE_STATUSES))
+    ) or 0
+    if active >= limit:
+        raise HTTPException(
+            429,
+            detail={
+                "code": "too_many_runs",
+                "message": (
+                    f"{active} runs are already queued or running (limit "
+                    f"{limit}). Wait for one to finish."
+                ),
+            },
+        )
+
+
+async def enqueue(run_id: uuid.UUID) -> None:
+    try:
+        await get_redis().xadd(EVAL_JOBS_STREAM, {"run_id": str(run_id)})
+    except RedisError:
+        # The row exists and is queued; a runner sweep will pick it up even if
+        # the enqueue was lost, so this is degraded-but-correct, not a failure.
+        log.exception("failed to enqueue eval run %s; leaving it queued for sweep", run_id)
+
+
 async def runnable_item_count(
     dataset: Dataset, session: AsyncSession, snapshot: DatasetSnapshot | None = None
 ) -> int:
@@ -144,8 +173,6 @@ async def create_eval_run(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    settings = get_settings()
-
     dataset = await session.get(Dataset, body.dataset_id)
     if dataset is None:
         raise NOT_FOUND
@@ -171,22 +198,7 @@ async def create_eval_run(
 
     item_count = await runnable_item_count(dataset, session, snapshot)
 
-    active = await session.scalar(
-        select(func.count())
-        .select_from(EvalRun)
-        .where(EvalRun.project_id == project.id, EvalRun.status.in_(ACTIVE_STATUSES))
-    ) or 0
-    if active >= settings.max_concurrent_runs:
-        raise HTTPException(
-            429,
-            detail={
-                "code": "too_many_runs",
-                "message": (
-                    f"{active} runs are already queued or running (limit "
-                    f"{settings.max_concurrent_runs}). Wait for one to finish."
-                ),
-            },
-        )
+    await require_free_run_slot(project.id, session)
 
     validate_run_config(body.target, body.graders)
 
@@ -204,13 +216,7 @@ async def create_eval_run(
     session.add(run)
     await session.commit()
     await session.refresh(run)
-
-    try:
-        await get_redis().xadd(EVAL_JOBS_STREAM, {"run_id": str(run.id)})
-    except RedisError:
-        # The row exists and is queued; a runner sweep will pick it up even if
-        # the enqueue was lost, so this is degraded-but-correct, not a failure.
-        log.exception("failed to enqueue eval run %s; leaving it queued for sweep", run.id)
+    await enqueue(run.id)
 
     return EvalRunOut.model_validate(run)
 
@@ -376,4 +382,62 @@ async def cancel_eval_run(
     run.completed_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(run)
+    return EvalRunOut.model_validate(run)
+
+
+@router.post("/projects/{project_id}/eval-runs/{run_id}/retry-errors", response_model=EvalRunOut)
+async def retry_eval_errors(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Queues a finished run again for only what failed.
+
+    An item whose target call failed loses its row and is run again. An item with
+    a failed grader keeps its output and loses just that grader's entry. The
+    worker fills in whatever is missing, so successful results are not touched.
+    """
+    project = await owned_project(project_id, caller, session)
+    # Locked so that two retries at once cannot both queue the run.
+    run = await session.get(EvalRun, run_id, with_for_update=True)
+    if run is None or run.project_id != project.id:
+        raise NOT_FOUND
+    if run.status not in ("completed", "failed"):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_not_retryable",
+                "message": f"Only a finished run can be retried; this one is {run.status}.",
+            },
+        )
+
+    rows = (
+        await session.execute(select(EvalResult).where(EvalResult.run_id == run.id))
+    ).scalars().all()
+    failed_items = [r for r in rows if r.error is not None]
+    failed_grades = [
+        r
+        for r in rows
+        if r.error is None and any("error" in entry for entry in (r.scores or {}).values())
+    ]
+    if not failed_items and not failed_grades:
+        raise HTTPException(
+            409,
+            detail={"code": "nothing_to_retry", "message": "This run has no errors to retry."},
+        )
+    await require_free_run_slot(project.id, session)
+
+    for row in failed_items:
+        await session.delete(row)
+    for row in failed_grades:
+        row.scores = {name: e for name, e in row.scores.items() if "error" not in e}
+
+    run.status = "queued"
+    run.progress = len(rows) - len(failed_items)
+    run.summary = None
+    run.completed_at = None
+    await session.commit()
+    await session.refresh(run)
+    await enqueue(run.id)
     return EvalRunOut.model_validate(run)
