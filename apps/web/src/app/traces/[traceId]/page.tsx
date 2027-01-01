@@ -96,6 +96,12 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
           <CopyButton value={trace.id} label="Copy trace id" />
 
           <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <Link
+              href={`/traces/compare?a=${encodeURIComponent(trace.id)}`}
+              className="btn-ghost"
+            >
+              Compare
+            </Link>
             <button
               type="button"
               onClick={() => setShowTraceIO((v) => !v)}
