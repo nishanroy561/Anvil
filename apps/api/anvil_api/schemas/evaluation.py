@@ -110,9 +110,30 @@ class GraderConfig(BaseModel):
 class EvalRunCreate(BaseModel):
     dataset_id: uuid.UUID
     snapshot_id: uuid.UUID | None = None
+    prompt_version_id: uuid.UUID | None = None
     name: str = Field(min_length=1, max_length=256)
     target: TargetConfig = Field(default_factory=TargetConfig)
     graders: list[GraderConfig] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def _prompt_version_is_the_only_prompt(self):
+        if self.prompt_version_id is not None:
+            if self.target.mode == "rescore":
+                raise ValueError("prompt_version_id can't be used in rescore mode, which sends no prompt")
+            if self.target.prompt is not None:
+                raise ValueError("set only one of prompt_version_id or target.prompt")
+        return self
+
+
+class PromptVersionRef(BaseModel):
+    """Names the prompt version a run used. `name` is the prompt's current name."""
+
+    id: uuid.UUID
+    template_id: uuid.UUID
+    name: str
+    version: int
+
+    model_config = {"from_attributes": True}
 
 
 class EvalRunOut(BaseModel):
@@ -120,6 +141,8 @@ class EvalRunOut(BaseModel):
     project_id: uuid.UUID
     dataset_id: uuid.UUID
     snapshot_id: uuid.UUID | None
+    prompt_version_id: uuid.UUID | None
+    prompt_version: PromptVersionRef | None = None  # not a column: `run_outs` looks it up
     name: str
     status: str
     target_config: dict | None

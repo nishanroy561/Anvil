@@ -79,6 +79,10 @@ class EvalRun(Base, PkUuidMixin, CreatedAtMixin):
     snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("dataset_snapshots.id"), nullable=True
     )
+    # A label only: the text and config the run uses are copied into `target_config`.
+    prompt_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("prompt_versions.id"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(256))
     status: Mapped[str] = mapped_column(String(16), default="queued")
     target_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
