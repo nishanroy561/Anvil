@@ -183,18 +183,28 @@ class Api:
         self._client.close()
 
 
-def wait_for(api: Api, run_id: str, timeout_s: float, out) -> dict:
+def wait_for(api: Api, run_id: str, timeout_s: float, out, *, quiet: bool = False) -> dict:
     deadline = time.time() + timeout_s
     last = -1
     while time.time() < deadline:
         run = api.get_run(run_id)
         if run["progress"] != last:
             last = run["progress"]
-            print(f"  {run['status']}: {run['progress']}/{run['total']}", file=out, flush=True)
+            if not quiet:
+                print(
+                    f"  {run['status']}: {run['progress']}/{run['total']}",
+                    file=out,
+                    flush=True,
+                )
         if run["status"] in TERMINAL:
             return run
         time.sleep(POLL_INTERVAL_S)
     raise TimeoutError(f"run {run_id} did not finish within {timeout_s:.0f}s")
+
+
+def _emit_json(data: Any, out, *, compact: bool = False, flush: bool = False) -> None:
+    indent = None if compact else 2
+    print(json.dumps(data, indent=indent), file=out, flush=flush)
 
 
 def _fmt(value: float | None, digits: int = 3) -> str:
@@ -275,12 +285,14 @@ def check_thresholds(run: dict, thresholds: dict[str, float], out) -> list[str]:
     return failures
 
 
-def check_regressions(comparison: dict, out) -> list[str]:
+def check_regressions(comparison: dict, out, *, quiet: bool = False) -> list[str]:
     """Fail only on a significant regression; inconclusive verdicts do not block."""
     failures = []
-    print(f"\n  compared on {comparison['compared_items']} items"
-          + (" (partial - the dataset changed between runs)" if comparison.get("partial") else ""),
-          file=out)
+    if not quiet:
+        partial_note = (
+            " (partial - the dataset changed between runs)" if comparison.get("partial") else ""
+        )
+        print(f"\n  compared on {comparison['compared_items']} items{partial_note}", file=out)
     for g in comparison.get("graders", []):
         verdict = g["verdict"]
         ci = g.get("ci")
@@ -290,13 +302,35 @@ def check_regressions(comparison: dict, out) -> list[str]:
                 f"{g['grader']} regressed {detail}"
                 + (f" (95% CI {ci[0]:.3f}..{ci[1]:.3f})" if ci else "")
             )
-            print(f"  {g['grader']}: REGRESSED {detail}", file=out)
+            if not quiet:
+                print(f"  {g['grader']}: REGRESSED {detail}", file=out)
         elif verdict == "improved":
-            print(f"  {g['grader']}: improved {detail}", file=out)
+            if not quiet:
+                print(f"  {g['grader']}: improved {detail}", file=out)
         else:
             reason = g.get("reason") or "inconclusive"
-            print(f"  {g['grader']}: inconclusive ({reason}) {detail}", file=out)
+            if not quiet:
+                print(f"  {g['grader']}: inconclusive ({reason}) {detail}", file=out)
     return failures
+
+
+def _eval_run_payload(
+    run: dict,
+    *,
+    wait: bool,
+    passed: bool | None,
+    exit_code: int,
+    failures: list[str] | None = None,
+    comparison: dict | None = None,
+) -> dict[str, Any]:
+    return {
+        "run": run,
+        "passed": passed,
+        "exit_code": exit_code,
+        "wait": wait,
+        "failures": failures or [],
+        "comparison": comparison,
+    }
 
 
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
@@ -312,34 +346,93 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
     api = Api(base_url, api_key)
     try:
         run = api.create_run(body)
-        print(f"run {run['id']} created ({run['total']} items)", file=out)
+        if not args.json:
+            print(f"run {run['id']} created ({run['total']} items)", file=out)
         if not args.wait:
-            print("not waiting (--wait not given); no gate applied", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(run, wait=False, passed=None, exit_code=EXIT_OK),
+                    out,
+                )
+            else:
+                print("not waiting (--wait not given); no gate applied", file=out)
             return EXIT_OK
 
         try:
-            run = wait_for(api, run["id"], args.timeout, out)
+            run = wait_for(api, run["id"], args.timeout, out, quiet=args.json)
         except TimeoutError as exc:
-            print(f"\nFAIL: {exc}", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(
+                        run,
+                        wait=True,
+                        passed=False,
+                        exit_code=EXIT_RUN_INCOMPLETE,
+                        failures=[str(exc)],
+                    ),
+                    out,
+                )
+            else:
+                print(f"\nFAIL: {exc}", file=out)
             return EXIT_RUN_INCOMPLETE
 
         if run["status"] != "completed":
-            print(f"\nFAIL: run {run['status']}", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(
+                        run,
+                        wait=True,
+                        passed=False,
+                        exit_code=EXIT_RUN_INCOMPLETE,
+                        failures=[f"run {run['status']}"],
+                    ),
+                    out,
+                )
+            else:
+                print(f"\nFAIL: run {run['status']}", file=out)
             return EXIT_RUN_INCOMPLETE
 
-        print_results(run, out)
+        if not args.json:
+            print_results(run, out)
 
         failures = check_thresholds(run, thresholds, out)
+        comparison = None
         if args.baseline_run:
-            failures += check_regressions(api.compare(args.baseline_run, run["id"]), out)
+            comparison = api.compare(args.baseline_run, run["id"])
+            failures += check_regressions(comparison, out, quiet=args.json)
 
         if failures:
-            print("\nFAILED:", file=out)
-            for f in failures:
-                print(f"  - {f}", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(
+                        run,
+                        wait=True,
+                        passed=False,
+                        exit_code=EXIT_GATE_FAILED,
+                        failures=failures,
+                        comparison=comparison,
+                    ),
+                    out,
+                )
+            else:
+                print("\nFAILED:", file=out)
+                for f in failures:
+                    print(f"  - {f}", file=out)
             return EXIT_GATE_FAILED
 
-        print("\nPASSED", file=out)
+        if args.json:
+            _emit_json(
+                _eval_run_payload(
+                    run,
+                    wait=True,
+                    passed=True,
+                    exit_code=EXIT_OK,
+                    comparison=comparison,
+                ),
+                out,
+            )
+        else:
+            print("\nPASSED", file=out)
         return EXIT_OK
     finally:
         api.close()
@@ -372,6 +465,9 @@ def cmd_traces_tail(args: argparse.Namespace, out) -> int:
                         overlap = True
                         continue
                     seen.add(trace_id)
+                    if args.json:
+                        _emit_json(trace, out, compact=True, flush=True)
+                        continue
                     ms = trace.get("latency_ms")
                     latency = "-" if ms is None else f"{ms}ms"
                     model = trace.get("model") or "-"
@@ -471,6 +567,19 @@ def cmd_health(args: argparse.Namespace, out) -> int:
         with httpx.Client(base_url=base_url.rstrip("/"), timeout=5.0) as client:
             response = client.get("/healthz")
     except httpx.RequestError as exc:
+        if args.json:
+            _emit_json(
+                {
+                    "api": "unavailable",
+                    "db": "unknown",
+                    "redis": "unknown",
+                    "status_code": None,
+                    "healthy": False,
+                    "error": f"GET /healthz failed: {exc}",
+                },
+                out,
+            )
+            return EXIT_USAGE
         print("API: unavailable", file=out)
         print("DB: unknown", file=out)
         print("Redis: unknown", file=out)
@@ -493,14 +602,33 @@ def cmd_health(args: argparse.Namespace, out) -> int:
 
     db_ok = body.get("db") is True
     redis_ok = body.get("redis") is True
+    db_status = _health_status(body.get("db"))
+    redis_status = _health_status(body.get("redis"))
+    healthy = response.status_code == 200 and db_ok and redis_ok
+
+    if args.json:
+        payload: dict[str, Any] = {
+            "api": api_status,
+            "db": db_status,
+            "redis": redis_status,
+            "status_code": response.status_code,
+            "healthy": healthy,
+        }
+        if response.status_code not in (200, 503):
+            payload["error"] = f"GET /healthz returned HTTP {response.status_code}"
+            _emit_json(payload, out)
+            return EXIT_USAGE
+        _emit_json(payload, out)
+        return EXIT_OK if healthy else EXIT_GATE_FAILED
+
     print(f"API: {api_status}", file=out)
-    print(f"DB: {_health_status(body.get('db'))}", file=out)
-    print(f"Redis: {_health_status(body.get('redis'))}", file=out)
+    print(f"DB: {db_status}", file=out)
+    print(f"Redis: {redis_status}", file=out)
 
     if response.status_code not in (200, 503):
         print(f"error: GET /healthz returned HTTP {response.status_code}", file=out)
         return EXIT_USAGE
-    if response.status_code != 200 or not (db_ok and redis_ok):
+    if not healthy:
         return EXIT_GATE_FAILED
     return EXIT_OK
 
@@ -513,6 +641,7 @@ def build_parser() -> argparse.ArgumentParser:
     health.add_argument(
         "--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000"
     )
+    health.add_argument("--json", action="store_true", help="output raw JSON")
     health.set_defaults(func=cmd_health)
 
     ev = sub.add_parser("eval", help="evaluation commands").add_subparsers(
@@ -534,6 +663,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="fail if any grader significantly regressed against this run",
     )
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds to wait")
+    run.add_argument("--json", action="store_true", help="output raw JSON")
     _add_connection_args(run)
     run.set_defaults(func=cmd_eval_run)
     traces = sub.add_parser("traces", help="trace commands").add_subparsers(
@@ -547,6 +677,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--interval", type=float, default=2, help="seconds between polls (default: 2)"
     )
     tail.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+    tail.add_argument("--json", action="store_true", help="output newline-delimited JSON")
     tail.set_defaults(func=cmd_traces_tail)
 
     datasets = sub.add_parser("datasets", help="dataset commands").add_subparsers(
@@ -574,14 +705,22 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, out=None) -> int:
     out = out or sys.stdout
     args = build_parser().parse_args(argv)
+    as_json = bool(getattr(args, "json", False))
     try:
         return args.func(args, out)
     except CliError as exc:
-        print(f"error: {exc}", file=out)
+        if as_json:
+            _emit_json({"error": str(exc)}, out)
+        else:
+            print(f"error: {exc}", file=out)
         return EXIT_USAGE
     except Exception as exc:  # noqa: BLE001
         # Unexpected errors are infrastructure failures (exit 3), not gate verdicts (exit 1).
-        print(f"error: {type(exc).__name__}: {exc}", file=out)
+        message = f"{type(exc).__name__}: {exc}"
+        if as_json:
+            _emit_json({"error": message}, out)
+        else:
+            print(f"error: {message}", file=out)
         return EXIT_USAGE
 
 
