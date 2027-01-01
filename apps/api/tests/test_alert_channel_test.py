@@ -5,6 +5,7 @@ import logging
 import httpx
 import pytest
 import respx
+from anvil_api.config import get_settings
 from anvil_api.services import alert_test
 
 from .conftest import requires_services
@@ -166,3 +167,15 @@ async def test_without_a_webhook_it_says_so(tenant):
     res = await tenant.client.post(hook_path(tenant))
     assert res.status_code == 400
     assert res.json()["error"]["code"] == "no_webhook"
+
+
+@respx.mock
+async def test_the_private_webhook_setting_allows_a_local_target(tenant, monkeypatch):
+    monkeypatch.setattr(get_settings(), "allow_private_webhooks", True)
+    hook = respx.post("http://127.0.0.1:9000/hook").respond(204)
+    await save_hook(tenant, "http://127.0.0.1:9000/hook")
+
+    body = (await tenant.client.post(hook_path(tenant))).json()
+
+    assert body["delivered"] is True
+    assert hook.called
