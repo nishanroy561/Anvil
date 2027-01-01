@@ -1,0 +1,156 @@
+"""Pairwise judging with swapped positions. No services, no keys, no network."""
+
+import asyncio
+
+import pytest
+from anvil_worker import dogfood
+from anvil_worker.graders import GradeContext, judges
+from anvil_worker.graders.judges import PairwiseVerdict, judge_pairwise
+
+
+class FakeJudge:
+    """Answers each prompt with `choose(answer shown as A, answer shown as B)`."""
+
+    def __init__(self, choose):
+        self.choose = choose
+        self.prompts = []
+
+    async def ainvoke(self, prompt):
+        self.prompts.append(prompt)
+        shown = prompt.split("Answer A:\n")[1]
+        first, rest = shown.split("\n\nAnswer B:\n")
+        reply = self.choose(first, rest.split("\n\n")[0])
+        if isinstance(reply, Exception):
+            raise reply
+        raw = type("Raw", (), {"usage_metadata": {"input_tokens": 11, "output_tokens": 7}})()
+        parsed = PairwiseVerdict(winner=reply, reasoning=f"{first} was shown first")
+        return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+
+def prefer(answer):
+    return lambda first, _second: "A" if first == answer else "B"
+
+
+def compare(model, *, rubric="Be correct.", config=None):
+    context = GradeContext(model_factory=lambda _name: model)
+    config = config or {"model": "claude-sonnet-5"}
+    return asyncio.run(judge_pairwise("question", "left", "right", rubric, config, context))
+
+
+@pytest.mark.parametrize(("better", "score", "winner"), [("left", 1.0, "A"), ("right", 0.0, "B")])
+def test_a_consistent_winner_is_reported_in_the_callers_terms(better, score, winner):
+    result = compare(FakeJudge(prefer(better)))
+    assert result.score == score
+    assert result.detail["winner"] == winner
+    assert result.detail["position_inconsistent"] is False
+    assert [v["order"] for v in result.detail["verdicts"]] == ["AB", "BA"]
+    assert {v["winner"] for v in result.detail["verdicts"]} == {winner}
+
+
+@pytest.mark.parametrize("position", ["A", "B"])
+def test_choosing_the_same_position_twice_is_a_flagged_tie(position):
+    result = compare(FakeJudge(lambda _first, _second: position))
+    assert result.score == 0.5
+    assert result.detail["winner"] == "tie"
+    assert result.detail["position_inconsistent"] is True
+    assert "order was swapped" in result.reasoning
+
+
+def test_two_ties_are_a_tie_without_the_flag():
+    result = compare(FakeJudge(lambda _first, _second: "tie"))
+    assert result.score == 0.5
+    assert result.detail["position_inconsistent"] is False
+
+
+@pytest.mark.parametrize("tied_when_first", ["left", "right"])
+def test_a_win_in_only_one_order_is_a_tie(tied_when_first):
+    judge = FakeJudge(lambda first, _second: "tie" if first == tied_when_first else "A")
+    result = compare(judge)
+    assert result.score == 0.5
+    assert result.detail["winner"] == "tie"
+    assert result.detail["position_inconsistent"] is False
+    assert result.reasoning.startswith(tied_when_first), "the reasoning must explain the tie"
+
+
+def test_both_orders_are_sent_with_the_input_and_rubric():
+    judge = FakeJudge(prefer("left"))
+    compare(judge, rubric="  Prefer short answers.  ")
+    assert len(judge.prompts) == 2
+    assert all("question" in p and "Rubric:\nPrefer short answers.\n" in p for p in judge.prompts)
+    assert sorted(p.index("left") < p.index("right") for p in judge.prompts) == [False, True]
+
+
+def test_token_usage_covers_both_calls():
+    result = compare(FakeJudge(prefer("left")))
+    assert (result.tokens_in, result.tokens_out) == (22, 14)
+    assert result.model == "claude-sonnet-5"
+
+
+def test_a_bare_dict_reply_is_accepted_and_reports_no_usage():
+    class Bare:
+        async def ainvoke(self, _prompt):
+            return {"winner": "tie", "reasoning": "same"}
+
+    result = compare(Bare())
+    assert result.score == 0.5
+    assert result.tokens_in is None
+
+
+def test_an_unknown_winner_raises_instead_of_scoring():
+    class Confused:
+        async def ainvoke(self, _prompt):
+            return {"winner": "both", "reasoning": "?"}
+
+    with pytest.raises(ValueError, match="winner"):
+        compare(Confused())
+
+
+def test_one_failed_call_fails_the_comparison():
+    judge = FakeJudge(lambda first, _second: ValueError("bad request") if first == "right" else "A")
+    with pytest.raises(ValueError, match="bad request"):
+        compare(judge)
+    assert len(judge.prompts) == 2
+
+
+@pytest.mark.parametrize("rubric", ["", "   ", None])
+def test_a_rubric_is_required(rubric):
+    judge = FakeJudge(prefer("left"))
+    with pytest.raises(ValueError, match="rubric"):
+        compare(judge, rubric=rubric)
+    assert judge.prompts == []
+
+
+def test_a_rate_limit_is_retried(monkeypatch):
+    monkeypatch.setattr(judges, "BASE_BACKOFF_S", 0.0)
+    replies = iter([RuntimeError("rate limit"), "tie", "tie"])
+    judge = FakeJudge(lambda _first, _second: next(replies))
+    assert compare(judge).score == 0.5
+    assert len(judge.prompts) == 3
+
+
+def test_a_real_model_is_asked_for_the_pairwise_shape(monkeypatch):
+    schemas = []
+
+    class Chat:
+        def with_structured_output(self, schema, include_raw):
+            schemas.append((schema, include_raw))
+            return FakeJudge(prefer("left"))
+
+    monkeypatch.setattr(judges, "build_chat_model", lambda _name: Chat())
+    config = {"model": "claude-sonnet-5"}
+    result = asyncio.run(judge_pairwise("q", "left", "right", "r", config, GradeContext()))
+    assert result.score == 1.0
+    assert schemas == [(PairwiseVerdict, True)] * 2
+
+
+def test_both_calls_are_traced_with_the_winner_in_the_callers_terms(monkeypatch):
+    traces = []
+    client = type("Client", (), {"submit": lambda _self, trace: traces.append(trace)})()
+    monkeypatch.setattr(dogfood, "_client", client)
+    monkeypatch.setattr(dogfood, "_resolved", True)
+
+    compare(FakeJudge(prefer("right")))
+
+    assert [t.name for t in traces] == ["judge:pairwise"] * 2
+    assert [t.output["score"] for t in traces] == [0.0, 0.0]
+    assert traces[0].input != traces[1].input
