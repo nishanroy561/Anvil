@@ -361,6 +361,15 @@ class EvalRunner:
         if not rows:
             return
         async with transaction() as conn:
+            existing_run = await conn.scalar(
+                select(eval_runs.c.id)
+                .where(eval_runs.c.id == run_id)
+                .with_for_update()
+            )
+            if existing_run is None:
+                log.info("eval run %s was deleted before result persistence", run_id)
+                return
+
             await conn.execute(
                 insert(eval_results).values(rows).on_conflict_do_nothing(
                     index_elements=["run_id", "item_id"]
@@ -381,7 +390,7 @@ class EvalRunner:
     async def _is_cancelled(self, run_id: uuid.UUID) -> bool:
         async with transaction() as conn:
             status = await conn.scalar(select(eval_runs.c.status).where(eval_runs.c.id == run_id))
-        return status == "cancelled"
+        return status is None or status == "cancelled"
 
     async def _heartbeat(self, run_id: uuid.UUID) -> None:
         interval = get_settings().eval_heartbeat_s
@@ -397,8 +406,12 @@ class EvalRunner:
 
     async def _complete(self, run_id: uuid.UUID, run: dict) -> None:
         async with transaction() as conn:
-            status = await conn.scalar(select(eval_runs.c.status).where(eval_runs.c.id == run_id))
-            if status == "cancelled":
+            status = await conn.scalar(
+                select(eval_runs.c.status)
+                .where(eval_runs.c.id == run_id)
+                .with_for_update()
+            )
+            if status is None or status == "cancelled":
                 return
 
             rows = [

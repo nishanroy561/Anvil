@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
@@ -190,6 +190,35 @@ async def list_eval_runs(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
     return [EvalRunOut.model_validate(r) for r in rows.scalars()]
+
+
+@router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)
+async def delete_eval_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await owned_project(project_id, caller, session)
+    run = await session.scalar(
+        select(EvalRun)
+        .where(EvalRun.id == run_id, EvalRun.project_id == project.id)
+        .with_for_update()
+    )
+    if run is None:
+        raise NOT_FOUND
+    if run.status in ACTIVE_STATUSES:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_active",
+                "message": "Cancel the queued or running eval run before deleting it.",
+            },
+        )
+
+    await session.execute(delete(EvalResult).where(EvalResult.run_id == run.id))
+    await session.delete(run)
+    await session.commit()
 
 
 @router.get("/eval-runs/compare", response_model=RunComparison)
