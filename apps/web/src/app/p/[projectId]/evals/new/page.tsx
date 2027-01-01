@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { ApiError, createEvalRun, listDatasets, listGraders } from "@/lib/api";
-import type { Dataset, GraderInfo } from "@/lib/types";
+import type { Dataset, GraderInfo, PromptVersion } from "@/lib/types";
 import { GraderPicker, type GraderSelection } from "@/components/evals/GraderPicker";
+import { PromptPicker } from "@/components/evals/PromptPicker";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 function NewRunForm({ projectId }: { projectId: string }) {
@@ -21,6 +22,8 @@ function NewRunForm({ projectId }: { projectId: string }) {
   const [mode, setMode] = useState<"rescore" | "generate">("rescore");
   const [model, setModel] = useState("claude-sonnet-5");
   const [prompt, setPrompt] = useState("{{question}}");
+  const [promptSource, setPromptSource] = useState<"write" | "saved">("write");
+  const [version, setVersion] = useState<PromptVersion | null>(null);
   const [selection, setSelection] = useState<GraderSelection>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -47,6 +50,21 @@ function NewRunForm({ projectId }: { projectId: string }) {
     [selection, graders],
   );
 
+  const usesSaved = mode === "generate" && promptSource === "saved";
+
+  function pickVersion(next: PromptVersion | null) {
+    setVersion(next);
+    if (next?.config.model) setModel(next.config.model);
+  }
+
+  function target() {
+    if (mode === "rescore") return { mode };
+    const chosen = model.trim();
+    if (!usesSaved) return { mode, model: chosen, prompt };
+    // Left out when it matches the version, which already carries it.
+    return chosen === version?.config.model ? { mode } : { mode, model: chosen };
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
@@ -55,7 +73,8 @@ function NewRunForm({ projectId }: { projectId: string }) {
       const run = await createEvalRun({
         dataset_id: datasetId,
         name: name.trim() || `run ${new Date().toISOString().slice(0, 16)}`,
-        target: mode === "generate" ? { mode, model: model.trim(), prompt } : { mode },
+        ...(usesSaved && version ? { prompt_version_id: version.id } : {}),
+        target: target(),
         graders: Object.entries(selection).map(([n, config]) => ({ name: n, config })),
       });
       router.push(`/p/${projectId}/evals/${run.id}`);
@@ -164,7 +183,28 @@ function NewRunForm({ projectId }: { projectId: string }) {
         </div>
 
         {mode === "generate" && (
-          <div className="mt-3 flex flex-col gap-3 rounded-lg border border-line bg-iron-900 p-3">
+          <div className="mt-3 flex min-w-0 flex-col gap-3 rounded-lg border border-line bg-iron-900 p-3">
+            <div className="flex flex-wrap gap-4" role="radiogroup" aria-label="Prompt source">
+              {(
+                [
+                  ["write", "Write a prompt"],
+                  ["saved", "Saved prompt"],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} className="flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+                  <input
+                    type="radio"
+                    name="prompt-source"
+                    checked={promptSource === value}
+                    onChange={() => {
+                      setVersion(null);
+                      setPromptSource(value);
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
             <label className="flex flex-col gap-1">
               <span className="text-2xs font-medium text-ink-muted">Model</span>
               <input
@@ -173,18 +213,27 @@ function NewRunForm({ projectId }: { projectId: string }) {
                 required
                 className="field font-mono"
               />
+              {usesSaved && version?.config.model && version.config.model !== model.trim() && (
+                <span className="text-2xs text-ink-muted [overflow-wrap:anywhere]">
+                  Replaces this version&apos;s saved model, {version.config.model}.
+                </span>
+              )}
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-2xs font-medium text-ink-muted">
-                Prompt — <code className="text-ember">{"{{variable}}"}</code> fills from each item&apos;s input
-              </span>
-              <textarea
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                rows={4}
-                className="rounded-md border border-line bg-iron-950 p-2 font-mono text-2xs leading-relaxed text-ink focus:border-ember focus:outline-none"
-              />
-            </label>
+            {promptSource === "saved" ? (
+              <PromptPicker projectId={projectId} onPick={pickVersion} />
+            ) : (
+              <label className="flex flex-col gap-1">
+                <span className="text-2xs font-medium text-ink-muted">
+                  Prompt — <code className="text-ember">{"{{variable}}"}</code> fills from each item&apos;s input
+                </span>
+                <textarea
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  rows={4}
+                  className="rounded-md border border-line bg-iron-950 p-2 font-mono text-2xs leading-relaxed text-ink focus:border-ember focus:outline-none"
+                />
+              </label>
+            )}
             <p className="text-2xs text-ink-faint">
               Needs ANTHROPIC_API_KEY configured on the worker. Each item makes one model call.
             </p>
@@ -204,7 +253,13 @@ function NewRunForm({ projectId }: { projectId: string }) {
         <div className="flex items-center gap-3">
           <button
             type="submit"
-            disabled={submitting || graderCount === 0 || !datasetId || dataset?.item_count === 0}
+            disabled={
+              submitting ||
+              graderCount === 0 ||
+              !datasetId ||
+              dataset?.item_count === 0 ||
+              (usesSaved && !version)
+            }
             className="btn-ember h-9 px-5"
           >
             {submitting ? <Spinner className="text-iron-950" /> : "Start run"}

@@ -58,7 +58,11 @@ def _as_text(value: Any) -> str:
 async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, int | None, int | None]:
     """Produce output to grade. Returns (output, tokens_in, tokens_out)."""
     model_name = target.get("model")
-    prompt = _fill_template(target.get("prompt") or "{{input}}", item["input"])
+    prompt: Any = _fill_template(target.get("prompt") or "{{input}}", item["input"])
+    # Only runs made from a saved prompt version have system text.
+    system = _fill_template(target.get("system") or "", item["input"])
+    if system.strip():
+        prompt = [("system", system), ("human", prompt)]
 
     if model_factory is not None:
         model = model_factory(model_name)

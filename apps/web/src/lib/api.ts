@@ -299,6 +299,7 @@ export const getEvalResults = (runId: string, limit = 200, offset = 0) =>
 
 export const createEvalRun = (body: {
   dataset_id: string;
+  prompt_version_id?: string;
   name: string;
   target: { mode: "rescore" | "generate"; model?: string; prompt?: string };
   graders: { name: string; config: Record<string, unknown> }[];

@@ -120,6 +120,7 @@ dataset_items(
 
 eval_runs(
   id uuid pk, project_id fk, dataset_id fk,
+  prompt_version_id fk null,  -- saved prompt the run used; its text is copied to target_config
   name, status,               -- queued | running | completed | failed | cancelled
   target_config jsonb,        -- prompt template / model / params being tested
   grader_config jsonb,        -- list of checks + judge configs

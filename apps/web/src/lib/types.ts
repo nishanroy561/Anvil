@@ -254,12 +254,16 @@ export interface EvalRun {
   id: string;
   project_id: string;
   dataset_id: string;
+  prompt_version_id: string | null;
+  prompt_version: { id: string; template_id: string; name: string; version: number } | null;
   name: string;
   status: EvalRunStatus;
   target_config: {
     mode: string;
     model?: string | null;
     prompt?: string | null;
+    /** Only on runs made from a saved prompt version. */
+    system?: string | null;
     temperature?: number | null;
     max_tokens?: number | null;
   } | null;
