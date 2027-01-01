@@ -383,6 +383,7 @@ FULL = {"full"}
 # test below until someone decides its scope and adds it here.
 KEY_ROUTES = {
     "POST /v1/ingest/traces": INGEST,
+    "POST /v1/ingest/otlp": INGEST,
     "POST /v1/feedback": INGEST,
     "GET /v1/ingest/stats": FULL,
     "GET /v1/projects/{project_id}/datasets": READ,
