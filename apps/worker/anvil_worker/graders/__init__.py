@@ -40,6 +40,7 @@ class GradeContext:
     chunks: list | None = None
     metadata: dict | None = None
     model_factory: Any = None
+    cost_usd: float | None = None
 
 
 class Grader(Protocol):

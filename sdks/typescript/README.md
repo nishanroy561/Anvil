@@ -40,6 +40,7 @@ misconfigured: the queue sheds its *oldest* entries, counts them in
 | `trace(name, options?, fn)` | Root of a unit of work; `fn` receives the trace |
 | `span(name, options?, fn)` | Nests via `AsyncLocalStorage`, so it survives `await` |
 | `observe(fn, { type })` | Wrapper sugar — args in, resolved value out |
+| `wrapGemini(client)` | Records `@google/genai` `generateContent` calls as `llm` spans |
 | `startTrace(name)` / `startSpan(trace, name)` | Manual API; call `.end({ output })` |
 | `feedback({ traceId, rating, comment?, userRef? })` | End-user thumbs up/down (`-1` / `1`) |
 | `flush()` / `shutdown()` / `stats()` | Lifecycle and counters |
@@ -88,6 +89,29 @@ trace ones so a busy trace queue can't hide a lost vote.
 Downvoted traces show up in the dashboard's **failure inbox** — thumbs-down
 traces not yet in any dataset — where one click turns a real failure into a test
 case.
+
+## wrapGemini — Google Gemini calls
+
+Wrap a `@google/genai` client once and every `models.generateContent` call is
+recorded as an `llm` span: the model (`attributes.model`), the `contents` you
+sent, the text that came back, `usageMetadata` token counts, and how long the
+call took. The SDK does not depend on `@google/genai`.
+
+```ts
+import { GoogleGenAI } from "@google/genai";
+import * as anvil from "@anvil/sdk";
+
+const ai = anvil.wrapGemini(new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
+
+await anvil.trace("summarize", async () => {
+  const res = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: doc });
+  return res.text;
+});
+```
+
+Provider errors (rate limits, bad requests) mark the span `error` and are
+re-thrown unchanged. If recording a span fails, your call still returns
+normally. Streaming (`generateContentStream`) is not recorded yet.
 
 ## redact — scrub PII before it leaves your process
 

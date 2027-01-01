@@ -3,15 +3,39 @@
 import { useEffect, useState } from "react";
 import { listApiKeys, listProjects } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import type { ApiKey, Project } from "@/lib/types";
+import type { ApiKey, ApiKeyScope, Project } from "@/lib/types";
 import { UsagePanel } from "@/components/UsagePanel";
 import { CopyButton, ErrorNote, Spinner } from "@/components/ui";
 
-async function createKey(projectId: string, name: string) {
+const SCOPES: { value: ApiKeyScope; label: string }[] = [
+  { value: "full", label: "Full access" },
+  { value: "ingest", label: "Ingest: send traces and feedback" },
+  { value: "read", label: "Read only" },
+];
+
+/** Includes the year, which `formatDateTime` leaves out and an expiry date needs. */
+function describeExpiry(expiresAt: string | null) {
+  if (!expiresAt) return "no expiry";
+  const date = new Date(expiresAt);
+  const when = date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  return date.getTime() <= Date.now() ? `expired ${when}` : `expires ${when}`;
+}
+
+async function createKey(
+  projectId: string,
+  body: { name: string; scope: ApiKeyScope; expires_at: string | null },
+) {
   const res = await fetch(`/api/v1/projects/${projectId}/api-keys`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(body),
     credentials: "same-origin",
   });
   if (!res.ok) throw new Error("create failed");
@@ -32,6 +56,9 @@ export default function SettingsPage({ params }: { params: { projectId: string }
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newKeyName, setNewKeyName] = useState("");
+  const [newKeyScope, setNewKeyScope] = useState<ApiKeyScope>("full");
+  const [newKeyExpiry, setNewKeyExpiry] = useState("");
+  const [expiryError, setExpiryError] = useState(false);
   const [freshKey, setFreshKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -49,11 +76,23 @@ export default function SettingsPage({ params }: { params: { projectId: string }
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
+    // The picker has no timezone, so it is read as local time and sent as UTC.
+    const expiry = newKeyExpiry ? new Date(newKeyExpiry) : null;
+    if (expiry && expiry.getTime() <= Date.now()) {
+      setExpiryError(true);
+      return;
+    }
     setBusy(true);
     try {
-      const created = await createKey(projectId, newKeyName.trim() || "default");
+      const created = await createKey(projectId, {
+        name: newKeyName.trim() || "default",
+        scope: newKeyScope,
+        expires_at: expiry ? expiry.toISOString() : null,
+      });
       setFreshKey(created.key);
       setNewKeyName("");
+      setNewKeyScope("full");
+      setNewKeyExpiry("");
       setKeys(await listApiKeys(projectId));
     } catch {
       setError("Couldn't create the key. Try again.");
@@ -70,6 +109,13 @@ export default function SettingsPage({ params }: { params: { projectId: string }
       setError("Couldn't revoke the key. Try again.");
     }
   }
+
+  const ingestSnippet = [
+    "curl -X POST http://localhost:8000/v1/ingest/traces \\",
+    '  -H "Authorization: Bearer ak_REPLACE_WITH_YOUR_KEY" \\',
+    '  -H "Content-Type: application/json" \\',
+    `  -d '{"traces":[{"id":"00000000-0000-0000-0000-000000000000","name":"my-first-trace","started_at":"2027-01-01T00:00:00Z"}]}'`,
+  ].join("\n");
 
   return (
     <div className="flex h-screen flex-col overflow-y-auto">
@@ -98,6 +144,18 @@ export default function SettingsPage({ params }: { params: { projectId: string }
             ) : (
               <Spinner />
             )}
+          </div>
+        </section>
+
+        <section>
+          <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Quickstart</h2>
+          <div className="rounded-lg border border-line bg-iron-900 p-4">
+            <div className="flex items-start gap-2">
+              <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-2xs text-ink-muted">
+                <code>{ingestSnippet}</code>
+              </pre>
+              <CopyButton value={ingestSnippet} label="Copy curl snippet" />
+            </div>
           </div>
         </section>
 
@@ -131,6 +189,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
                     className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/50 px-4 py-2.5 last:border-b-0"
                   >
                     <code className="font-mono text-2xs text-ink">{k.key_prefix}…</code>
+                    <CopyButton value={k.key_prefix} label="Copy key prefix" />
                     <span className="min-w-0 flex-1 truncate text-[13px] text-ink-muted">{k.name}</span>
                     <span className="font-mono text-2xs text-ink-faint">
                       {formatDateTime(k.created_at)}
@@ -146,23 +205,58 @@ export default function SettingsPage({ params }: { params: { projectId: string }
                         revoke
                       </button>
                     )}
+                    <span className="w-full font-mono text-2xs text-ink-faint">
+                      {k.scope} · {describeExpiry(k.expires_at)}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
           </div>
 
-          <form onSubmit={onCreate} className="mt-3 flex gap-2">
+          <form onSubmit={onCreate} className="mt-3 flex flex-wrap items-end gap-2">
             <input
               value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)}
               placeholder="Key name (e.g. production)"
               aria-label="New key name"
-              className="field flex-1"
+              className="field w-full"
             />
+            <label className="flex min-w-48 flex-1 flex-col gap-1">
+              <span className="font-mono text-2xs text-ink-faint">Scope</span>
+              <select
+                value={newKeyScope}
+                onChange={(e) => setNewKeyScope(e.target.value as ApiKeyScope)}
+                className="field w-full cursor-pointer"
+              >
+                {SCOPES.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-w-48 flex-1 flex-col gap-1">
+              <span className="font-mono text-2xs text-ink-faint">Expires (optional)</span>
+              <input
+                type="datetime-local"
+                value={newKeyExpiry}
+                onChange={(e) => {
+                  setNewKeyExpiry(e.target.value);
+                  setExpiryError(false);
+                }}
+                aria-invalid={expiryError}
+                className="field w-full"
+              />
+            </label>
             <button type="submit" disabled={busy} className="btn-ember">
               {busy ? <Spinner className="text-iron-950" /> : "Create key"}
             </button>
+            {expiryError && (
+              <p role="alert" className="w-full text-[13px] text-status-error">
+                The expiry date must be in the future.
+              </p>
+            )}
           </form>
         </section>
 

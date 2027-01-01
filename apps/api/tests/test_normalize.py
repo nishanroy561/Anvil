@@ -11,6 +11,7 @@ from anvil_api.services.normalize import (
     CLOCK_ADJUSTED_FLAG,
     ORIGINAL_BYTES,
     ORPHANED_FLAG,
+    ORPHANED_PARENT_KEY,
     TRUNCATED_FLAG,
     normalize_trace,
 )
@@ -173,6 +174,16 @@ def test_self_and_cyclic_repairs_are_marked_too():
     assert selfish["attributes"][ORPHANED_FLAG] is True
     broken = [s for s in (first, second) if s["parent_span_id"] is None]
     assert broken and all(s["attributes"][ORPHANED_FLAG] is True for s in broken)
+
+
+def test_a_missing_parent_id_is_kept_for_the_worker():
+    """The parent may be in another batch of the same trace, and the worker can
+    only restore the link if it knows which span it pointed at. A self-parent or
+    cycle has nothing to restore."""
+    orphan, selfish = _span(A, parent=MISSING), _span(B, parent=B)
+    normalize_trace(_trace(spans=[orphan, selfish]), MAX_FIELD)
+    assert orphan["attributes"][ORPHANED_PARENT_KEY] == MISSING
+    assert ORPHANED_PARENT_KEY not in selfish["attributes"]
 
 
 def test_a_genuine_root_is_not_marked_an_orphan():

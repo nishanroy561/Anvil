@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useMemo, useState } from "react";
 import { formatDuration } from "@/lib/format";
 import type { TraceDetail } from "@/lib/types";
-import { buildWaterfall, rulerTicks, type WaterfallRow } from "@/lib/waterfall";
+import { buildWaterfall, rulerTicks, spanDurationShare, type WaterfallRow } from "@/lib/waterfall";
 import { SPAN_COLORS } from "./spanColors";
 
 const ROW_H = 28;
@@ -80,6 +80,12 @@ export function Waterfall({
               </span>
             ))}
           </div>
+          <div
+            className="sticky right-0 z-[1] w-16 shrink-0 border-l border-line bg-iron-950 px-2 py-1.5 text-right font-mono text-2xs uppercase tracking-wider text-ink-muted"
+            title="Share of elapsed trace time; spans can overlap"
+          >
+            % trace
+          </div>
         </div>
 
         <div role="list" aria-label="Span waterfall">
@@ -92,13 +98,19 @@ export function Waterfall({
             const isSelected = s.id === selectedId;
             const hasChildren = row.children.length > 0;
             const isCollapsed = collapsed.has(s.id);
+            const share = spanDurationShare(row, model.elapsedMs);
+            const durationLabel = row.openEnded
+              ? trace.status === "abandoned"
+                ? "abandoned"
+                : "still running…"
+              : formatDuration(row.endMs - row.startMs);
 
             return (
               <div
                 key={s.id}
                 role="listitem"
                 className={clsx(
-                  "flex border-b border-line/40 transition-colors duration-150",
+                  "group flex border-b border-line/40 transition-colors duration-150",
                   isSelected ? "bg-iron-800" : "hover:bg-iron-850",
                 )}
                 style={{ height: ROW_H }}
@@ -162,7 +174,7 @@ export function Waterfall({
                 <button
                   type="button"
                   onClick={() => onSelect(s.id)}
-                  aria-label={`${s.name}, ${row.openEnded ? "still running" : formatDuration(row.endMs - row.startMs)}`}
+                  aria-label={`${s.name}, ${durationLabel}, ${share === null ? "share unavailable" : `${share} of elapsed trace time`}`}
                   className="relative min-w-0 flex-1 cursor-pointer overflow-hidden"
                 >
                   {ticks.slice(1, -1).map((t) => (
@@ -198,13 +210,20 @@ export function Waterfall({
                         : { left: `${Math.min(leftPct + widthPct, 97)}%`, paddingLeft: 6 }
                     }
                   >
-                    {row.openEnded
-                      ? trace.status === "abandoned"
-                        ? "abandoned"
-                        : "still running…"
-                      : formatDuration(row.endMs - row.startMs)}
+                    {durationLabel}
                   </span>
                 </button>
+                <div
+                  aria-hidden="true"
+                  title={share === null ? "Share unavailable" : `${share} of elapsed trace time`}
+                  className={clsx(
+                    "sticky right-0 z-[1] flex w-16 shrink-0 items-center justify-end border-l border-line/40 px-2 font-mono text-2xs tabular-nums",
+                    isSelected ? "bg-iron-800" : "bg-iron-950 group-hover:bg-iron-850",
+                    isHot ? "font-medium text-ember-bright" : "text-ink-muted",
+                  )}
+                >
+                  {share ?? "—"}
+                </div>
               </div>
             );
           })}

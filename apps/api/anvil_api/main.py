@@ -17,11 +17,13 @@ from .routers import (
     auth,
     datasets,
     eval_runs,
+    eval_schedules,
     feedback,
     health,
     ingest,
     monitors,
     projects,
+    prompts,
     traces,
     usage,
 )
@@ -89,6 +91,8 @@ app.include_router(ingest.router)
 app.include_router(traces.router)
 app.include_router(datasets.router)
 app.include_router(eval_runs.router)
+app.include_router(eval_schedules.router)
+app.include_router(prompts.router)
 app.include_router(monitors.router)
 app.include_router(alerts.router)
 app.include_router(feedback.router)

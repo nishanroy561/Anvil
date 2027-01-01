@@ -80,6 +80,19 @@ outputs, so it will outlive the trace it came from (which matters in step 6).
 Add a few more while you are here: go to `/traces`, filter `status=error`, select
 several, and promote those too. Ten items is enough to measure something.
 
+### Bring an existing dataset
+
+Open an existing dataset and choose **Import items**. A UTF-8 JSONL file
+contains one object per line with an `input` field and optional
+`expected_output` and `metadata`. A CSV file uses those headers and accepts
+JSON values or plain text in `input` and `expected_output`. Its `metadata`
+cell, if supplied, must be a JSON object or null.
+
+Each upload can contain up to 1,000 rows and 1 MiB. The report lists invalid
+rows by file line. The optional duplicate check compares inputs and expected
+outputs against the uploaded rows and the current dataset. An imported
+`metadata.recorded_output` remains separate from the expected output.
+
 ## 4. Score it (about 45 seconds)
 
 `/p/<project>/evals` → **New run** → pick `user-reported` → mode **rescore** → pick

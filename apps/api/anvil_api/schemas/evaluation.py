@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class DatasetCreate(BaseModel):
@@ -22,6 +22,7 @@ class DatasetOut(BaseModel):
     description: str | None
     created_at: datetime
     item_count: int = 0
+    last_run_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -34,6 +35,17 @@ class DatasetItemIn(BaseModel):
 
 class DatasetItemsCreate(BaseModel):
     items: list[DatasetItemIn] = Field(min_length=1, max_length=1000)
+
+
+class DatasetImportRowError(BaseModel):
+    row: int
+    message: str
+
+
+class DatasetImportResult(BaseModel):
+    imported: int
+    duplicates: int
+    errors: list[DatasetImportRowError]
 
 
 class DatasetItemUpdate(BaseModel):
@@ -58,6 +70,14 @@ class DatasetItemPage(BaseModel):
     total: int
 
 
+class DatasetSnapshotOut(BaseModel):
+    id: uuid.UUID
+    dataset_id: uuid.UUID
+    version: int
+    created_at: datetime
+    item_count: int
+
+
 class PromoteRequest(BaseModel):
     trace_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
 
@@ -67,14 +87,19 @@ class PromoteResult(BaseModel):
     skipped: int  # traces not found in this project, or already promoted here
 
 
+# Shared with `schemas/prompts.py`, so a saved prompt always fits an eval target.
+Temperature = Annotated[float, Field(ge=0, le=2)]
+MaxTokens = Annotated[int, Field(ge=1, le=32_000)]
+
+
 class TargetConfig(BaseModel):
     """How to produce the output being graded (`rescore` grades existing item output)."""
 
     mode: Literal["generate", "rescore"] = "generate"
     model: str | None = None
     prompt: str | None = None  # supports {{variable}} filled from item input
-    temperature: float | None = Field(default=None, ge=0, le=2)
-    max_tokens: int | None = Field(default=None, ge=1, le=32_000)
+    temperature: Temperature | None = None
+    max_tokens: MaxTokens | None = None
 
 
 class GraderConfig(BaseModel):
@@ -84,6 +109,7 @@ class GraderConfig(BaseModel):
 
 class EvalRunCreate(BaseModel):
     dataset_id: uuid.UUID
+    snapshot_id: uuid.UUID | None = None
     name: str = Field(min_length=1, max_length=256)
     target: TargetConfig = Field(default_factory=TargetConfig)
     graders: list[GraderConfig] = Field(min_length=1, max_length=20)
@@ -93,6 +119,7 @@ class EvalRunOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
     dataset_id: uuid.UUID
+    snapshot_id: uuid.UUID | None
     name: str
     status: str
     target_config: dict | None
@@ -103,6 +130,58 @@ class EvalRunOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class EvalScheduleCreate(BaseModel):
+    dataset_id: uuid.UUID
+    # Shorter than a run name: the worker appends the trigger time to it.
+    name: str = Field(min_length=1, max_length=200)
+    target: TargetConfig = Field(default_factory=TargetConfig)
+    graders: list[GraderConfig] = Field(min_length=1, max_length=20)
+    schedule_cron: str | None = Field(default=None, max_length=64)  # evaluated in UTC
+    interval_hours: int | None = Field(default=None, ge=1, le=8760)
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def _exactly_one_cadence(self):
+        if (self.schedule_cron is None) == (self.interval_hours is None):
+            raise ValueError("set exactly one of schedule_cron or interval_hours")
+        return self
+
+
+class EvalScheduleUpdate(BaseModel):
+    """Omitted or null fields are left alone; setting one cadence replaces the other."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    target: TargetConfig | None = None
+    graders: list[GraderConfig] | None = Field(default=None, min_length=1, max_length=20)
+    schedule_cron: str | None = Field(default=None, max_length=64)
+    interval_hours: int | None = Field(default=None, ge=1, le=8760)
+    enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _at_most_one_cadence(self):
+        if self.schedule_cron is not None and self.interval_hours is not None:
+            raise ValueError("set only one of schedule_cron or interval_hours")
+        return self
+
+
+class EvalScheduleOut(BaseModel):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    dataset_id: uuid.UUID
+    name: str
+    target_config: dict | None
+    grader_config: dict | None
+    schedule_cron: str | None
+    interval_hours: int | None
+    enabled: bool
+    next_run_at: datetime | None
+    last_run_id: uuid.UUID | None
+    last_error: str | None
+    created_at: datetime
 
     model_config = {"from_attributes": True}
 

@@ -10,7 +10,7 @@ Wire format: packages/shared/trace-schema.json.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from ._client import AnvilClient
@@ -59,6 +59,8 @@ def init(
     max_queue: int = 1000,
     redact: Callable[[Any], Any] | None = None,
     timeout: float = 5.0,
+    before_send: Callable[[dict], dict | None] | None = None,
+    redact_keys: Iterable[str] | None = None,
     **kwargs: Any,
 ) -> AnvilClient | None:
     """Configure the global client.
@@ -66,6 +68,13 @@ def init(
     `redact` runs over every trace and span before shipping; return the object
     to keep it or `None` to drop it. If `redact` raises, the object is dropped
     rather than shipped un-scrubbed.
+
+    `redact_keys` masks the values of matching keys (case-insensitive, any
+    depth) in inputs, outputs, metadata and attributes.
+
+    `before_send` gets the final trace as a dict, after `redact` and
+    `redact_keys`. Return the dict to send it or `None` to drop the trace. If it
+    raises, the trace is dropped.
     """
     global _client
     try:
@@ -78,6 +87,8 @@ def init(
             max_queue=max_queue,
             redact=redact,
             timeout=timeout,
+            before_send=before_send,
+            redact_keys=redact_keys,
             **kwargs,
         )
         return _client
