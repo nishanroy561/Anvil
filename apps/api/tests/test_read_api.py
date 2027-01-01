@@ -131,6 +131,32 @@ async def test_metadata_filter_matches_by_containment(tenant):
     assert items[0]["metadata"]["tier"] == "pro"
 
 
+async def test_metadata_value_filter_matches_combines_and_mixes(tenant):
+    await insert_trace(tenant.project_id, name="prod pro", metadata='{"env": "prod", "tier": "pro"}')
+    await insert_trace(tenant.project_id, name="prod free", metadata='{"env": "prod", "tier": "free"}')
+    await insert_trace(tenant.project_id, name="stage pro", metadata='{"env": "staging", "tier": "pro"}')
+    base = f"/v1/projects/{tenant.project_id}/traces"
+
+    async def names(query: str) -> list[str]:
+        res = await tenant.client.get(f"{base}?{query}")
+        assert res.status_code == 200
+        return sorted(t["name"] for t in res.json()["items"])
+
+    assert await names("metadata=env:prod") == ["prod free", "prod pro"]
+    assert await names("metadata=env:prod&metadata=tier:pro") == ["prod pro"]
+    assert await names("metadata=env:staging&metadata=tier:free") == []
+    # Both syntaxes together are AND-combined.
+    assert await names("metadata.tier=pro&metadata=env:prod") == ["prod pro"]
+
+
+async def test_metadata_value_filter_rejects_bad_syntax(tenant):
+    await insert_trace(tenant.project_id)
+    base = f"/v1/projects/{tenant.project_id}/traces"
+    for query in ("metadata=envprod", "metadata=:prod", "metadata=env:"):
+        res = await tenant.client.get(f"{base}?{query}")
+        assert res.status_code == 422, query
+
+
 async def test_time_range_filters_are_inclusive_of_the_window(tenant):
     await insert_trace(tenant.project_id, name="ancient", started_at=ago(days=10))
     await insert_trace(tenant.project_id, name="recent", started_at=ago(hours=1))
