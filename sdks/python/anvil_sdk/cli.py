@@ -182,6 +182,14 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
 
+def _health_status(value: Any) -> str:
+    if value is True:
+        return "healthy"
+    if value is False:
+        return "unhealthy"
+    return "unknown"
+
+
 def print_results(run: dict, out) -> None:
     summary = run.get("summary") or {}
     graders = summary.get("graders") or {}
@@ -351,9 +359,57 @@ def cmd_traces_tail(args: argparse.Namespace, out) -> int:
         api.close()
 
 
+def cmd_health(args: argparse.Namespace, out) -> int:
+    import httpx
+
+    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    try:
+        with httpx.Client(base_url=base_url.rstrip("/"), timeout=5.0) as client:
+            response = client.get("/healthz")
+    except httpx.RequestError as exc:
+        print("API: unavailable", file=out)
+        print("DB: unknown", file=out)
+        print("Redis: unknown", file=out)
+        print(f"error: GET /healthz failed: {exc}", file=out)
+        return EXIT_USAGE
+
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        body = {}
+
+    if response.status_code == 200:
+        api_status = "healthy"
+    elif response.status_code == 503:
+        api_status = "degraded"
+    else:
+        api_status = f"error (HTTP {response.status_code})"
+
+    db_ok = body.get("db") is True
+    redis_ok = body.get("redis") is True
+    print(f"API: {api_status}", file=out)
+    print(f"DB: {_health_status(body.get('db'))}", file=out)
+    print(f"Redis: {_health_status(body.get('redis'))}", file=out)
+
+    if response.status_code not in (200, 503):
+        print(f"error: GET /healthz returned HTTP {response.status_code}", file=out)
+        return EXIT_USAGE
+    if response.status_code != 200 or not (db_ok and redis_ok):
+        return EXIT_GATE_FAILED
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil", description="Anvil CLI")
     sub = parser.add_subparsers(dest="group", required=True)
+
+    health = sub.add_parser("health", help="check API, database, and Redis health")
+    health.add_argument(
+        "--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000"
+    )
+    health.set_defaults(func=cmd_health)
 
     ev = sub.add_parser("eval", help="evaluation commands").add_subparsers(
         dest="command", required=True
