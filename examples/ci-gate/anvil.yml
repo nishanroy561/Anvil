@@ -1,0 +1,16 @@
+# Copy to the repository root and replace the dataset ID with one in the
+# project that issued the CI key. The prompt path is relative to the checkout.
+dataset: "00000000-0000-0000-0000-000000000000"
+target:
+  mode: generate
+  model: groq/llama-3.3-70b-versatile
+  prompt_file: prompts/answer.txt
+  max_tokens: 512
+
+# These names must match both --min-score arguments in workflow.yml.
+graders:
+  - name: accuracy
+    config:
+      threshold: 0.7
+      model: groq/llama-3.3-70b-versatile
+  - name: citation_present
