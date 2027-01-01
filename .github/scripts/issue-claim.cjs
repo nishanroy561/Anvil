@@ -17,10 +17,13 @@ function programNotice(labels) {
   const names = new Set((labels ?? []).map((l) => (typeof l === "string" ? l : l?.name)));
   const isSwoc = names.has("SWoC27");
   const isWoc = names.has("woc-2027");
-  if (isWoc && !isSwoc) {
+  if (isSwoc && isWoc) {
+    return "- **Program:** Open to both **SWoC'27** and **ECWoC'27**. Please mention which program you're contributing under in your PR description so we apply the right label (one program label per PR; ECWoC'27 PRs merge starting Jan 16).";
+  }
+  if (isWoc) {
     return "- **Program:** ECWoC'27 (`woc-2027`) — PRs merge starting **January 16, 2027**. If you're contributing under SWoC, please `/unclaim` and pick an issue labeled `SWoC27` (we can't swap program labels).";
   }
-  if (isSwoc && !isWoc) {
+  if (isSwoc) {
     return "- **Program:** SWoC Season 7 (`SWoC27`). If you're contributing under ECWoC'27, please `/unclaim` and pick an issue labeled `woc-2027`.";
   }
   return null;
