@@ -409,6 +409,7 @@ KEY_ROUTES = {
     "GET /v1/eval-runs/{run_id}": READ,
     "GET /v1/eval-runs/{run_id}/results": READ,
     "POST /v1/eval-runs/{run_id}/cancel": FULL,
+    "POST /v1/projects/{project_id}/eval-runs/{run_id}/cancel": FULL,
     "POST /v1/projects/{project_id}/eval-runs/{run_id}/retry-errors": FULL,
     "POST /v1/eval-schedules": FULL,
     "GET /v1/projects/{project_id}/eval-schedules": READ,

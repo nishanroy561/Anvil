@@ -514,6 +514,33 @@ async def test_cancel_moves_a_queued_run_to_cancelled(tenant):
     assert (await tenant.client.post(f"/v1/eval-runs/{run['id']}/cancel")).status_code == 409
 
 
+async def test_project_scoped_cancel(tenant):
+    dataset = await make_dataset_with_items(tenant)
+    run = (await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))).json()
+    url = f"/v1/projects/{tenant.project_id}/eval-runs/{run['id']}/cancel"
+
+    res = await tenant.client.post(url)
+    assert res.status_code == 200
+    assert res.json()["status"] == "cancelled"
+
+    again = await tenant.client.post(url)
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "run_not_cancellable"
+
+
+async def test_project_scoped_cancel_is_tenant_isolated(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset_with_items(mine)
+    run = (await mine.client.post("/v1/eval-runs", json=run_body(dataset["id"]))).json()
+
+    # Their session on my project, and my run id under their own project.
+    for project_id in (mine.project_id, theirs.project_id):
+        url = f"/v1/projects/{project_id}/eval-runs/{run['id']}/cancel"
+        assert (await theirs.client.post(url)).status_code == 404
+
+    assert (await mine.client.get(f"/v1/eval-runs/{run['id']}")).json()["status"] == "queued"
+
+
 async def test_run_list_and_results_are_tenant_scoped(tenant_factory):
     mine, theirs = await tenant_factory(), await tenant_factory()
     dataset = await make_dataset_with_items(mine)
