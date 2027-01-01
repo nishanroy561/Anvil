@@ -28,6 +28,12 @@ from anvil_sdk.langchain import AnvilCallbackHandler
 chain.invoke(question, config={"callbacks": [AnvilCallbackHandler()]})
 ```
 
+Check API, database, and Redis health without an API key or session:
+
+```bash
+anvil health [--base-url http://localhost:8000]
+```
+
 Google Gemini apps can wrap the `google-genai` client:
 
 ```python
@@ -75,6 +81,23 @@ response = client.chat.completions.create(
   are outside the initial scope and pass through uninstrumented.
 - Configure `redact` on `anvil.init(...)` to scrub sensitive messages before
   traces leave your process.
+
+## Anthropic Python client
+
+Install the optional provider SDK separately: `pip install anthropic`.
+
+```python
+from anthropic import Anthropic
+from anvil_sdk.anthropic import wrap_anthropic
+
+client = wrap_anthropic(Anthropic())
+# After anvil.init(...), calls to client.messages.create(...) are traced.
+```
+
+- Records model, system and messages, text output, and token counts.
+- Preserves responses and exceptions; wrapping is per-instance and idempotent.
+- Supports synchronous, non-streaming calls. Async and streaming pass through.
+- Configure redaction via anvil.init(...) before sending sensitive trace data.
 
 ## The guarantee
 
@@ -180,6 +203,24 @@ something that isn't JSON, the trace is dropped and a warning is logged.
 
 Fields over 100 KB are truncated to a preview before sending, mirroring the
 server-side policy so large payloads degrade instead of 413ing.
+
+## CLI
+
+Install with `pip install 'anvil-sdk[cli]'` (PyYAML optional if `eval.yaml` is JSON).
+Set `ANVIL_API_KEY` (and optionally `ANVIL_BASE_URL`, defaulting to `http://localhost:8000`)
+or pass `--api-key` and `--base-url`:
+
+```bash
+# Discover dataset IDs and recent eval run IDs for a project
+anvil datasets list --project <project-id>
+anvil datasets list --project <project-id> --json
+
+anvil evals list --project <project-id>
+anvil evals list --project <project-id> --dataset <dataset-id> --limit 10 --json
+
+# Run an evaluation and gate CI on thresholds / baseline regression
+anvil eval run --dataset <dataset-id> --config eval.yaml --wait --min-score accuracy=0.8
+```
 
 ## Tests
 

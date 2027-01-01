@@ -30,6 +30,23 @@ class AlertEvent(Base, PkUuidMixin):
     notified: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class AlertDelivery(Base, PkUuidMixin):
+    """One attempt to notify one channel. Never holds the URL or any secret."""
+
+    __tablename__ = "alert_deliveries"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("alert_events.id", ondelete="CASCADE"), index=True
+    )
+    channel: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))  # fired | resolved
+    attempt: Mapped[int] = mapped_column(Integer)
+    ok: Mapped[bool] = mapped_column(Boolean)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class MonitorConfig(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "monitor_configs"
 

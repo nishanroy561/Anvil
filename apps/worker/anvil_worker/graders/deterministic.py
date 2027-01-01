@@ -1,7 +1,9 @@
 """Deterministic graders (plan/evaluation.md §2). Each returns 0.0/1.0 plus a `detail` dict."""
 
 import json
+import math
 import re
+from decimal import Decimal
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -379,6 +381,38 @@ class RegexMatch:
         return GradeResult(1.0 if matched else 0.0, detail)
 
 
+class StartsWithOrEndsWith:
+    name = "starts_with_or_ends_with"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        text = _as_text(output)
+        prefix = config.get("prefix")
+        suffix = config.get("suffix")
+        for field, value in (("prefix", prefix), ("suffix", suffix)):
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"'{field}' must be a string, got {type(value).__name__}")
+        prefix = prefix or ""
+        suffix = suffix or ""
+        if not prefix and not suffix:
+            raise ValueError("at least one of 'prefix' or 'suffix' must be a non-empty string")
+        strip = config.get("strip", True)
+        if not isinstance(strip, bool):
+            raise ValueError(f"'strip' must be a boolean, got {type(strip).__name__}")
+        if strip:
+            text = text.strip()
+        checks: dict[str, bool] = {}
+        if prefix:
+            checks["prefix_matched"] = text.startswith(prefix)
+        if suffix:
+            checks["suffix_matched"] = text.endswith(suffix)
+        detail: dict[str, Any] = {
+            **checks,
+            "prefix_length": len(prefix),
+            "suffix_length": len(suffix),
+        }
+        return GradeResult(1.0 if all(checks.values()) else 0.0, detail)
+
+
 PII_PATTERNS: dict[str, re.Pattern[str]] = {
     "email": re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"),
     "phone": re.compile(
@@ -410,6 +444,36 @@ class NoPii:
         return GradeResult(0.0 if matched else 1.0, {"matched": matched})
 
 
+def _validate_max_usd(raw: Any) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, Decimal)):
+        raise ValueError("missing or invalid 'max_usd': expected a positive number")
+    max_usd = float(raw)
+    if not math.isfinite(max_usd) or max_usd <= 0:
+        raise ValueError(f"invalid 'max_usd' {raw!r}: expected a positive finite number")
+    return max_usd
+
+
+class CostUnder:
+    name = "cost_under"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        max_usd = _validate_max_usd(config.get("max_usd"))
+        raw_cost = context.cost_usd
+        if raw_cost is None:
+            raise ValueError("missing cost_usd on context; cannot evaluate cost_under")
+        if isinstance(raw_cost, bool) or not isinstance(raw_cost, (int, float, Decimal)):
+            raise ValueError(f"invalid cost_usd {raw_cost!r}: expected a non-negative number")
+        cost_usd = float(raw_cost)
+        if not math.isfinite(cost_usd) or cost_usd < 0:
+            raise ValueError(f"invalid cost_usd {raw_cost!r}: expected a finite non-negative number")
+
+        within_budget = cost_usd <= max_usd
+        return GradeResult(
+            1.0 if within_budget else 0.0,
+            {"cost_usd": cost_usd, "max_usd": max_usd, "within_budget": within_budget},
+        )
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -420,5 +484,7 @@ BUILTINS = (
     ExactMatch(),
     CitationPresent(),
     RegexMatch(),
+    StartsWithOrEndsWith(),
     NoPii(),
+    CostUnder(),
 )

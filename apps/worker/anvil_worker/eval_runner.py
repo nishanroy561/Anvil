@@ -26,7 +26,7 @@ from .metrics import EVAL_ITEMS, EVAL_RUNS
 from .providers import build_chat_model
 from .registry import resolve_price
 from .streams import EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, StreamGroup, make_consumer_name
-from .tables import dataset_items, eval_results, eval_runs
+from .tables import dataset_items, dataset_snapshot_items, eval_results, eval_runs
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +88,12 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
 
 
 async def _grade(
-    item: dict, output: Any, graders: list[dict], generating: bool, model_factory: Any
+    item: dict,
+    output: Any,
+    graders: list[dict],
+    generating: bool,
+    model_factory: Any,
+    cost_usd: float | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], float]:
     """Run `graders` over one output. Returns (scores, reasoning, judge cost)."""
     scores: dict[str, Any] = {}
@@ -104,6 +109,7 @@ async def _grade(
         chunks=meta.get("chunks"),
         metadata=meta,
         model_factory=model_factory,
+        cost_usd=cost_usd,
     )
     for spec in graders:
         name = spec.get("name", "")
@@ -173,13 +179,17 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     reasoning: dict[str, str] = {}
     judge_cost = 0.0
 
-    if error is None:
-        scores, reasoning, judge_cost = await _grade(item, output, graders, generating, model_factory)
-
     price = resolve_price(target.get("model"))
-    cost = None
+    target_cost = None
     if price and tokens_in is not None and tokens_out is not None:
-        cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+        target_cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+
+    if error is None:
+        scores, reasoning, judge_cost = await _grade(
+            item, output, graders, generating, model_factory, cost_usd=target_cost
+        )
+
+    cost = target_cost
     if judge_cost > 0:
         cost = (cost or 0.0) + judge_cost
 
@@ -367,12 +377,20 @@ class EvalRunner:
 
             run = dict(row)
             if not run.get("item_ids"):
-                item_rows = await conn.execute(
-                    select(dataset_items.c.id)
-                    .where(dataset_items.c.dataset_id == run["dataset_id"])
-                    .order_by(dataset_items.c.id)
-                )
-                run["item_ids"] = [str(r.id) for r in item_rows]
+                if run.get("snapshot_id") is not None:
+                    item_rows = await conn.execute(
+                        select(dataset_snapshot_items.c.source_item_id)
+                        .where(dataset_snapshot_items.c.snapshot_id == run["snapshot_id"])
+                        .order_by(dataset_snapshot_items.c.source_item_id)
+                    )
+                    run["item_ids"] = [str(r.source_item_id) for r in item_rows]
+                else:
+                    item_rows = await conn.execute(
+                        select(dataset_items.c.id)
+                        .where(dataset_items.c.dataset_id == run["dataset_id"])
+                        .order_by(dataset_items.c.id)
+                    )
+                    run["item_ids"] = [str(r.id) for r in item_rows]
 
             await conn.execute(
                 update(eval_runs)
@@ -393,8 +411,21 @@ class EvalRunner:
         if not ids:
             return []
         async with transaction() as conn:
-            rows = await conn.execute(select(dataset_items).where(dataset_items.c.id.in_(ids)))
-            by_id = {r["id"]: dict(r) for r in rows.mappings()}
+            if run.get("snapshot_id") is not None:
+                rows = await conn.execute(
+                    select(dataset_snapshot_items).where(
+                        dataset_snapshot_items.c.snapshot_id == run["snapshot_id"],
+                        dataset_snapshot_items.c.source_item_id.in_(ids),
+                    )
+                )
+                by_id = {}
+                for row in rows.mappings():
+                    item = dict(row)
+                    item["id"] = item["source_item_id"]
+                    by_id[item["id"]] = item
+            else:
+                rows = await conn.execute(select(dataset_items).where(dataset_items.c.id.in_(ids)))
+                by_id = {r["id"]: dict(r) for r in rows.mappings()}
         return [by_id[i] for i in ids if i in by_id]
 
     async def _existing_results(self, run_id: uuid.UUID) -> set[uuid.UUID]:

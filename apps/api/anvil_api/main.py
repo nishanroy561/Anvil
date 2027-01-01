@@ -23,6 +23,7 @@ from .routers import (
     ingest,
     monitors,
     projects,
+    prompts,
     traces,
     usage,
 )
@@ -30,8 +31,9 @@ from .streams import DLQ_STREAM, TRACES_STREAM
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s %(message)s",
 )
+errors.install_request_id_log_factory()
 log = logging.getLogger(__name__)
 
 BACKLOG_REFRESH_S = 10
@@ -91,6 +93,7 @@ app.include_router(traces.router)
 app.include_router(datasets.router)
 app.include_router(eval_runs.router)
 app.include_router(eval_schedules.router)
+app.include_router(prompts.router)
 app.include_router(monitors.router)
 app.include_router(alerts.router)
 app.include_router(feedback.router)

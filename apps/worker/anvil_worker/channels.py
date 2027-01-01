@@ -1,14 +1,18 @@
 """Alert channels (plan/plugins.md §1, plan/evaluation.md §6).
 
 Built-in webhook plus entry-point plugins. Each channel runs under a timeout
-and exception guard; delivery failures leave `alert_events.notified` false.
+and exception guard; transient failures are retried a bounded number of times,
+every attempt can be recorded, and final failure leaves `alert_events.notified`
+false.
 """
 
 import asyncio
 import ipaddress
 import logging
 import socket
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import urlparse
 
@@ -19,7 +23,28 @@ log = logging.getLogger(__name__)
 CHANNELS_ENTRY_POINT = "anvil.alert_channels"
 
 DEFAULT_TIMEOUT_S = 10.0
+MAX_ATTEMPTS = 3
+RETRY_BACKOFF_S = (1.0, 2.0)
+TRANSIENT_STATUSES = frozenset({408, 429})
 SLACK_WEBHOOK_HOST = "hooks.slack.com"
+
+
+class DeliveryError(RuntimeError):
+    """A failure whose message is safe to store: it never contains a URL or token."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        transient: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.transient = transient
+
+
+Recorder = Callable[[dict], Awaitable[None]]
 
 
 class AlertChannel(Protocol):
@@ -131,7 +156,10 @@ def _slack_payload(event: dict, rule: dict, config: dict) -> dict:
             "type": "section",
             "fields": [
                 {"type": "mrkdwn", "text": f"*Metric*\n{_mrkdwn_value(metric)}"},
-                {"type": "mrkdwn", "text": f"*Current value*\n{_mrkdwn_value(value)}"},
+                {
+                    "type": "mrkdwn",
+                    "text": f"*Current value*\n{_mrkdwn_value(value)}",
+                },
                 {
                     "type": "mrkdwn",
                     "text": (
@@ -172,7 +200,7 @@ def _slack_payload(event: dict, rule: dict, config: dict) -> dict:
                 context_fields.append(
                     {
                         "type": "mrkdwn",
-                        "text": (f"*Grader score*\n{_mrkdwn_value(grader_score)}"),
+                        "text": f"*Grader score*\n{_mrkdwn_value(grader_score)}",
                     }
                 )
 
@@ -228,11 +256,11 @@ class WebhookChannel:
 
     name = "webhook"
 
-    async def send(self, event: dict, rule: dict, config: dict) -> None:
+    async def send(self, event: dict, rule: dict, config: dict) -> int | None:
         url = (config or {}).get("url")
         if not url:
             log.debug("webhook channel: no url configured for rule %s", rule.get("id"))
-            return
+            return None
 
         _validate_webhook_target(
             url,
@@ -254,10 +282,20 @@ class WebhookChannel:
                 ) as client:
                     response = await client.post(url, json=payload)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise RuntimeError(f"webhook delivery failed: {type(exc).__name__}") from None
+            raise DeliveryError(
+                f"webhook delivery failed: {type(exc).__name__}",
+                transient=isinstance(exc, httpx.TransportError),
+            ) from None
 
         if not response.is_success:
-            raise RuntimeError(f"webhook rejected the message: HTTP {response.status_code}")
+            status = response.status_code
+            raise DeliveryError(
+                f"webhook rejected the message: HTTP {status}",
+                status_code=status,
+                transient=status >= 500 or status in TRANSIENT_STATUSES,
+            )
+
+        return response.status_code
 
 
 BUILTINS = (WebhookChannel(),)
@@ -307,7 +345,86 @@ def get_channel(name: str) -> AlertChannel | None:
     return _channels.get(name)
 
 
-async def deliver(event: dict, rule: dict, configs: dict[str, dict]) -> bool:
+async def _attempt(
+    channel: AlertChannel,
+    event: dict,
+    rule: dict,
+    config: dict,
+) -> tuple[bool, int | None, str | None, bool]:
+    """One send: (ok, status_code, sanitized error, worth retrying)."""
+    try:
+        status = await asyncio.wait_for(
+            channel.send(event, rule, config),
+            timeout=DEFAULT_TIMEOUT_S,
+        )
+    except TimeoutError:
+        return False, None, "timed out", True
+    except DeliveryError as exc:
+        return False, exc.status_code, str(exc), exc.transient
+    except Exception as exc:
+        return False, None, type(exc).__name__, isinstance(exc, ConnectionError)
+
+    return True, status if isinstance(status, int) else None, None, False
+
+
+async def _send_with_retry(
+    name: str,
+    channel: AlertChannel,
+    event: dict,
+    rule: dict,
+    config: dict,
+    record: Recorder | None,
+) -> bool:
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        attempted_at = datetime.now(UTC)
+        ok, status_code, error, transient = await _attempt(
+            channel,
+            event,
+            rule,
+            config,
+        )
+
+        if record is not None:
+            try:
+                await record(
+                    {
+                        "channel": name[:64],
+                        "attempt": attempt,
+                        "ok": ok,
+                        "status_code": status_code,
+                        "error": error[:256] if error else None,
+                        "attempted_at": attempted_at,
+                    }
+                )
+            except Exception:
+                log.exception(
+                    "could not record delivery attempt for channel %r",
+                    name,
+                )
+
+        if ok:
+            return True
+
+        log.warning(
+            "alert channel %r attempt %d failed: %s",
+            name,
+            attempt,
+            error,
+        )
+        if not transient or attempt == MAX_ATTEMPTS:
+            break
+
+        await asyncio.sleep(RETRY_BACKOFF_S[attempt - 1])
+
+    return False
+
+
+async def deliver(
+    event: dict,
+    rule: dict,
+    configs: dict[str, dict],
+    record: Recorder | None = None,
+) -> bool:
     """Send event to every configured channel. Returns True only if all succeed."""
     if not _channels:
         load_channels()
@@ -319,15 +436,15 @@ async def deliver(event: dict, rule: dict, configs: dict[str, dict]) -> bool:
             log.warning("alert channel %r is not registered; skipping", name)
             delivered = False
             continue
-        try:
-            await asyncio.wait_for(
-                channel.send(event, rule, config),
-                timeout=DEFAULT_TIMEOUT_S,
-            )
-        except TimeoutError:
-            log.warning("alert channel %r timed out after %ss", name, DEFAULT_TIMEOUT_S)
+
+        if not await _send_with_retry(
+            name,
+            channel,
+            event,
+            rule,
+            config,
+            record,
+        ):
             delivered = False
-        except Exception:
-            log.exception("alert channel %r failed", name)
-            delivered = False
+
     return delivered

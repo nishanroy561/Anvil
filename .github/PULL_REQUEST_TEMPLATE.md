@@ -2,6 +2,14 @@
 
 <!-- Link the issue (`Closes #123`), summarize your approach, and explain why. -->
 
+## Program
+
+<!-- Check ONE if contributing through a program (one program label per PR — no double-dipping). -->
+
+- [ ] SWoC'27 (`SWoC27`)
+- [ ] ECWoC'27 (`woc-2027` — approved PRs merge starting Jan 16)
+- [ ] Independent / Not part of a program
+
 ## Verification
 
 <!-- Explain what you ran and any limitations; report any skipped or unrelated failures honestly. Docs-only PRs may mark code/test checks N/A and verify Markdown formatting and links instead. -->

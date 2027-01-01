@@ -49,16 +49,19 @@ class Settings(BaseSettings):
     retention_batch_sleep_s: float = 0.5
     retention_interval_s: int = 24 * 3600
 
+    # Inline JSON or a path to a JSON file, merged over the built-in price table.
+    anvil_model_pricing_json: str | None = None
+
     metrics_port: int = 9101
     allow_private_webhooks: bool = False
 
     # Optional public dashboard origin used in Slack alert links.
     web_origin: str | None = None
 
-    @field_validator("retention_days", mode="before")
+    @field_validator("retention_days", "anvil_model_pricing_json", mode="before")
     @classmethod
     def _blank_means_unset(cls, value):
-        """Treat empty RETENTION_DAYS= as unset."""
+        """Treat empty settings values as unset."""
         if isinstance(value, str) and not value.strip():
             return None
         return value

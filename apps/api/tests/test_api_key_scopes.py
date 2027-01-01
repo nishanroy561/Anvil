@@ -21,6 +21,7 @@ from sqlalchemy import text
 from .conftest import requires_services
 from .test_eval_schedules import make_schedule
 from .test_monitors import make_monitor
+from .test_prompts import make_prompt
 
 pytestmark = requires_services
 
@@ -332,20 +333,24 @@ async def test_no_route_open_to_a_read_key_returns_the_webhook_url(tenant):
     )
     assert run.status_code == 201, run.text
     rule = (await tenant.client.post(f"{project}/alert-rules", json=RULE)).json()
+    event_id = uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO alert_events (id, rule_id, fired_at, value, notified) "
                 "VALUES (:id, :rule_id, now(), 1, true)"
             ),
-            {"id": uuid.uuid4(), "rule_id": uuid.UUID(rule["id"])},
+            {"id": event_id, "rule_id": uuid.UUID(rule["id"])},
         )
     ids = {
         "project_id": tenant.project_id,
+        "event_id": str(event_id),
         "dataset_id": schedule["dataset_id"],
         "schedule_id": schedule["id"],
         "run_id": run.json()["id"],
         "monitor_id": (await make_monitor(tenant))["id"],
+        "template_id": (await make_prompt(tenant))["id"],
+        "version": 1,
     }
     key = (await create_key(tenant, scope="read"))["key"]
 
@@ -381,6 +386,7 @@ FULL = {"full"}
 # test below until someone decides its scope and adds it here.
 KEY_ROUTES = {
     "POST /v1/ingest/traces": INGEST,
+    "POST /v1/ingest/otlp": INGEST,
     "POST /v1/feedback": INGEST,
     "GET /v1/ingest/stats": FULL,
     "GET /v1/projects/{project_id}/datasets": READ,
@@ -394,6 +400,7 @@ KEY_ROUTES = {
     "PATCH /v1/dataset-items/{item_id}": FULL,
     "DELETE /v1/dataset-items/{item_id}": FULL,
     "POST /v1/datasets/{dataset_id}/promote": FULL,
+    "POST /v1/datasets/{dataset_id}/snapshots": FULL,
     "GET /v1/graders": READ,
     "POST /v1/eval-runs": FULL,
     "GET /v1/projects/{project_id}/eval-runs": READ,
@@ -408,6 +415,14 @@ KEY_ROUTES = {
     "GET /v1/eval-schedules/{schedule_id}": READ,
     "PATCH /v1/eval-schedules/{schedule_id}": FULL,
     "DELETE /v1/eval-schedules/{schedule_id}": FULL,
+    "GET /v1/projects/{project_id}/prompts": READ,
+    "POST /v1/projects/{project_id}/prompts": FULL,
+    "GET /v1/prompts/{template_id}": READ,
+    "PATCH /v1/prompts/{template_id}": FULL,
+    "DELETE /v1/prompts/{template_id}": FULL,
+    "GET /v1/prompts/{template_id}/versions": READ,
+    "GET /v1/prompts/{template_id}/versions/{version}": READ,
+    "POST /v1/prompts/{template_id}/versions": FULL,
     "POST /v1/projects/{project_id}/monitors": FULL,
     "GET /v1/projects/{project_id}/monitors": READ,
     "GET /v1/monitors/{monitor_id}": READ,
@@ -421,6 +436,7 @@ KEY_ROUTES = {
     "DELETE /v1/alert-rules/{rule_id}": FULL,
     "GET /v1/projects/{project_id}/alert-events": READ,
     "GET /v1/projects/{project_id}/alert-events/count": READ,
+    "GET /v1/projects/{project_id}/alert-events/{event_id}/deliveries": READ,
     "PATCH /v1/projects/{project_id}/alert-webhook": FULL,
     "GET /v1/projects/{project_id}/alert-webhook": FULL,
     "POST /v1/projects/{project_id}/alert-channels/{channel_id}/test": FULL,

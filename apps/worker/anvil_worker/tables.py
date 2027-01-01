@@ -63,12 +63,34 @@ dataset_items = Table(
     Column("source_trace_id", Uuid),
 )
 
+dataset_snapshots = Table(
+    "dataset_snapshots",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("dataset_id", Uuid, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True)),
+)
+
+dataset_snapshot_items = Table(
+    "dataset_snapshot_items",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("snapshot_id", Uuid, nullable=False),
+    Column("source_item_id", Uuid, nullable=False),
+    Column("input", JSONB),
+    Column("expected_output", JSONB),
+    Column("metadata", JSONB),
+    Column("source_trace_id", Uuid),
+)
+
 eval_runs = Table(
     "eval_runs",
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("project_id", Uuid, nullable=False),
     Column("dataset_id", Uuid, nullable=False),
+    Column("snapshot_id", Uuid),
     Column("name", String(256), nullable=False),
     Column("status", String(16), nullable=False),
     Column("target_config", JSONB),
@@ -198,6 +220,20 @@ alert_events = Table(
     Column("value", Numeric(14, 6), nullable=False),
     Column("resolved_at", DateTime(timezone=True)),
     Column("notified", Boolean, nullable=False),
+)
+
+alert_deliveries = Table(
+    "alert_deliveries",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("event_id", Uuid, nullable=False),
+    Column("channel", String(64), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("ok", Boolean, nullable=False),
+    Column("status_code", Integer),
+    Column("error", String(256)),
+    Column("attempted_at", DateTime(timezone=True), nullable=False),
 )
 
 projects = Table(

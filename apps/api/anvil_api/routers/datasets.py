@@ -1,6 +1,7 @@
 """Dataset CRUD, items, and trace promotion (plan/evaluation.md §1)."""
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import Integer, Text, cast, column, delete, func, literal, or_, select, values
@@ -11,7 +12,15 @@ from starlette.concurrency import run_in_threadpool
 from ..auth import Caller, current_caller
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalRun, EvalSchedule, Trace
+from ..models import (
+    Dataset,
+    DatasetItem,
+    DatasetSnapshot,
+    DatasetSnapshotItem,
+    EvalRun,
+    EvalSchedule,
+    Trace,
+)
 from ..schemas.evaluation import (
     DatasetCreate,
     DatasetImportResult,
@@ -21,6 +30,7 @@ from ..schemas.evaluation import (
     DatasetItemsCreate,
     DatasetItemUpdate,
     DatasetOut,
+    DatasetSnapshotOut,
     DatasetUpdate,
     PromoteRequest,
     PromoteResult,
@@ -49,7 +59,27 @@ async def _item_counts(session: AsyncSession, dataset_ids: list[uuid.UUID]) -> d
     return {dataset_id: count for dataset_id, count in rows}
 
 
-def _out(dataset: Dataset, item_count: int) -> DatasetOut:
+async def _last_run_times(
+    session: AsyncSession, dataset_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, datetime]:
+    if not dataset_ids:
+        return {}
+    rows = await session.execute(
+        select(EvalRun.dataset_id, func.max(EvalRun.started_at))
+        .where(
+            EvalRun.dataset_id.in_(dataset_ids),
+            EvalRun.started_at.is_not(None),
+        )
+        .group_by(EvalRun.dataset_id)
+    )
+    return {dataset_id: last_run_at for dataset_id, last_run_at in rows}
+
+
+def _out(
+    dataset: Dataset,
+    item_count: int,
+    last_run_at: datetime | None = None,
+) -> DatasetOut:
     return DatasetOut(
         id=dataset.id,
         project_id=dataset.project_id,
@@ -57,6 +87,87 @@ def _out(dataset: Dataset, item_count: int) -> DatasetOut:
         description=dataset.description,
         created_at=dataset.created_at,
         item_count=item_count,
+        last_run_at=last_run_at,
+    )
+
+
+async def _refuse_taken_name(
+    name: str, project_id: uuid.UUID, session: AsyncSession, *, renaming: uuid.UUID | None = None
+) -> None:
+    """Raises 409 if a dataset in the project, other than the one being renamed, has this name."""
+    # Names are compared trimmed and case-insensitively: "Golden set" and
+    # "  golden SET  " would otherwise collide in the dashboard and CLI.
+    normalized = name.strip().casefold()
+    query = select(Dataset.name).where(Dataset.project_id == project_id)
+    if renaming is not None:
+        query = query.where(Dataset.id != renaming)
+    existing_names = await session.scalars(query)
+    if any(existing.strip().casefold() == normalized for existing in existing_names):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "conflict",
+                "message": f"A dataset named '{name.strip()}' already exists in this project.",
+            },
+        )
+
+
+@router.post(
+    "/datasets/{dataset_id}/snapshots",
+    response_model=DatasetSnapshotOut,
+    status_code=201,
+)
+async def create_dataset_snapshot(
+    dataset_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    dataset = await session.scalar(
+        select(Dataset).where(Dataset.id == dataset_id).with_for_update()
+    )
+    if dataset is None:
+        raise NOT_FOUND
+    await owned_project(dataset.project_id, caller, session)
+
+    latest_version = await session.scalar(
+        select(func.max(DatasetSnapshot.version)).where(
+            DatasetSnapshot.dataset_id == dataset.id
+        )
+    )
+    snapshot = DatasetSnapshot(dataset_id=dataset.id, version=(latest_version or 0) + 1)
+    session.add(snapshot)
+    await session.flush()
+
+    items = list(
+        (
+            await session.scalars(
+                select(DatasetItem)
+                .where(DatasetItem.dataset_id == dataset.id)
+                .order_by(DatasetItem.id)
+            )
+        ).all()
+    )
+    session.add_all(
+        [
+            DatasetSnapshotItem(
+                snapshot_id=snapshot.id,
+                source_item_id=item.id,
+                input=item.input,
+                expected_output=item.expected_output,
+                meta=item.meta,
+                source_trace_id=item.source_trace_id,
+            )
+            for item in items
+        ]
+    )
+    await session.commit()
+    await session.refresh(snapshot)
+    return DatasetSnapshotOut(
+        id=snapshot.id,
+        dataset_id=snapshot.dataset_id,
+        version=snapshot.version,
+        created_at=snapshot.created_at,
+        item_count=len(items),
     )
 
 
@@ -73,8 +184,10 @@ async def list_datasets(
         .order_by(Dataset.created_at.desc())
     )
     datasets = list(rows.scalars())
-    counts = await _item_counts(session, [d.id for d in datasets])
-    return [_out(d, counts.get(d.id, 0)) for d in datasets]
+    dataset_ids = [d.id for d in datasets]
+    counts = await _item_counts(session, dataset_ids)
+    last_run_times = await _last_run_times(session, dataset_ids)
+    return [_out(d, counts.get(d.id, 0), last_run_times.get(d.id)) for d in datasets]
 
 
 @router.post("/projects/{project_id}/datasets", response_model=DatasetOut, status_code=201)
@@ -85,22 +198,7 @@ async def create_dataset(
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
-    # Names are compared trimmed and case-insensitively: "Golden set" and
-    # "  golden SET  " would otherwise collide in the dashboard and CLI.
-    normalized = body.name.strip().casefold()
-    existing_names = await session.execute(
-        select(Dataset.name).where(Dataset.project_id == project.id)
-    )
-    if any(name.strip().casefold() == normalized for name in existing_names.scalars()):
-        raise HTTPException(
-            409,
-            detail={
-                "code": "conflict",
-                "message": (
-                    f"A dataset named '{body.name.strip()}' already exists in this project."
-                ),
-            },
-        )
+    await _refuse_taken_name(body.name, project.id, session)
     dataset = Dataset(project_id=project.id, name=body.name, description=body.description)
     session.add(dataset)
     await session.commit()
@@ -116,7 +214,12 @@ async def get_dataset(
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
     counts = await _item_counts(session, [dataset.id])
-    return _out(dataset, counts.get(dataset.id, 0))
+    last_run_times = await _last_run_times(session, [dataset.id])
+    return _out(
+        dataset,
+        counts.get(dataset.id, 0),
+        last_run_times.get(dataset.id),
+    )
 
 
 @router.patch("/datasets/{dataset_id}", response_model=DatasetOut)
@@ -128,13 +231,19 @@ async def update_dataset(
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
     if body.name is not None:
+        await _refuse_taken_name(body.name, dataset.project_id, session, renaming=dataset.id)
         dataset.name = body.name
     if body.description is not None:
         dataset.description = body.description
     await session.commit()
     await session.refresh(dataset)
     counts = await _item_counts(session, [dataset.id])
-    return _out(dataset, counts.get(dataset.id, 0))
+    last_run_times = await _last_run_times(session, [dataset.id])
+    return _out(
+        dataset,
+        counts.get(dataset.id, 0),
+        last_run_times.get(dataset.id),
+    )
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)

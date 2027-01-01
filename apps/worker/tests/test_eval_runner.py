@@ -12,7 +12,14 @@ import uuid
 import pytest
 from anvil_worker.db import engine
 from anvil_worker.eval_runner import EvalRunner, summarize
-from anvil_worker.tables import dataset_items, datasets, eval_results, eval_runs
+from anvil_worker.tables import (
+    dataset_items,
+    dataset_snapshot_items,
+    dataset_snapshots,
+    datasets,
+    eval_results,
+    eval_runs,
+)
 from sqlalchemy import insert, select, text
 
 from .conftest import requires_services
@@ -72,7 +79,9 @@ async def _make_dataset(
     return dataset_id, item_ids
 
 
-async def _make_run(project_id: uuid.UUID, dataset_id: uuid.UUID, graders=None, target=None):
+async def _make_run(
+    project_id: uuid.UUID, dataset_id: uuid.UUID, graders=None, target=None, snapshot_id=None
+):
     run_id = uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
@@ -80,6 +89,7 @@ async def _make_run(project_id: uuid.UUID, dataset_id: uuid.UUID, graders=None, 
                 id=run_id,
                 project_id=project_id,
                 dataset_id=dataset_id,
+                snapshot_id=snapshot_id,
                 name="run",
                 status="queued",
                 target_config=target or {"mode": "generate", "model": "fake-model", "prompt": "{{question}}"},
@@ -155,6 +165,57 @@ async def test_item_snapshot_is_frozen_at_run_start(project_factory, redis_clien
     rows = await _results(run_id)
     assert len(rows) == 3
     assert {r["item_id"] for r in rows} == set(item_ids)
+
+
+async def test_run_uses_immutable_snapshot_after_source_items_are_deleted(
+    project_factory, redis_client
+):
+    project_id = await project_factory()
+    dataset_id, item_ids = await _make_dataset(project_id, n=2)
+    snapshot_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            insert(dataset_snapshots).values(
+                id=snapshot_id, dataset_id=dataset_id, version=1
+            )
+        )
+        await conn.execute(
+            insert(dataset_snapshot_items).values(
+                [
+                    {
+                        "id": uuid.uuid4(),
+                        "snapshot_id": snapshot_id,
+                        "source_item_id": item_id,
+                        "input": {"question": f"frozen-{i}"},
+                        "expected_output": "an answer",
+                        "metadata": None,
+                        "source_trace_id": None,
+                    }
+                    for i, item_id in enumerate(item_ids)
+                ]
+            )
+        )
+        await conn.execute(
+            text(
+                """UPDATE dataset_items SET expected_output = '"changed"'::jsonb
+                WHERE dataset_id = :id"""
+            ),
+            {"id": dataset_id},
+        )
+        await conn.execute(
+            text("DELETE FROM dataset_items WHERE dataset_id = :id"), {"id": dataset_id}
+        )
+
+    run_id = await _make_run(project_id, dataset_id, snapshot_id=snapshot_id)
+    runner = EvalRunner(redis_client, model_factory=lambda _m: FakeModel())
+    await runner.execute(run_id)
+
+    run = await _run_row(run_id)
+    rows = await _results(run_id)
+    assert run["status"] == "completed"
+    assert run["total"] == 2
+    assert {row["item_id"] for row in rows} == set(item_ids)
+    assert all(row["scores"]["exact_match"]["score"] == 1.0 for row in rows)
 
 
 async def test_one_failing_item_does_not_fail_the_run(project_factory, redis_client):

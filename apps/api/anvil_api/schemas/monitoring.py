@@ -116,6 +116,19 @@ class AlertEventOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class AlertDeliveryOut(BaseModel):
+    id: uuid.UUID
+    channel: str
+    kind: str
+    attempt: int
+    ok: bool
+    status_code: int | None
+    error: str | None
+    attempted_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
 class WebhookUpdate(BaseModel):
     alert_webhook_url: str | None = None
 

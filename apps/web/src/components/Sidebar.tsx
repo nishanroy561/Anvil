@@ -13,6 +13,7 @@ const NAV = [
   { label: "Traces", path: "/traces" },
   { label: "Inbox", path: "/inbox" },
   { label: "Datasets", path: "/datasets" },
+  { label: "Prompts", path: "/prompts" },
   { label: "Evals", path: "/evals" },
   { label: "Monitors", path: "/monitors" },
   { label: "Alerts", path: "/alerts" },
@@ -39,6 +40,7 @@ function NavIcon({ label }: { label: string }) {
         <path d="M2.5 4v8c0 1.2 2.5 2.2 5.5 2.2s5.5-1 5.5-2.2V4" />
       </>
     ),
+    Prompts: <path d="M2.5 3h11v8h-6L4.5 13.5V11h-2V3ZM5 6h6M5 8.2h4" />,
     Evals: <path d="m3 8.5 3.5 3.5L13 4" />,
     Monitors: <path d="M1.5 8h3l2-4.5L10 12l1.8-4H14.5" />,
     Alerts: (

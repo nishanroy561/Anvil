@@ -6,6 +6,7 @@ Resolver exceptions are caught and skipped; cloud mode loads built-ins only
 
 import logging
 from collections.abc import Callable
+from functools import partial
 
 from .config import get_settings
 
@@ -28,11 +29,13 @@ def register_pricing_resolver(name: str, resolver: PriceResolver) -> bool:
 
 
 def load_pricing_resolvers() -> None:
-    """Load built-in pricing first, then entry points (unless cloud mode)."""
+    """Load built-in pricing plus configured overrides, then entry points (unless cloud mode)."""
+    from .pricing import build_price_table
     from .pricing import resolve as builtin_resolve
 
+    prices = build_price_table(get_settings().anvil_model_pricing_json)
     _pricing_resolvers.clear()
-    register_pricing_resolver("builtin", builtin_resolve)
+    register_pricing_resolver("builtin", partial(builtin_resolve, prices=prices))
 
     if get_settings().deployment_mode == "cloud":
         log.info("cloud mode: skipping external pricing resolvers (ADR-0012)")

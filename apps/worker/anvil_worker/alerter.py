@@ -16,7 +16,15 @@ from sqlalchemy import and_, case, func, select, update
 from .channels import deliver
 from .db import transaction
 from .metrics import ALERT_DELIVERY_FAILURES, ALERTS_FIRED, ALERTS_RESOLVED
-from .tables import alert_events, alert_rules, monitor_configs, monitor_scores, projects, traces
+from .tables import (
+    alert_deliveries,
+    alert_events,
+    alert_rules,
+    monitor_configs,
+    monitor_scores,
+    projects,
+    traces,
+)
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +74,6 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
             values: list[float] = []
             for (scores,) in rows:
                 for entry in (scores or {}).values():
-                    # Exclude grader errors so a broken judge doesn't fire a quality alert.
                     if (
                         isinstance(entry, dict)
                         and "error" not in entry
@@ -142,7 +149,6 @@ async def eval_score_context(
             )
         )
 
-        # Keep separate averages for each monitor and grader.
         totals: dict[tuple, list[float]] = {}
         for row in rows.mappings():
             scores = row["scores"] or {}
@@ -239,6 +245,21 @@ async def channel_config(
     return {"webhook": config}
 
 
+def _recorder(event_id: uuid.UUID, kind: str):
+    async def record(attempt: dict) -> None:
+        async with transaction() as conn:
+            await conn.execute(
+                alert_deliveries.insert().values(
+                    id=uuid.uuid4(),
+                    event_id=event_id,
+                    kind=kind,
+                    **attempt,
+                )
+            )
+
+    return record
+
+
 async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
     """Evaluates one rule. Returns "fired", "resolved", or None."""
     value = await measure(rule, now)
@@ -254,12 +275,16 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
             "resolved_at": None,
             "notified": False,
         }
-        # Commit before delivery so a failed notification still leaves a recorded alert.
         async with transaction() as conn:
             await conn.execute(alert_events.insert().values(**event))
 
         configs = await channel_config(rule["project_id"], rule, now)
-        delivered = await deliver(event, rule, configs)
+        delivered = await deliver(
+            event,
+            rule,
+            configs,
+            record=_recorder(event["id"], "fired"),
+        )
         if delivered:
             async with transaction() as conn:
                 await conn.execute(
@@ -296,7 +321,12 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
             "value": value if value is not None else existing["value"],
         }
         configs = await channel_config(rule["project_id"], rule, now)
-        await deliver(resolved_event, rule, configs)
+        await deliver(
+            resolved_event,
+            rule,
+            configs,
+            record=_recorder(existing["id"], "resolved"),
+        )
 
         ALERTS_RESOLVED.labels(metric=rule["metric"]).inc()
         log.info("alert resolved: %s (value %s)", rule["name"], value)
