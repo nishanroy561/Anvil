@@ -1,33 +1,9 @@
 "use client";
 
+import { signed, verdictSentence } from "@/lib/evalCompareMarkdown";
 import type { GraderComparison, RunComparison } from "@/lib/types";
 
-function pct(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value * 100)}%`;
-}
-
-function signed(value: number | null, digits = 2): string {
-  if (value === null) return "—";
-  const s = value.toFixed(digits);
-  return value > 0 ? `+${s}` : s;
-}
-
-export function verdictSentence(g: GraderComparison, nameA: string, nameB: string): string {
-  if (g.verdict === "inconclusive") {
-    switch (g.reason) {
-      case "no_paired_scores":
-        return `${g.grader}: no items were scored by both runs, so there is nothing to compare.`;
-      case "tautological":
-        return `${g.grader}: both runs graded each output against itself, so neither number measured anything. Edit the dataset's expected outputs, or run against a target model.`;
-      case "insufficient_data":
-        return `${g.grader}: not enough data to call it — ${g.n} item${g.n === 1 ? "" : "s"} compared, and it takes at least 30 before a difference this size can be told apart from chance.`;
-      default:
-        return `${g.grader}: not enough data to call it — the range of plausible values (${signed(g.ci?.[0] ?? null)} to ${signed(g.ci?.[1] ?? null)}) still includes "no change".`;
-    }
-  }
-  const direction = g.verdict === "improved" ? "raised" : "lowered";
-  return `${nameB} ${direction} ${g.grader} ${pct(g.mean_a)} → ${pct(g.mean_b)} vs ${nameA} — significant, CI ${signed(g.ci?.[0] ?? null)} to ${signed(g.ci?.[1] ?? null)}.`;
-}
+export { verdictSentence };
 
 const VERDICT_STYLE: Record<GraderComparison["verdict"], string> = {
   improved: "border-status-ok/40 bg-status-ok/5 text-status-ok",
