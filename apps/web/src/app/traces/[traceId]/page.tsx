@@ -117,7 +117,19 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
           />
           <HeaderStat label="cost" value={formatCost(trace.total_cost_usd)} />
           <HeaderStat label="model(s)" value={models} />
-          {trace.session_id && <HeaderStat label="session" value={trace.session_id} />}
+          {trace.session_id && (
+            <div className="flex flex-col">
+              <span className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
+                session
+              </span>
+              <Link
+                href={`/p/${trace.project_id}/sessions/${encodeURIComponent(trace.session_id)}`}
+                className="font-mono text-[13px] text-ember underline-offset-2 hover:underline"
+              >
+                {trace.session_id}
+              </Link>
+            </div>
+          )}
           {trace.user_ref && <HeaderStat label="user" value={trace.user_ref} />}
         </div>
 

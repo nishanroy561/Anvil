@@ -84,6 +84,27 @@ export interface TraceDetail extends TraceSummary {
   feedback_events: FeedbackEvent[];
 }
 
+interface SessionTurn extends TraceSummary {
+  input: unknown;
+  output: unknown;
+}
+
+export interface SessionReplay {
+  project_id: string;
+  session_id: string;
+  turn_count: number;
+  total_cost_usd: number;
+  total_latency_ms: number;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  error_count: number;
+  feedback_negative: number;
+  feedback_positive: number;
+  started_at: string | null;
+  ended_at: string | null;
+  turns: SessionTurn[];
+}
+
 export interface FailureInboxItem {
   trace: TraceSummary;
   feedback: FeedbackEvent[];

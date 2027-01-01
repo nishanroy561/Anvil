@@ -17,6 +17,7 @@ import type {
   MonitorScoreSeries,
   Project,
   RunComparison,
+  SessionReplay,
   TraceDetail,
   TraceListPage,
   UsageSummary,
@@ -138,6 +139,11 @@ export const listTraces = (projectId: string, filters: TraceFilters = {}) => {
 };
 
 export const getTrace = (traceId: string) => request<TraceDetail>(`/v1/traces/${traceId}`);
+
+export const getSessionReplay = (projectId: string, sessionId: string) =>
+  request<SessionReplay>(
+    `/v1/projects/${projectId}/sessions/${encodeURIComponent(sessionId)}`,
+  );
 
 export const failureInbox = (projectId: string, limit = 50, offset = 0) =>
   request<FailureInboxPage>(
