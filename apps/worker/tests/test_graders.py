@@ -54,6 +54,83 @@ def test_valid_json_required_keys_reports_which_are_missing():
     assert result.detail["missing"] == ["b"]
 
 
+# ---- valid_markdown_links ---------------------------------------------------
+
+
+def test_valid_markdown_links_accepts_http_and_https_without_network_requests():
+    result = grade(
+        "valid_markdown_links",
+        "Read [docs](https://example.com/guide) or [status](http://status.example.com).",
+    )
+    assert result.score == 1.0
+    assert result.detail == {"links_found": 2, "invalid_links": []}
+
+
+def test_valid_markdown_links_rejects_malformed_markdown_syntax():
+    result = grade("valid_markdown_links", "See [unfinished](https://example.com")
+    assert result.score == 0.0
+    assert result.detail["invalid_links"] == [
+        {
+            "label": "unfinished",
+            "url": "https://example.com",
+            "reason": "missing closing ')' in Markdown link",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("javascript:alert(1)", "scheme 'javascript' is not allowed"),
+        ("{{url}}", "URL must be absolute and include an allowed scheme"),
+        ("https://", "HTTPS URL must include a host"),
+        ("https://example.com/%zz", "URL contains an invalid percent escape"),
+        ("https://example.com:99999", "URL has an invalid port"),
+    ],
+)
+def test_valid_markdown_links_reports_disallowed_or_malformed_urls(url, reason):
+    result = grade("valid_markdown_links", f"[bad link]({url})")
+    assert result.score == 0.0
+    assert result.detail["invalid_links"][0]["url"] == url
+    assert reason in result.detail["invalid_links"][0]["reason"]
+
+
+def test_valid_markdown_links_rejects_empty_urls():
+    result = grade("valid_markdown_links", "[empty]()")
+    assert result.score == 0.0
+    assert result.detail["invalid_links"] == [
+        {"label": "empty", "url": "", "reason": "URL is empty"}
+    ]
+
+
+def test_valid_markdown_links_can_allow_custom_schemes():
+    result = grade(
+        "valid_markdown_links",
+        "[email](mailto:help@example.com)",
+        config={"allowed_schemes": ["mailto"]},
+    )
+    assert result.score == 1.0
+    assert result.detail["invalid_links"] == []
+
+
+def test_valid_markdown_links_defaults_to_allowing_no_links():
+    result = grade("valid_markdown_links", "No links here.")
+    assert result.score == 1.0
+    assert result.detail == {"links_found": 0, "invalid_links": []}
+
+
+def test_valid_markdown_links_can_require_at_least_one_link():
+    result = grade(
+        "valid_markdown_links",
+        "No links here.",
+        config={"require_at_least_one": True},
+    )
+    assert result.score == 0.0
+    assert result.detail["invalid_links"] == [
+        {"label": "", "url": "", "reason": "no Markdown links found"}
+    ]
+
+
 # ---- contains / not_contains ------------------------------------------------
 
 
