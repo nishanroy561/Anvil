@@ -79,15 +79,22 @@
     {
       "name": "not_contains",
       "kind": "deterministic",
-      "description": "Scores 1 when the output does NOT contain the given text or match the regex.",
+      "description": "Scores 1 when the output does NOT contain the given text, match the regex, or include any of the listed substrings.",
       "config_schema": {
         "type": "object",
         "properties": {
           "value": { "type": "string", "title": "Text or pattern" },
+          "substrings": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "title": "Substrings",
+            "description": "Phrases that must not appear in the output."
+          },
           "regex": { "type": "boolean", "title": "Treat as regex", "default": false },
           "case_sensitive": { "type": "boolean", "title": "Case sensitive", "default": false }
         },
-        "required": ["value"],
+        "anyOf": [{ "required": ["value"] }, { "required": ["substrings"] }],
         "additionalProperties": false
       }
     },
