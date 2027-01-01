@@ -213,3 +213,87 @@ def compare_runs(
             "mean_b": metrics_b["mean_cost_usd"],
         },
     }
+
+
+def compute_judge_alignment(
+    pairs: Iterable[tuple[bool, float, str]],
+    threshold: float = 0.7,
+) -> dict:
+    """Alignment of an LLM judge's scores with human pass/fail labels.
+
+    `pairs` is `(human_pass, judge_score, item_id)` triples. The judge is
+    binarised at `threshold`: a score **greater than or equal to** the
+    threshold counts as a judge pass, so a score exactly on the boundary
+    passes. Human labels are the ground truth — a false positive is an item
+    the judge passed and the human failed, and a false negative is the
+    reverse. `disagreement_ids` preserves input order within each list so a
+    caller can line disagreements up with the items they came from.
+
+    Degenerate inputs return `None` for the metrics that are undefined
+    rather than a fabricated number, matching `_mean`/`_percentile` above:
+    with no pairs every rate is `None`; precision is `None` when the judge
+    passed nothing, recall is `None` when no human label passed, and F1 is
+    `None` when either is. Cohen's kappa is `None` when its denominator
+    `1 - p_expected` is 0 — both raters constant on the same class — where
+    kappa is mathematically undefined (0/0) however perfect the agreement
+    looks; `agreement_rate` still reports that agreement honestly.
+    """
+    tp = fp = tn = fn = 0
+    false_positives: list[str] = []
+    false_negatives: list[str] = []
+
+    for human_pass, judge_score, item_id in pairs:
+        judge_pass = judge_score >= threshold
+        if human_pass and judge_pass:
+            tp += 1
+        elif judge_pass:
+            fp += 1
+            false_positives.append(item_id)
+        elif human_pass:
+            fn += 1
+            false_negatives.append(item_id)
+        else:
+            tn += 1
+
+    n = tp + fp + tn + fn
+    result: dict[str, Any] = {
+        "n": n,
+        "agreement_rate": None,
+        "cohens_kappa": None,
+        "precision": None,
+        "recall": None,
+        "f1": None,
+        "confusion_matrix": {"tp": tp, "fp": fp, "tn": tn, "fn": fn},
+        "disagreement_ids": {
+            "false_positives": false_positives,
+            "false_negatives": false_negatives,
+        },
+    }
+    if n == 0:
+        return result
+
+    agreement_rate = (tp + tn) / n
+    result["agreement_rate"] = agreement_rate
+
+    # Expected agreement from each rater's own pass rate (Cohen's kappa).
+    human_pass_rate = (tp + fn) / n
+    judge_pass_rate = (tp + fp) / n
+    p_expected = human_pass_rate * judge_pass_rate + (1 - human_pass_rate) * (
+        1 - judge_pass_rate
+    )
+    if p_expected < 1.0:
+        result["cohens_kappa"] = (agreement_rate - p_expected) / (1 - p_expected)
+
+    if tp + fp > 0:
+        result["precision"] = tp / (tp + fp)
+    if tp + fn > 0:
+        result["recall"] = tp / (tp + fn)
+    precision, recall = result["precision"], result["recall"]
+    if precision is not None and recall is not None:
+        # Both defined but zero (judge passed only human failures): F1 is 0,
+        # not undefined — the harmonic-mean denominator is what needs guarding.
+        result["f1"] = (
+            0.0 if precision + recall == 0 else 2 * precision * recall / (precision + recall)
+        )
+
+    return result
