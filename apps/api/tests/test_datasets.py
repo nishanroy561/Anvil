@@ -6,6 +6,7 @@ loop and an unbounded judge bill.
 """
 
 import uuid
+from datetime import UTC, datetime
 
 from anvil_api.db import engine
 from sqlalchemy import text
@@ -66,6 +67,41 @@ async def test_create_and_list_datasets(tenant):
     res = await tenant.client.get(f"/v1/projects/{tenant.project_id}/datasets")
     assert res.status_code == 200
     assert [d["id"] for d in res.json()] == [created["id"]]
+
+
+async def test_dataset_summary_includes_latest_eval_run_start_time(tenant):
+    dataset = await make_dataset_with_items(tenant, n=1)
+
+    detail = await tenant.client.get(f"/v1/datasets/{dataset['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["last_run_at"] is None
+
+    first = await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))
+    second = await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"]))
+    assert first.status_code == 201, first.text
+    assert second.status_code == 201, second.text
+
+    earlier = datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+    latest = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_runs SET started_at = :started_at WHERE id = CAST(:id AS uuid)"),
+            {"started_at": earlier, "id": first.json()["id"]},
+        )
+        await conn.execute(
+            text("UPDATE eval_runs SET started_at = :started_at WHERE id = CAST(:id AS uuid)"),
+            {"started_at": latest, "id": second.json()["id"]},
+        )
+
+    detail = await tenant.client.get(f"/v1/datasets/{dataset['id']}")
+    assert detail.status_code == 200
+    assert datetime.fromisoformat(detail.json()["last_run_at"].replace("Z", "+00:00")) == latest
+
+    listed = await tenant.client.get(f"/v1/projects/{tenant.project_id}/datasets")
+    assert listed.status_code == 200
+    listed_dataset = next(d for d in listed.json() if d["id"] == dataset["id"])
+    assert datetime.fromisoformat(listed_dataset["last_run_at"].replace("Z", "+00:00")) == latest
 
 
 async def test_duplicate_dataset_name_in_same_project_is_a_conflict(tenant):

@@ -22,6 +22,7 @@ class DatasetOut(BaseModel):
     description: str | None
     created_at: datetime
     item_count: int = 0
+    last_run_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
