@@ -370,6 +370,9 @@ async def cancel_eval_run(
     """Cooperative cancellation: the runner checks status between items, so a
     cancel lands within one item rather than mid-call."""
     run = await owned_run(run_id, caller, session)
+    # Re-read under a row lock: without it, a cancel racing the worker's
+    # completion could overwrite a finished run with "cancelled".
+    await session.refresh(run, with_for_update=True)
     if run.status in TERMINAL_STATUSES:
         raise HTTPException(
             409,
