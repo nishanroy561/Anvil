@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     metrics_port: int = 9101
     allow_private_webhooks: bool = False
 
+    # Optional public dashboard origin used in Slack alert links.
+    web_origin: str | None = None
+
     @field_validator("retention_days", mode="before")
     @classmethod
     def _blank_means_unset(cls, value):
