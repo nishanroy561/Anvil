@@ -226,6 +226,28 @@
       }
     },
     {
+      "name": "json_path_equals",
+      "kind": "deterministic",
+      "description": "Scores 1 when the JSON value at the given path equals the expected value.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^[^.]+(?:\\.[^.]+)*$",
+            "title": "Path",
+            "description": "Dot-separated object keys and zero-based array indices, such as items.0.status."
+          },
+          "expected": {
+            "title": "Expected value",
+            "description": "The JSON value to compare against, including strings and null. Output text preserves decimal digits; numbers already decoded by the API compare at their decoded precision."
+          }
+        },
+        "required": ["path", "expected"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

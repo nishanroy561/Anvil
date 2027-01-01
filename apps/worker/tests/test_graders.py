@@ -5,6 +5,7 @@ LLM injected through `GradeContext.model_factory`.
 """
 
 import asyncio
+import json
 
 import pytest
 from anvil_worker.graders import (
@@ -412,6 +413,109 @@ def test_cost_under_invalid_cost_usd_is_an_item_level_error(bad_cost):
     )
     assert result is None
     assert error is not None and "cost_usd" in error
+
+
+# ---- json_path_equals -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("output", "path", "expected"),
+    [
+        ({"result": {"status": "approved"}}, "result.status", "approved"),
+        ('{"items":[{"status":"approved"}]}', "items.0.status", "approved"),
+        ([{"status": "approved"}], "0.status", "approved"),
+        ({"0": None}, "0", None),
+        ('{"result":{"status":null}}', "result.status", None),
+        ({"data": {"values": [1, False], "ok": True}}, "data", {"ok": True, "values": [1.0, False]}),
+    ],
+)
+def test_json_path_equals_matches_json_values(output, path, expected):
+    result = grade("json_path_equals", output, config={"path": path, "expected": expected})
+    assert result.score == 1.0
+    assert result.detail == {"path": path, "reason": "matched"}
+
+
+@pytest.mark.parametrize(
+    ("output", "path", "expected", "reason"),
+    [
+        ("not JSON", "status", "approved", "not valid JSON"),
+        ('{"status": NaN}', "status", None, "not valid JSON"),
+        ({"result": {}}, "result.status", None, "missing path"),
+        ('{"result":{}}', "result.status", None, "missing path"),
+        ({"result": None}, "result.status", None, "missing path"),
+        ({"items": []}, "items.0.status", "approved", "list index out of bounds"),
+        ({"items": ["approved"]}, "items.-1", "approved", "missing path"),
+        ({"items": ["approved"]}, "items.first", "approved", "missing path"),
+        ({"status": "denied"}, "status", "approved", "value mismatch"),
+        ({"count": 1}, "count", "1", "value mismatch"),
+        ({"flags": [True]}, "flags", [1], "value mismatch"),
+        ({"data": [[1, 2]]}, "data", [[2, 1]], "value mismatch"),
+        ({"data": [[1, 2]]}, "data", [[1]], "value mismatch"),
+    ],
+)
+def test_json_path_equals_reports_failed_checks(output, path, expected, reason):
+    result = grade("json_path_equals", output, config={"path": path, "expected": expected})
+    assert result.score == 0.0
+    assert result.detail["path"] == path
+    assert result.detail["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("output_number", "expected_number", "score"),
+    [
+        ("0.1", "0.1", 1.0),
+        ("1e-1", "0.1", 1.0),
+        ("1.0", "1", 1.0),
+        ("9007199254740993.0", "9007199254740993", 1.0),
+        ("9007199254740993.0", "9007199254740992", 0.0),
+        ("1.0000000000000001", "1", 0.0),
+        ("1e-400", "0", 0.0),
+        ("0.10000000000000001", "0.10000000000000001", 0.0),
+    ],
+)
+def test_json_path_equals_compares_raw_numbers_to_api_decoded_values(
+    output_number, expected_number, score
+):
+    output = f'{{"data": [{output_number}]}}'
+    # The API has already decoded config JSON before the grader can compare it.
+    config = json.loads(f'{{"path": "data", "expected": [{expected_number}]}}')
+    assert grade("json_path_equals", output, config=config).score == score
+
+
+def test_json_path_equals_uses_the_same_float_contract_for_decoded_output():
+    output = {"value": 0.1}
+    assert grade("json_path_equals", output, config={"path": "value", "expected": 0.1}).score == 1.0
+
+
+def test_json_path_equals_never_matches_nonfinite_decoded_numbers():
+    output = json.loads('{"value": 1e400}')
+    config = {"path": "value", "expected": output["value"]}
+    result = grade("json_path_equals", output, config=config)
+    assert result.score == 0.0
+    assert result.detail["reason"] == "value mismatch"
+
+
+def test_json_path_equals_compares_deeply_nested_arrays():
+    depth = 600
+    expected = json.loads("[" * depth + "true" + "]" * depth)
+    output = '{"data":' + "[" * depth + "true" + "]" * depth + "}"
+    assert grade("json_path_equals", output, config={"path": "data", "expected": expected}).score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("config", "field"),
+    [
+        ({"expected": None}, "path"),
+        ({"path": "", "expected": None}, "path"),
+        ({"path": "items..status", "expected": None}, "path"),
+        ({"path": 0, "expected": None}, "path"),
+        ({"path": "status"}, "expected"),
+    ],
+)
+def test_json_path_equals_invalid_config_is_an_item_level_error(config, field):
+    result, error = asyncio.run(run_grader("json_path_equals", {}, GradeContext(), config))
+    assert result is None
+    assert error is not None and f"'{field}'" in error
 
 
 # ---- registry & isolation ---------------------------------------------------
