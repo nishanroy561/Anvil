@@ -9,6 +9,7 @@ import type {
   EvalResult,
   EvalRun,
   FailureInboxPage,
+  FeedbackTrendDay,
   GraderInfo,
   MetricsOverview,
   Monitor,
@@ -142,6 +143,9 @@ export const failureInbox = (projectId: string, limit = 50, offset = 0) =>
   request<FailureInboxPage>(
     `/v1/projects/${projectId}/failure-inbox?limit=${limit}&offset=${offset}`,
   );
+
+export const feedbackTrend = (projectId: string, days = 30) =>
+  request<{ days: FeedbackTrendDay[] }>(`/v1/projects/${projectId}/feedback/trend?days=${days}`);
 
 export const listDatasets = (projectId: string) =>
   request<Dataset[]>(`/v1/projects/${projectId}/datasets`);

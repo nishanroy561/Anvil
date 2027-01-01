@@ -95,6 +95,14 @@ export interface FailureInboxPage {
   total: number;
 }
 
+export interface FeedbackTrendDay {
+  date: string;
+  positive: number;
+  negative: number;
+  total: number;
+  approval_rate: number | null;
+}
+
 interface UsageMonth {
   month: string;
   traces_ingested: number;
