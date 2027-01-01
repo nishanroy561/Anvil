@@ -85,6 +85,22 @@ async def create_dataset(
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
+    # Names are compared trimmed and case-insensitively: "Golden set" and
+    # "  golden SET  " would otherwise collide in the dashboard and CLI.
+    normalized = body.name.strip().casefold()
+    existing_names = await session.execute(
+        select(Dataset.name).where(Dataset.project_id == project.id)
+    )
+    if any(name.strip().casefold() == normalized for name in existing_names.scalars()):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "conflict",
+                "message": (
+                    f"A dataset named '{body.name.strip()}' already exists in this project."
+                ),
+            },
+        )
     dataset = Dataset(project_id=project.id, name=body.name, description=body.description)
     session.add(dataset)
     await session.commit()

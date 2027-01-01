@@ -68,6 +68,36 @@ async def test_create_and_list_datasets(tenant):
     assert [d["id"] for d in res.json()] == [created["id"]]
 
 
+async def test_duplicate_dataset_name_in_same_project_is_a_conflict(tenant):
+    await make_dataset(tenant, name="Golden set")
+
+    res = await tenant.client.post(
+        f"/v1/projects/{tenant.project_id}/datasets", json={"name": "Golden set"}
+    )
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "conflict"
+
+
+async def test_duplicate_dataset_name_matching_ignores_case_and_padding(tenant):
+    await make_dataset(tenant, name="Golden set")
+
+    res = await tenant.client.post(
+        f"/v1/projects/{tenant.project_id}/datasets", json={"name": "  golden SET  "}
+    )
+    assert res.status_code == 409, res.text
+    assert res.json()["error"]["code"] == "conflict"
+
+
+async def test_same_dataset_name_in_another_project_is_allowed(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    await make_dataset(mine, name="Golden set")
+
+    res = await theirs.client.post(
+        f"/v1/projects/{theirs.project_id}/datasets", json={"name": "Golden set"}
+    )
+    assert res.status_code == 201, res.text
+
+
 async def test_update_and_delete_dataset(tenant):
     dataset = await make_dataset(tenant)
 
