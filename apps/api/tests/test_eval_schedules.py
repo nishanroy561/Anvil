@@ -16,7 +16,8 @@ pytestmark = requires_services
 async def make_dataset(tenant, n=2):
     dataset = (
         await tenant.client.post(
-            f"/v1/projects/{tenant.project_id}/datasets", json={"name": "golden"}
+            f"/v1/projects/{tenant.project_id}/datasets",
+            json={"name": f"golden-{uuid.uuid4().hex[:8]}"},
         )
     ).json()
     if n:
