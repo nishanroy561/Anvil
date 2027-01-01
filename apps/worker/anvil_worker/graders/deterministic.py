@@ -548,6 +548,42 @@ class JsonPathEquals:
         return GradeResult(0.0, {"path": path, "reason": "value mismatch"})
 
 
+class AllowedTools:
+    name = "allowed_tools"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        allowed = config.get("allowed")
+        if not isinstance(allowed, list) or not allowed:
+            raise ValueError("'allowed' must be a non-empty list of tool names")
+        if not all(isinstance(tool, str) and tool for tool in allowed):
+            raise ValueError("every item in 'allowed' must be a non-empty string")
+        allowed_set = set(allowed)
+
+        spans = context.spans
+        if spans is None:
+            raise ValueError("missing spans on context; cannot evaluate allowed_tools")
+        if not isinstance(spans, list):
+            raise ValueError("invalid spans on context; expected a list")
+
+        tool_spans = [
+            span for span in spans if isinstance(span, dict) and span.get("type") == "tool"
+        ]
+        violations: list[str] = []
+        seen_violations: set[str] = set()
+        for span in tool_spans:
+            tool_name = span.get("name")
+            if not isinstance(tool_name, str) or tool_name not in allowed_set:
+                label = "" if tool_name is None else str(tool_name)
+                if label not in seen_violations:
+                    seen_violations.add(label)
+                    violations.append(label)
+
+        return GradeResult(
+            0.0 if violations else 1.0,
+            {"tool_spans_checked": len(tool_spans), "violations": violations},
+        )
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -562,4 +598,5 @@ BUILTINS = (
     NoPii(),
     CostUnder(),
     JsonPathEquals(),
+    AllowedTools(),
 )

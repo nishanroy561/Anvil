@@ -518,6 +518,106 @@ def test_json_path_equals_invalid_config_is_an_item_level_error(config, field):
     assert error is not None and f"'{field}'" in error
 
 
+# ---- allowed_tools ----------------------------------------------------------
+
+
+def test_allowed_tools_scores_one_when_all_tool_spans_are_allowed():
+    spans = [
+        {"type": "llm", "name": "gpt-4o"},
+        {"type": "tool", "name": "search"},
+        {"type": "retriever", "name": "vector_db"},
+        {"type": "tool", "name": "get_weather"},
+    ]
+    result = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=spans),
+        config={"allowed": ["search", "get_weather"]},
+    )
+    assert result.score == 1.0
+    assert result.detail == {"tool_spans_checked": 2, "violations": []}
+
+
+def test_allowed_tools_scores_one_with_no_tool_spans():
+    assert grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=[]),
+        config={"allowed": ["search"]},
+    ).detail == {"tool_spans_checked": 0, "violations": []}
+
+    only_llm = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=[{"type": "llm", "name": "gpt-4o"}]),
+        config={"allowed": ["search"]},
+    )
+    assert only_llm.score == 1.0
+    assert only_llm.detail == {"tool_spans_checked": 0, "violations": []}
+
+
+def test_allowed_tools_scores_zero_and_lists_unique_violations_in_order():
+    spans = [
+        {"type": "tool", "name": "search"},
+        {"type": "tool", "name": "shell"},
+        {"type": "tool", "name": "delete_file"},
+        {"type": "tool", "name": "shell"},
+        {"type": "llm", "name": "shell"},
+    ]
+    result = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=spans),
+        config={"allowed": ["search"]},
+    )
+    assert result.score == 0.0
+    assert result.detail == {"tool_spans_checked": 4, "violations": ["shell", "delete_file"]}
+
+
+def test_allowed_tools_is_case_sensitive_and_catches_missing_name():
+    spans = [
+        {"type": "tool", "name": "Search"},
+        {"type": "tool"},
+        {"type": "tool", "name": 123},
+    ]
+    result = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=spans),
+        config={"allowed": ["search"]},
+    )
+    assert result.score == 0.0
+    assert result.detail == {"tool_spans_checked": 3, "violations": ["Search", "", "123"]}
+
+
+@pytest.mark.parametrize("bad_spans", [None, "not-a-list", {"type": "tool", "name": "search"}])
+def test_allowed_tools_missing_or_invalid_spans_is_an_item_level_error(bad_spans):
+    result, error = asyncio.run(
+        run_grader("allowed_tools", "done", GradeContext(spans=bad_spans), {"allowed": ["search"]})
+    )
+    assert result is None
+    assert error is not None and "spans" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"allowed": None},
+        {"allowed": []},
+        {"allowed": "search"},
+        {"allowed": [""]},
+        {"allowed": ["search", 123]},
+    ],
+)
+def test_allowed_tools_invalid_config_is_an_item_level_error(config):
+    result, error = asyncio.run(
+        run_grader("allowed_tools", "done", GradeContext(spans=[]), config)
+    )
+    assert result is None
+    assert error is not None and "allowed" in error
+
+
 # ---- registry & isolation ---------------------------------------------------
 
 
