@@ -248,6 +248,26 @@
       }
     },
     {
+      "name": "allowed_tools",
+      "kind": "deterministic",
+      "description": "Scores 1 when every tool span name is in the configured allowlist, and 0 if any disallowed tool is called.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Allowed tools",
+            "description": "Tool span names permitted during execution."
+          }
+        },
+        "required": ["allowed"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

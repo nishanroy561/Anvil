@@ -105,3 +105,23 @@ def test_json_path_equals_config_validation():
         {"path": "status", "expected": None, "extra": True},
     ):
         assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_allowed_tools_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "allowed_tools"
+    assert name in builtin_names()
+    assert validate_grader_config(name, {"allowed": ["search"]}) is None
+    assert validate_grader_config(name, {"allowed": ["search", "get_weather"]}) is None
+
+    for invalid_config in (
+        {},
+        {"allowed": []},
+        {"allowed": "search"},
+        {"allowed": [""]},
+        {"allowed": ["search", "search"]},
+        {"allowed": ["search", 1]},
+        {"allowed": ["search"], "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
