@@ -288,6 +288,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --
 
 - **[`DEPLOY.md`](DEPLOY.md)** — Reverse proxy setup, `SECRET_KEY`, `FORWARDED_ALLOW_IPS`, `WEB_API_BASE_URL` build arg, and DB password hardening.
 - **[`OPERATIONS.md`](OPERATIONS.md)** — Postgres & Redis AOF backups/restores, upgrade order, scaling notes, and incident runbooks.
+- **[`docs/observability.md`](docs/observability.md)** — Prometheus, Grafana, and Tempo observability walkthrough, `/metrics` reference, and sample alert rules.
 - **[`RELEASING.md`](RELEASING.md)** — SemVer policy ([ADR-0024](plan/adr/0024-versioning-and-deprecation-policy.md)) and PyPI Trusted Publishing checklist.
 
 ---
