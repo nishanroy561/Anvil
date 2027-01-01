@@ -101,9 +101,9 @@ function ProjectSwitcher({ projectId, projects }: { projectId: string; projects:
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className="flex w-full cursor-pointer items-center gap-2 rounded-md border border-line bg-iron-850 px-2.5 py-2 text-left transition-colors duration-150 hover:border-line-strong"
+        className="flex w-full cursor-pointer items-center gap-2 border border-line bg-iron-850 px-2.5 py-2 text-left transition-colors duration-150 hover:border-line-strong"
       >
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-ember/10 font-mono text-2xs font-semibold text-ember">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center border border-ember/25 bg-[#EEF4FF] font-mono text-2xs font-semibold text-ember">
           {(current?.name ?? "?").slice(0, 1).toUpperCase()}
         </span>
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
@@ -117,7 +117,7 @@ function ProjectSwitcher({ projectId, projects }: { projectId: string; projects:
       {open && (
         <ul
           role="listbox"
-          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-md border border-line bg-white py-1 shadow-panel"
+          className="absolute left-0 right-0 top-full z-20 mt-1 max-h-64 overflow-y-auto border border-line bg-white py-1 shadow-panel"
         >
           {projects.map((p) => (
             <li key={p.id} role="option" aria-selected={p.id === projectId}>
@@ -175,10 +175,10 @@ export function Sidebar({ projectId }: { projectId: string }) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setMobileOpen(false)}
                   className={clsx(
-                    "flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] transition-colors duration-150",
+                    "flex items-center gap-2.5 border-l-2 px-2.5 py-1.5 text-[13px] transition-colors duration-150",
                     active
-                      ? "bg-iron-850 font-medium text-ink"
-                      : "text-ink-muted hover:bg-iron-850/60 hover:text-ink",
+                      ? "border-ember bg-[#EEF4FF] font-medium text-ember"
+                      : "border-transparent text-ink-muted hover:bg-iron-850 hover:text-ink",
                   )}
                 >
                   <span className={clsx(active ? "text-ember" : "text-ink-faint")}>
@@ -218,7 +218,7 @@ export function Sidebar({ projectId }: { projectId: string }) {
           onClick={() => setMobileOpen((v) => !v)}
           aria-label={mobileOpen ? "Close navigation" : "Open navigation"}
           aria-expanded={mobileOpen}
-          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-line text-ink-muted hover:text-ink"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center border border-line text-ink-muted hover:text-ink"
         >
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
             {mobileOpen ? (
@@ -244,7 +244,7 @@ export function Sidebar({ projectId }: { projectId: string }) {
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 aria-label="Close navigation"
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-ink-muted hover:text-ink"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center text-ink-muted hover:text-ink"
               >
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
                   <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round" />

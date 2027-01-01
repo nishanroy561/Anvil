@@ -31,8 +31,8 @@ function InboxRow({
   return (
     <li
       className={clsx(
-        "rounded-md border bg-white p-4 transition-colors duration-150",
-        selected ? "border-ember/50 bg-ember/[0.04]" : "border-line hover:border-line-strong",
+        "border bg-white p-4 transition-colors duration-150",
+        selected ? "border-ember/50 bg-[#EEF4FF]/60" : "border-line hover:border-line-strong",
       )}
     >
       <div className="flex gap-3">

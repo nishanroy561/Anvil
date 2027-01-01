@@ -35,7 +35,7 @@ function LoginForm() {
   return (
     <form
       onSubmit={submit}
-      className="rounded-md border border-line bg-white p-5"
+      className="border border-line bg-white p-5"
     >
       <div className="flex flex-col gap-4">
         <label className="flex flex-col gap-1.5">

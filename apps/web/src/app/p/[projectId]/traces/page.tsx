@@ -116,11 +116,11 @@ export default function TracesPage({ params }: { params: { projectId: string } }
 
   return (
     <div className="flex min-w-0 h-screen flex-col">
-      <header className="border-b border-line px-4 py-3">
+      <header className="border-b border-line bg-white px-5 py-3.5">
         <div className="mb-3 flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="font-display text-base font-semibold tracking-tight">Traces</h1>
+          <h1 className="font-display text-[20px] font-medium tracking-[-0.025em] text-ink">Traces</h1>
           {traces && (
-            <span className="font-mono text-2xs text-ink-faint">
+            <span className="border border-line bg-iron-850 px-2 py-0.5 font-mono text-[10.5px] text-ink-muted">
               {traces.length}
               {cursor ? "+" : ""} in view
             </span>
@@ -136,8 +136,8 @@ export default function TracesPage({ params }: { params: { projectId: string } }
       </header>
 
       {selected.size > 0 && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-ember/30 bg-ember/5 px-4 py-2">
-          <span className="font-mono text-2xs text-ember">
+        <div className="flex flex-wrap items-center gap-3 border-b border-ember/30 bg-[#EEF4FF] px-5 py-2">
+          <span className="font-mono text-[11px] font-medium text-ember">
             {selected.size} selected
           </span>
           {selected.size === 2 && (() => {

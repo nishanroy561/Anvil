@@ -36,11 +36,11 @@ export default function AlertsPage({ params }: { params: { projectId: string } }
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between border-b border-line px-4 py-3">
+      <header className="flex items-center justify-between border-b border-line bg-white px-5 py-3.5">
         <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-base font-semibold tracking-tight">Alerts</h1>
+          <h1 className="font-display text-[20px] font-medium tracking-[-0.025em] text-ink">Alerts</h1>
           {firing > 0 && (
-            <span className="font-mono text-2xs font-medium text-status-error">
+            <span className="border border-status-error/30 bg-status-error/5 px-2 py-0.5 font-mono text-[10.5px] font-medium text-status-error">
               {firing} firing
             </span>
           )}
@@ -70,7 +70,7 @@ export default function AlertsPage({ params }: { params: { projectId: string } }
 
         <WebhookPanel projectId={projectId} />
 
-        <section className="rounded-md border border-line bg-white p-4">
+        <section className="border border-line bg-white p-4">
           <h2 className="font-display text-sm font-semibold tracking-tight">Rules</h2>
           {rules === null ? (
             <div className="flex justify-center py-6">
@@ -119,7 +119,7 @@ export default function AlertsPage({ params }: { params: { projectId: string } }
           )}
         </section>
 
-        <section className="rounded-md border border-line bg-white">
+        <section className="border border-line bg-white">
           <h2 className="px-4 pt-4 font-display text-sm font-semibold tracking-tight">History</h2>
           {events === null ? (
             <div className="flex justify-center py-6">

@@ -40,8 +40,8 @@ def answer(question: str) -> str:
           Instrument your app with the SDK and traces will stream in here. This
           is the whole setup:
         </p>
-        <div className="mt-4 overflow-hidden rounded-md border border-line bg-white">
-          <div className="flex items-center justify-between border-b border-line bg-iron-850/60 px-3 py-1.5">
+        <div className="mt-4 overflow-hidden border border-line bg-white">
+          <div className="flex items-center justify-between border-b border-line bg-iron-850 px-3 py-1.5">
             <span className="font-mono text-2xs text-ink-faint">python</span>
             <CopyButton value={snippet} label="Copy setup snippet" />
           </div>

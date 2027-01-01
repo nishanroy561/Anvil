@@ -148,7 +148,7 @@ export function CopyButton({
 
 export function ErrorNote({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
-    <div className="flex items-center gap-3 rounded-md border border-status-error/30 bg-status-error/5 px-3 py-2 text-[13px] text-status-error">
+    <div className="flex items-center gap-3 border border-status-error/30 bg-status-error/5 px-3 py-2 text-[13px] text-status-error">
       <span className="flex-1">{message}</span>
       {onRetry && (
         <button type="button" onClick={onRetry} className="btn-ghost h-7 shrink-0">

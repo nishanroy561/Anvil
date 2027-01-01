@@ -52,7 +52,7 @@ export function ExportTraces({ projectId, filters }: { projectId: string; filter
         type="button"
         disabled={loading}
         onClick={download}
-        className="rounded-md border border-line px-2.5 py-1.5 font-mono text-2xs hover:text-ember disabled:cursor-wait disabled:opacity-50"
+        className="h-8 border border-line bg-white px-2.5 font-mono text-[11px] text-ink-muted transition-colors duration-150 hover:border-line-strong hover:bg-iron-850 hover:text-ink disabled:cursor-wait disabled:opacity-50"
       >
         {loading ? "Exporting…" : "Export"}
       </button>

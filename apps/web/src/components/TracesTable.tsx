@@ -49,7 +49,7 @@ export function TracesTable({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
       <div
-        className={`${GRID} h-8 border-b border-line bg-iron-850/60 font-mono text-2xs uppercase tracking-wider text-ink-faint`}
+        className={`${GRID} h-8 border-b border-line bg-iron-850 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted`}
       >
         <input
           type="checkbox"
@@ -79,8 +79,8 @@ export function TracesTable({
               <div
                 key={t.id}
                 className={clsx(
-                  `${GRID} absolute left-0 top-0 w-full border-b border-line/50 transition-colors duration-150`,
-                  isSelected ? "bg-ember/5" : "hover:bg-iron-850",
+                  `${GRID} absolute left-0 top-0 w-full border-b border-line/60 transition-colors duration-150`,
+                  isSelected ? "border-l-2 border-l-ember bg-[#EEF4FF]/70" : "hover:bg-iron-850/70",
                 )}
                 style={{ height: ROW_H, transform: `translateY(${row.start}px)` }}
               >
@@ -117,7 +117,7 @@ export function TracesTable({
                         href={`/p/${t.project_id}/sessions/${encodeURIComponent(t.session_id)}`}
                         onClick={(e) => e.stopPropagation()}
                         title={`Replay session ${t.session_id}`}
-                        className="shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-2xs text-ink-muted transition-colors duration-150 hover:border-ember/50 hover:text-ink"
+                        className="shrink-0 border border-line bg-iron-850 px-1.5 py-0.5 font-mono text-2xs text-ink-muted transition-colors duration-150 hover:border-ember/35 hover:bg-[#EEF4FF] hover:text-ember"
                       >
                         session
                       </Link>

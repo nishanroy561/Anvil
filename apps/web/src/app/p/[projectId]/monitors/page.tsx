@@ -24,11 +24,13 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between border-b border-line px-4 py-3">
+      <header className="flex items-center justify-between border-b border-line bg-white px-5 py-3.5">
         <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-base font-semibold tracking-tight">Monitors</h1>
+          <h1 className="font-display text-[20px] font-medium tracking-[-0.025em] text-ink">Monitors</h1>
           {monitors && (
-            <span className="font-mono text-2xs text-ink-faint">{monitors.length} configured</span>
+            <span className="border border-line bg-iron-850 px-2 py-0.5 font-mono text-[10.5px] text-ink-muted">
+              {monitors.length} configured
+            </span>
           )}
         </div>
         <button type="button" onClick={() => setCreating((v) => !v)} className="btn-ember">

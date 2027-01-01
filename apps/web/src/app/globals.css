@@ -84,21 +84,21 @@
   }
 
   .field {
-    @apply h-8 rounded-md border border-line bg-white px-2.5 text-[13px] text-ink
+    @apply h-8 border border-line bg-white px-2.5 text-[13px] text-ink
       placeholder:text-ink-faint transition-colors duration-150
       hover:border-line-strong focus:border-ember focus:outline-none;
   }
 
   .btn-ember {
     @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5
-      whitespace-nowrap rounded-md bg-ink px-3.5 text-[13px] font-medium text-white
-      transition-colors duration-150 hover:bg-[#1e252d]
+      whitespace-nowrap bg-ember px-3.5 font-mono text-[11.5px] font-medium uppercase tracking-wider text-white
+      transition-colors duration-150 hover:bg-ember-bright
       disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-ghost {
     @apply inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5
-      whitespace-nowrap rounded-md border border-line bg-white px-3 text-[13px]
+      whitespace-nowrap border border-line bg-white px-3 font-mono text-[11.5px]
       text-ink-muted transition-colors duration-150 hover:border-line-strong hover:bg-iron-850 hover:text-ink;
   }
 }

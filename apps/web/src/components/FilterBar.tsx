@@ -126,7 +126,7 @@ export function FilterBar({
         />
       </div>
 
-      <div className="flex divide-x divide-line overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
+      <div className="flex divide-x divide-line border border-line bg-iron-850" role="group" aria-label="Time range">
         {RANGES.map((r) => (
           <button
             key={r}
@@ -134,10 +134,10 @@ export function FilterBar({
             onClick={() => commit({ range: r })}
             aria-pressed={draft.range === r}
             className={clsx(
-              "cursor-pointer px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
+              "cursor-pointer px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-150",
               draft.range === r
-                ? "bg-iron-850 font-medium text-ink"
-                : "bg-white text-ink-muted hover:text-ink",
+                ? "bg-ink font-medium text-white"
+                : "bg-transparent text-ink-muted hover:bg-white hover:text-ink",
             )}
           >
             {r}
@@ -174,7 +174,7 @@ export function FilterBar({
       />
 
       <div
-        className="flex divide-x divide-line overflow-hidden rounded-md border border-line"
+        className="flex divide-x divide-line border border-line bg-iron-850"
         role="group"
         aria-label="End-user feedback"
       >
@@ -189,8 +189,8 @@ export function FilterBar({
               aria-label={o.title}
               title={o.title}
               className={clsx(
-                "flex cursor-pointer items-center gap-1 px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
-                active ? "bg-iron-850 font-medium" : "bg-white hover:text-ink",
+                "flex cursor-pointer items-center gap-1 px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-150",
+                active ? "bg-[#EEF4FF] font-medium" : "bg-transparent hover:bg-white hover:text-ink",
                 active ? o.activeClass : "text-ink-muted",
               )}
             >
@@ -202,7 +202,7 @@ export function FilterBar({
         })}
       </div>
 
-      <div className="flex items-center overflow-hidden rounded-md border border-line bg-iron-900 transition-colors duration-150 focus-within:border-ember">
+      <div className="flex items-center border border-line bg-white transition-colors duration-150 focus-within:border-ember">
         <input
           value={draft.metadataKey}
           onChange={(e) => set({ metadataKey: e.target.value })}
@@ -226,10 +226,10 @@ export function FilterBar({
           onClick={() => onAutoRefresh(!autoRefresh)}
           aria-pressed={autoRefresh}
           className={clsx(
-            "flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
+            "flex cursor-pointer items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-150",
             autoRefresh
-              ? "border-ember/40 bg-ember/10 text-ember"
-              : "border-line text-ink-muted hover:text-ink",
+              ? "border-ember/35 bg-[#EEF4FF] font-medium text-ember"
+              : "border-line bg-white text-ink-muted hover:border-line-strong hover:text-ink",
           )}
           title="Refresh the list every 10 seconds"
         >
