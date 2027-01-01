@@ -71,6 +71,13 @@ export default function SettingsPage({ params }: { params: { projectId: string }
     }
   }
 
+  const ingestSnippet = [
+    "curl -X POST http://localhost:8000/v1/ingest/traces \\",
+    '  -H "Authorization: Bearer ak_REPLACE_WITH_YOUR_KEY" \\',
+    '  -H "Content-Type: application/json" \\',
+    `  -d '{"traces":[{"id":"00000000-0000-0000-0000-000000000000","name":"my-first-trace","started_at":"2027-01-01T00:00:00Z"}]}'`,
+  ].join("\n");
+
   return (
     <div className="flex h-screen flex-col overflow-y-auto">
       <header className="border-b border-line px-4 py-3">
@@ -98,6 +105,18 @@ export default function SettingsPage({ params }: { params: { projectId: string }
             ) : (
               <Spinner />
             )}
+          </div>
+        </section>
+
+        <section>
+          <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Quickstart</h2>
+          <div className="rounded-lg border border-line bg-iron-900 p-4">
+            <div className="flex items-start gap-2">
+              <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-2xs text-ink-muted">
+                <code>{ingestSnippet}</code>
+              </pre>
+              <CopyButton value={ingestSnippet} label="Copy curl snippet" />
+            </div>
           </div>
         </section>
 
@@ -131,6 +150,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
                     className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line/50 px-4 py-2.5 last:border-b-0"
                   >
                     <code className="font-mono text-2xs text-ink">{k.key_prefix}…</code>
+                    <CopyButton value={k.key_prefix} label="Copy key prefix" />
                     <span className="min-w-0 flex-1 truncate text-[13px] text-ink-muted">{k.name}</span>
                     <span className="font-mono text-2xs text-ink-faint">
                       {formatDateTime(k.created_at)}
