@@ -1,9 +1,11 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import {
   addDatasetItems,
+  cloneDataset,
   deleteDatasetItem,
   getDataset,
   listDatasetItems,
@@ -143,6 +145,8 @@ export default function DatasetDetailPage({
   params: { projectId: string; datasetId: string };
 }) {
   const { projectId, datasetId } = params;
+  const router = useRouter();
+  const [cloning, setCloning] = useState(false);
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [items, setItems] = useState<DatasetItem[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -197,7 +201,24 @@ export default function DatasetDetailPage({
             {dataset?.name ?? "…"}
           </h1>
           <span className="font-mono text-2xs text-ink-faint">{total} items</span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!dataset || cloning}
+                className="btn-ghost"
+                onClick={async () => {
+                  setCloning(true);
+                  try {
+                    const copy = await cloneDataset(projectId, datasetId);
+                    router.push(`/p/${projectId}/datasets/${copy.id}`);
+                  } catch {
+                    setError("Couldn't clone the dataset. Try again.");
+                    setCloning(false);
+                  }
+                }}
+              >
+                {cloning ? "Cloning…" : "Clone dataset"}
+              </button>
             <button type="button" onClick={() => setAdding((v) => !v)} className="btn-ghost">
               {adding ? "Close" : "Add item"}
             </button>

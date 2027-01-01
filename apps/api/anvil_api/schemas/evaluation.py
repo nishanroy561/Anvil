@@ -10,6 +10,10 @@ class DatasetCreate(BaseModel):
     description: str | None = None
 
 
+class DatasetClone(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+
+
 class DatasetUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = None

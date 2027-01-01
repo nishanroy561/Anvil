@@ -152,6 +152,12 @@ export const createDataset = (projectId: string, name: string, description?: str
     body: JSON.stringify({ name, description: description || null }),
   });
 
+export const cloneDataset = (projectId: string, datasetId: string, name?: string) =>
+  request<Dataset>(`/v1/projects/${projectId}/datasets/${datasetId}/clone`, {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+
 export const getDataset = (datasetId: string) => request<Dataset>(`/v1/datasets/${datasetId}`);
 
 export const deleteDataset = (datasetId: string) =>
