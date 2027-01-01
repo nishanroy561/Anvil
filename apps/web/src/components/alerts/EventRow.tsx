@@ -1,8 +1,8 @@
 "use client";
 
-import { formatDateTime } from "@/lib/format";
 import type { AlertEvent, AlertRule } from "@/lib/types";
 import { COMPARISONS, METRICS } from "@/components/alerts/CreateRuleForm";
+import { Timestamp } from "@/components/ui";
 
 export function describeRule(rule: AlertRule): string {
   const metric = METRICS.find((m) => m.value === rule.metric);
@@ -41,10 +41,10 @@ export function EventRow({ event }: { event: AlertEvent }) {
         {formatAlertValue(event.metric, event.value)}
       </td>
       <td className="px-3 py-2 font-mono text-2xs text-ink-muted">
-        {formatDateTime(event.fired_at)}
+        <Timestamp iso={event.fired_at} />
       </td>
       <td className="px-3 py-2 font-mono text-2xs text-ink-muted">
-        {event.resolved_at ? formatDateTime(event.resolved_at) : "—"}
+        {event.resolved_at ? <Timestamp iso={event.resolved_at} /> : "—"}
       </td>
       <td className="px-4 py-2 text-right">
         {!event.notified && (
