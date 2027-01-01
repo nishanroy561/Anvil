@@ -131,10 +131,14 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):
-        log.exception(
-            "unhandled error on %s %s (request_id=%s)",
-            request.method, request.url.path, request_id(request),
-        )
+        token = _REQUEST_ID.set(request_id(request))
+        try:
+            log.exception(
+                "unhandled error on %s %s (request_id=%s)",
+                request.method, request.url.path, request_id(request),
+            )
+        finally:
+            _REQUEST_ID.reset(token)
         return _error_response(
             request,
             500,

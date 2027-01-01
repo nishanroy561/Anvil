@@ -104,7 +104,7 @@ async def test_headers_survive_the_envelope(client, tenant, monkeypatch):
 # ---- unhandled errors --------------------------------------------------------
 
 
-async def test_an_unhandled_error_becomes_a_clean_500():
+async def test_an_unhandled_error_becomes_a_clean_500(caplog):
     """No traceback on the wire, and a code the client can branch on.
 
     Needs its own transport: `ASGITransport` re-raises app exceptions by default,
@@ -134,6 +134,10 @@ async def test_an_unhandled_error_becomes_a_clean_500():
         # unhandled exception is raised straight through the request-id
         # middleware, so the middleware never ran its tail and the header was
         # missing on exactly the responses whose body says to quote it.
+        assert any(
+            getattr(r, "request_id", None) == res.headers[REQUEST_ID_HEADER]
+            for r in caplog.records
+        )
         assert res.headers.get(REQUEST_ID_HEADER), (
             "the 500 body tells the caller to quote a header that isn't there"
         )
