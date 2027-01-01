@@ -11,6 +11,7 @@ See `PLUGINS.md` at the repo root for the author guide.
 from .channel import SlackChannel
 from .discord import DiscordChannel
 from .grader import WordCountBounds
+from .pagerduty import PagerDutyChannel
 
-__all__ = ["WordCountBounds", "SlackChannel", "DiscordChannel"]
+__all__ = ["WordCountBounds", "SlackChannel", "DiscordChannel", "PagerDutyChannel"]
 __version__ = "0.1.0"
