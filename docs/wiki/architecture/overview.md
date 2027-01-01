@@ -56,6 +56,7 @@ flowchart LR
   - **Monitoring:** `alert_rules`, `alert_events`, `monitor_configs`, `monitor_scores`
 - **Auth & Tenancy (`auth.py`, `deps.py`):**
   - Evaluates either session cookie or `Authorization: Bearer ak_...` (ADR-0021). `project_id` is always derived from the credential; cross-tenant access returns `404`.
+  - API keys carry a scope (`ingest`, `read` or `full`) and an optional `expires_at`, both enforced in `auth.py`: an expired key returns `401`, a wrong scope returns `403`. Reading the alert webhook URL needs a `full` key or a session.
   - Fixed-window Redis rate limiting (`services/rate_limit.py`, ADR-0007) across auth, ingest, feedback, and dashboard reads.
 
 ---
