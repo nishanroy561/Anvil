@@ -9,6 +9,7 @@ import {
   listDatasetItems,
   updateDatasetItem,
 } from "@/lib/api";
+import { diffTextLines } from "@/lib/diff";
 import type { Dataset, DatasetItem } from "@/lib/types";
 import { ErrorNote, Spinner } from "@/components/ui";
 
@@ -133,6 +134,77 @@ function EditableCell({
         </button>
         {failed && <span className="text-2xs text-status-error">Save failed — try again</span>}
       </div>
+    </div>
+  );
+}
+
+function ExpectedOutputCell({
+  item,
+  onSave,
+}: {
+  item: DatasetItem;
+  onSave: (next: unknown) => Promise<void>;
+}) {
+  const [showDiff, setShowDiff] = useState(false);
+  const recorded = asEditorText(item.metadata?.recorded_output);
+  const expected = asEditorText(item.expected_output);
+  const canCompare = recorded !== "" && expected !== "";
+  const lines = canCompare && showDiff ? diffTextLines(recorded, expected) : null;
+
+  return (
+    <div>
+      <EditableCell label="expected output" value={item.expected_output} onSave={onSave} />
+      {canCompare && (
+        <>
+          <button
+            type="button"
+            onClick={() => setShowDiff((v) => !v)}
+            aria-expanded={showDiff}
+            className="mt-1 cursor-pointer font-mono text-2xs text-ink-faint transition-colors duration-150 hover:text-ink"
+          >
+            {showDiff ? "hide comparison" : "compare with original"}
+          </button>
+          {showDiff && (
+            <div className="mt-2 rounded-md border border-line bg-iron-950 p-2">
+              <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
+                Original recorded output (immutable) vs current expected
+              </p>
+              {lines ? (
+                <div className="mt-1 font-mono text-2xs leading-relaxed">
+                  {lines.map((line, idx) => (
+                    <div
+                      key={idx}
+                      className={`whitespace-pre-wrap break-words ${
+                        line.kind === "removed"
+                          ? "bg-status-error/5 text-status-error"
+                          : line.kind === "added"
+                            ? "bg-status-ok/5 text-status-ok"
+                            : "text-ink"
+                      }`}
+                    >
+                      <span aria-hidden>
+                        {line.kind === "removed" ? "− " : line.kind === "added" ? "+ " : "  "}
+                      </span>
+                      {line.text || " "}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-1 grid gap-2 font-mono text-2xs leading-relaxed">
+                  <div>
+                    <p className="text-status-error">Recorded (immutable)</p>
+                    <pre className="whitespace-pre-wrap break-words text-ink">{recorded}</pre>
+                  </div>
+                  <div>
+                    <p className="text-status-ok">Current expected</p>
+                    <pre className="whitespace-pre-wrap break-words text-ink">{expected}</pre>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -288,9 +360,8 @@ export default function DatasetDetailPage({
                     />
                   </td>
                   <td className="w-[40%] px-3 py-2">
-                    <EditableCell
-                      label="expected output"
-                      value={item.expected_output}
+                    <ExpectedOutputCell
+                      item={item}
                       onSave={async (next) => {
                         await updateDatasetItem(item.id, { expected_output: next });
                         load();
