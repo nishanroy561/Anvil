@@ -7,6 +7,7 @@ notifications remain visible.
 
 import asyncio
 import logging
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -73,7 +74,6 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
             values: list[float] = []
             for (scores,) in rows:
                 for entry in (scores or {}).values():
-                    # Exclude grader errors so a broken judge doesn't fire a quality alert.
                     if (
                         isinstance(entry, dict)
                         and "error" not in entry
@@ -82,7 +82,10 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
                         values.append(float(entry["score"]))
             return (sum(values) / len(values)) if values else None
 
-        window = and_(traces.c.project_id == rule["project_id"], traces.c.started_at >= since)
+        window = and_(
+            traces.c.project_id == rule["project_id"],
+            traces.c.started_at >= since,
+        )
 
         if metric == "error_rate":
             row = (
@@ -102,14 +105,91 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
 
         if metric == "latency_p95":
             value = await conn.scalar(
-                select(
-                    func.percentile_cont(0.95).within_group(traces.c.latency_ms.asc())
-                ).where(and_(window, traces.c.latency_ms.isnot(None)))
+                select(func.percentile_cont(0.95).within_group(traces.c.latency_ms.asc())).where(
+                    and_(window, traces.c.latency_ms.isnot(None))
+                )
             )
             return float(value) if value is not None else None
 
     log.warning("unknown metric %r on rule %s", metric, rule["id"])
     return None
+
+
+async def eval_score_context(
+    rule: dict,
+    now: datetime | None = None,
+) -> dict | None:
+    """Find the lowest-scoring monitor/grader in an eval-score alert window.
+
+    This is contextual information only. It does not alter the project-wide
+    average used by measure().
+    """
+    if rule.get("metric") != "eval_score":
+        return None
+
+    now = now or _now()
+    since = now - timedelta(minutes=int(rule["window_minutes"]))
+
+    async with transaction() as conn:
+        rows = await conn.execute(
+            select(
+                monitor_configs.c.id.label("monitor_id"),
+                monitor_configs.c.name.label("monitor_name"),
+                monitor_scores.c.scores,
+            )
+            .select_from(
+                monitor_scores.join(
+                    monitor_configs,
+                    monitor_scores.c.monitor_id == monitor_configs.c.id,
+                )
+            )
+            .where(
+                monitor_configs.c.project_id == rule["project_id"],
+                monitor_scores.c.created_at >= since,
+            )
+        )
+
+        totals: dict[tuple, list[float]] = {}
+        for row in rows.mappings():
+            scores = row["scores"] or {}
+            if not isinstance(scores, dict):
+                continue
+
+            for grader_name, entry in scores.items():
+                if not isinstance(entry, dict) or "error" in entry or entry.get("score") is None:
+                    continue
+
+                try:
+                    score = float(entry["score"])
+                except (TypeError, ValueError):
+                    continue
+
+                if not math.isfinite(score):
+                    continue
+
+                key = (
+                    row["monitor_id"],
+                    row["monitor_name"],
+                    str(grader_name),
+                )
+                aggregate = totals.setdefault(key, [0.0, 0.0])
+                aggregate[0] += score
+                aggregate[1] += 1
+
+    if not totals:
+        return None
+
+    monitor_id, monitor_name, grader_name = min(
+        totals,
+        key=lambda key: totals[key][0] / totals[key][1],
+    )
+    score_total, score_count = totals[(monitor_id, monitor_name, grader_name)]
+
+    return {
+        "monitor_name": monitor_name,
+        "grader_name": grader_name,
+        "score": score_total / score_count,
+    }
 
 
 async def open_event(rule: dict) -> dict | None:
@@ -133,13 +213,36 @@ async def open_event(rule: dict) -> dict | None:
     return dict(row) if row else None
 
 
-async def channel_config(project_id: uuid.UUID) -> dict[str, dict]:
-    """Configured alert channels for this project."""
+async def channel_config(
+    project_id: uuid.UUID,
+    rule: dict | None = None,
+    now: datetime | None = None,
+) -> dict[str, dict]:
+    """Configured alert channels and optional Slack display context."""
     async with transaction() as conn:
-        url = await conn.scalar(
-            select(projects.c.alert_webhook_url).where(projects.c.id == project_id)
-        )
-    return {"webhook": {"url": url}} if url else {}
+        row = (
+            await conn.execute(
+                select(
+                    projects.c.alert_webhook_url,
+                    projects.c.name,
+                ).where(projects.c.id == project_id)
+            )
+        ).one_or_none()
+
+    if row is None or not row.alert_webhook_url:
+        return {}
+
+    config = {
+        "url": row.alert_webhook_url,
+        "project_name": row.name,
+    }
+
+    if rule and rule.get("metric") == "eval_score":
+        context = await eval_score_context(rule, now)
+        if context:
+            config["monitor_context"] = context
+
+    return {"webhook": config}
 
 
 def _recorder(event_id: uuid.UUID, kind: str):
@@ -147,7 +250,10 @@ def _recorder(event_id: uuid.UUID, kind: str):
         async with transaction() as conn:
             await conn.execute(
                 alert_deliveries.insert().values(
-                    id=uuid.uuid4(), event_id=event_id, kind=kind, **attempt
+                    id=uuid.uuid4(),
+                    event_id=event_id,
+                    kind=kind,
+                    **attempt,
                 )
             )
 
@@ -169,14 +275,14 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
             "resolved_at": None,
             "notified": False,
         }
-        # Commit before delivery so a failed notification still leaves a recorded alert.
         async with transaction() as conn:
             await conn.execute(alert_events.insert().values(**event))
 
+        configs = await channel_config(rule["project_id"], rule, now)
         delivered = await deliver(
             event,
             rule,
-            await channel_config(rule["project_id"]),
+            configs,
             record=_recorder(event["id"], "fired"),
         )
         if delivered:
@@ -208,12 +314,20 @@ async def evaluate(rule: dict, now: datetime | None = None) -> str | None:
                 .where(alert_events.c.id == existing["id"])
                 .values(resolved_at=resolved_at)
             )
+
+        resolved_event = {
+            **existing,
+            "resolved_at": resolved_at,
+            "value": value if value is not None else existing["value"],
+        }
+        configs = await channel_config(rule["project_id"], rule, now)
         await deliver(
-            {**existing, "resolved_at": resolved_at, "value": value if value is not None else existing["value"]},
+            resolved_event,
             rule,
-            await channel_config(rule["project_id"]),
+            configs,
             record=_recorder(existing["id"], "resolved"),
         )
+
         ALERTS_RESOLVED.labels(metric=rule["metric"]).inc()
         log.info("alert resolved: %s (value %s)", rule["name"], value)
         return "resolved"
@@ -240,7 +354,10 @@ class Alerter:
             try:
                 outcome = await evaluate(rule)
             except Exception:
-                log.exception("alert rule %s failed to evaluate", rule.get("name"))
+                log.exception(
+                    "alert rule %s failed to evaluate",
+                    rule.get("name"),
+                )
                 continue
             if outcome:
                 counts[outcome] += 1
