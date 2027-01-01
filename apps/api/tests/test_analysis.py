@@ -11,6 +11,7 @@ import uuid
 
 import numpy as np
 import pytest
+from anvil_api.schemas.evaluation import RunComparison
 from anvil_api.services.analysis import (
     BOOTSTRAP_RESAMPLES,
     BOOTSTRAP_SEED,
@@ -176,6 +177,60 @@ def _result(item_id, score, **kw):
     if "metadata" in kw:
         row["metadata"] = kw["metadata"]
     return row
+
+
+def test_adjustments_preserve_single_grader_p_value():
+    items = [uuid.uuid4() for _ in range(40)]
+    out = compare_runs(
+        _run("a", items),
+        _run("b", items),
+        [_result(i, 0.0) for i in items],
+        [_result(i, 1.0) for i in items],
+    )
+    grader = out["graders"][0]
+    assert grader["p_adjusted_holm"] == grader["p_adjusted_bh"] == grader["p_value"]
+    assert grader["verdict"] == "improved"
+    assert out["multiple_testing"] is None
+
+
+def test_adjustments_keep_grader_order_and_exclude_missing_tests():
+    # Four and six discordant pairs give exact p-values of 1/8 and 1/32.
+    # Only three graders have tests. The two tied p-values must stay equal.
+    items = [uuid.uuid4() for _ in range(6)]
+    graders = ("accuracy", "first", "continuous", "last")
+
+    def rows(score):
+        return [
+            _result(
+                item,
+                score if j < 4 else 0.0,
+                extra_scores={
+                    "first": {"score": score},
+                    "continuous": {"score": 0.5},
+                    "last": {"score": score},
+                },
+            )
+            for j, item in enumerate(items)
+        ]
+
+    out = compare_runs(_run("a", items, graders), _run("b", items, graders), rows(0.0), rows(1.0))
+    # Exercise the API response model too: undeclared fields would be dropped.
+    result = RunComparison.model_validate(out).model_dump()
+    assert result["multiple_testing"]
+    stats = result["graders"]
+    assert [g["grader"] for g in stats] == list(graders)
+    assert [g["p_value"] for g in stats] == [1 / 8, 1 / 32, None, 1 / 32]
+    assert [g["p_adjusted_holm"] for g in stats] == [1 / 8, 3 / 32, None, 3 / 32]
+    assert [g["p_adjusted_bh"] for g in stats] == [1 / 8, 3 / 64, None, 3 / 64]
+    assert all(g["verdict"] == "inconclusive" and not g["significant"] for g in stats)
+
+
+def test_no_adjustment_without_any_p_values():
+    items = [uuid.uuid4()]
+    out = compare_runs(_run("a", items), _run("b", items), [], [])
+    grader = out["graders"][0]
+    assert grader["p_value"] is grader["p_adjusted_holm"] is grader["p_adjusted_bh"] is None
+    assert out["multiple_testing"] is None
 
 
 def test_comparison_is_restricted_to_the_snapshot_intersection():
