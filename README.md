@@ -64,7 +64,7 @@ Anvil closes that loop: **trace → user complaint → dataset → score & compa
 | **Trace Waterfalls** | Full execution tree per request: retrieval chunks, prompts, models, tokens, per-step latency, and computed USD cost |
 | **Failure Inbox** | Triage queue of thumbs-down traces not yet in a dataset; drains as you promote |
 | **Datasets** | Promote real traces; items copy their payloads so they outlive trace retention ([ADR-0018](plan/adr/0018-recorded-output-is-kept-apart-from-expected-output.md)) |
-| **Graders** | 6 deterministic checks + 4 LLM judges, or [write your own plugin](PLUGINS.md) |
+| **Graders** | 8 deterministic checks + 4 LLM judges, or [write your own plugin](PLUGINS.md) |
 | **Honest Comparisons** | Paired bootstrap and exact McNemar — explicitly reports `inconclusive` when *n* < 30 or confidence intervals cross zero ([ADR-0008](plan/adr/0008-small-n-statistics.md)) |
 | **CI Gate** | `anvil eval run` CLI with threshold exit codes for GitHub Actions ([example workflow](examples/ci-gate/)) |
 | **Scheduled Evals** | Re-run a dataset eval on a UTC cron or every *n* hours (`/v1/eval-schedules`) to catch silent upstream model drift |
@@ -182,7 +182,7 @@ If a vote arrives before its trace finishes persisting, the worker defers and re
 
 ### 5. Enable LLM judges (optional)
 
-The 6 deterministic graders (`valid_json`, `contains`, `not_contains`, `length_bounds`, `exact_match`, `citation_present`) work out of the box. To enable the 4 LLM judges (`accuracy`, `hallucination`, `tone`, `custom`):
+The 8 deterministic graders (`valid_json`, `contains`, `not_contains`, `length_bounds`, `exact_match`, `citation_present`, `regex_match`, `starts_with_or_ends_with`) work out of the box. To enable the 4 LLM judges (`accuracy`, `hallucination`, `tone`, `custom`):
 
 ```bash
 # Add ANTHROPIC_API_KEY, GOOGLE_API_KEY, or GROQ_API_KEY to .env, then rebuild the worker:
