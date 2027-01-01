@@ -31,8 +31,9 @@ from .streams import DLQ_STREAM, TRACES_STREAM
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s %(message)s",
 )
+errors.install_request_id_log_factory()
 log = logging.getLogger(__name__)
 
 BACKLOG_REFRESH_S = 10
