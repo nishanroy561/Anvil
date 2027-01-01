@@ -152,6 +152,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "additionalProperties": false
@@ -171,6 +179,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "additionalProperties": false
@@ -195,6 +211,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "additionalProperties": false
@@ -219,6 +243,14 @@
             "maximum": 1,
             "default": 0.7,
             "title": "Pass threshold"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9,
+            "default": 1,
+            "title": "Judge samples",
+            "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
           }
         },
         "required": ["rubric"],
