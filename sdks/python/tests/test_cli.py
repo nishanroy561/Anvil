@@ -1420,3 +1420,160 @@ def test_traces_get_without_a_key(monkeypatch):
 
     assert code == cli.EXIT_USAGE
     assert "no API key" in text
+
+
+# ---- gate settings in the config file (#173) ----------------------------------
+
+GATED = {
+    "dataset": DATASET_ID,
+    "target": {"mode": "rescore"},
+    "graders": ["accuracy"],
+    "min_score": {"accuracy": 0.8},
+    "max_p95_latency_ms": 500,
+    "max_cost_usd": 0.01,
+    "max_error_rate": 0.1,
+}
+CONNECTION = ("--api-key", KEY, "--base-url", BASE)
+
+
+def gate(tmp_path, monkeypatch, config, *flags, row=None, filename="anvil.yml"):
+    """Run the gate from a folder that has `config` in it. Returns code, output and sent body."""
+    row = row or _composite_row(p95=400.0, cost=0.005, error_rate=0.05)
+    sent = respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+    content = config if isinstance(config, str) else json.dumps(config)
+    (tmp_path / filename).write_text(content, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    code, out = invoke(["eval", "run", "--wait", *CONNECTION, *flags])
+    return code, out, json.loads(sent.calls.last.request.content) if sent.called else None
+
+
+@respx.mock
+def test_anvil_yml_is_found_and_holds_the_whole_gate(tmp_path, monkeypatch):
+    code, out, body = gate(tmp_path, monkeypatch, GATED)
+    assert code == cli.EXIT_OK, out
+    assert body["dataset_id"] == DATASET_ID
+    assert body["graders"] == [{"name": "accuracy", "config": {}}]
+    # The API rejects fields it does not know, and the gate is not its business.
+    assert set(body) == {"dataset_id", "name", "target", "graders"}
+
+
+@pytest.mark.parametrize(
+    ("limit", "message"),
+    [
+        ({"min_score": {"accuracy": 0.95}}, "accuracy: 0.900 < 0.950"),
+        ({"max_p95_latency_ms": 300}, "p95_latency_ms: 400.00ms > 300.00ms"),
+        ({"max_cost_usd": 0}, "total_cost_usd: $0.005000 > $0.000000"),
+        ({"max_error_rate": 0}, "error_rate: 0.050 > 0.000"),
+    ],
+)
+@respx.mock
+def test_each_limit_in_the_file_can_fail_the_gate(tmp_path, monkeypatch, limit, message):
+    code, out, _ = gate(tmp_path, monkeypatch, {**GATED, **limit})
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert out.count("  - ") == 1
+    assert message in out
+
+
+@pytest.mark.parametrize(
+    ("in_file", "flags"),
+    [
+        ({"min_score": {"accuracy": 0.95}}, ("--min-score", "accuracy=0.8")),
+        ({"max_p95_latency_ms": 300}, ("--max-p95-latency-ms", "400")),
+        ({"max_cost_usd": 0.001}, ("--max-cost-usd", "0.005")),
+        ({"max_error_rate": 0.01}, ("--max-error-rate", "0.05")),
+    ],
+)
+@respx.mock
+def test_a_flag_overrides_the_file(tmp_path, monkeypatch, in_file, flags):
+    assert gate(tmp_path, monkeypatch, {**GATED, **in_file})[0] == cli.EXIT_GATE_FAILED
+    code, out, _ = gate(tmp_path, monkeypatch, {**GATED, **in_file}, *flags)
+    assert code == cli.EXIT_OK, out
+
+
+@respx.mock
+def test_a_flag_of_zero_is_still_a_flag(tmp_path, monkeypatch):
+    code, out, _ = gate(tmp_path, monkeypatch, GATED, "--max-cost-usd", "0")
+    assert code == cli.EXIT_GATE_FAILED
+    assert "total_cost_usd" in out
+
+
+@respx.mock
+def test_overriding_one_limit_keeps_the_others(tmp_path, monkeypatch):
+    row = _composite_row(p95=900.0, cost=0.005, error_rate=0.05)
+    config = {**GATED, "min_score": {"accuracy": 0.95, "citation_present": 0.9}}
+    code, out, _ = gate(tmp_path, monkeypatch, config, "--min-score", "accuracy=0.5", row=row)
+    assert code == cli.EXIT_GATE_FAILED
+    assert "citation_present: no such grader" in out
+    assert "p95_latency_ms: 900.00ms" in out
+    assert "accuracy:" not in out
+
+
+@respx.mock
+def test_dataset_and_name_flags_override_the_file(tmp_path, monkeypatch):
+    flags = ("--dataset", BASELINE_ID, "--name", "pr-7")
+    _, _, body = gate(tmp_path, monkeypatch, {**GATED, "name": "nightly"}, *flags)
+    assert (body["dataset_id"], body["name"]) == (BASELINE_ID, "pr-7")
+
+
+@respx.mock
+def test_which_file_is_used(tmp_path, monkeypatch):
+    def name(*flags):
+        return gate(tmp_path, monkeypatch, {**GATED, "name": "old"}, *flags, filename="eval.yaml")[2]["name"]
+
+    assert name() == "old"
+    (tmp_path / "anvil.yml").write_text(json.dumps({**GATED, "name": "new"}), encoding="utf-8")
+    assert name() == "new"
+    assert name("--config", "eval.yaml") == "old"
+
+
+@respx.mock
+def test_real_yaml_is_read(tmp_path, monkeypatch):
+    config = f"""
+# thresholds live next to the run
+dataset: {DATASET_ID}
+target: {{mode: rescore}}
+graders: [accuracy]
+min_score:
+  accuracy: 0.95
+max_cost_usd:   # no limit yet
+"""
+    code, out, _ = gate(tmp_path, monkeypatch, config)
+    assert code == cli.EXIT_GATE_FAILED
+    assert "0.900 < 0.950" in out
+    assert "total_cost_usd" not in out
+
+
+@pytest.mark.parametrize(
+    ("wrong", "message"),
+    [
+        ({"dataset": 7}, "'dataset' must be a dataset id, got 7"),
+        ({"target": "generate"}, "'target' must be a mapping"),
+        ({"graders": "accuracy"}, "'graders' must be a list, got 'accuracy'"),
+        ({"min_score": 0.8}, "'min_score' must be a mapping of grader to minimum"),
+        ({"min_score": ["accuracy=0.8"]}, "'min_score' must be a mapping of grader to minimum"),
+        ({"min_score": {"accuracy": "0.8"}}, "min_score for 'accuracy' must be a number, got '0.8'"),
+        ({"min_score": {"accuracy": True}}, "min_score for 'accuracy' must be a number, got True"),
+        ({"min_score": {"accuracy": None}}, "min_score for 'accuracy' must be a number, got None"),
+        ({"max_p95_latency_ms": "2s"}, "'max_p95_latency_ms' must be a number of at least 0, got '2s'"),
+        ({"max_cost_usd": -1}, "'max_cost_usd' must be a number of at least 0, got -1"),
+        ({"max_cost_usd": float("nan")}, "'max_cost_usd' must be a number of at least 0, got nan"),
+        ({"max_error_rate": 5}, "'max_error_rate' must be between 0 and 1, got 5"),
+        ({"max_cost": 1}, "unknown limit 'max_cost'; use one of min_score, max_p95_latency_ms"),
+        ({"min_scores": {"accuracy": 1}}, "unknown limit 'min_scores'"),
+    ],
+)
+@respx.mock
+def test_a_malformed_file_is_refused_before_a_run_is_created(tmp_path, monkeypatch, wrong, message):
+    yaml = pytest.importorskip("yaml")
+    code, out, body = gate(tmp_path, monkeypatch, yaml.safe_dump({**GATED, **wrong}))
+    assert code == cli.EXIT_USAGE, out
+    assert f"error: anvil.yml: {message}" in out
+    assert body is None
+
+
+@respx.mock
+def test_a_flag_does_not_hide_a_malformed_file(tmp_path, monkeypatch):
+    config = {**GATED, "max_cost_usd": "cheap"}
+    code, out, body = gate(tmp_path, monkeypatch, config, "--max-cost-usd", "1")
+    assert (code, body) == (cli.EXIT_USAGE, None), out

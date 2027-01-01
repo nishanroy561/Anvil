@@ -51,6 +51,7 @@ This is the README's "job queue for long-running eval batches" challenge. Reuse 
 
 - CLI in the Python SDK: `anvil eval run --dataset <id> --config eval.yaml --wait --min-score accuracy=0.8 --baseline-run <id>`. Creates a run via API, polls to completion, prints a results table, **exits non-zero** if a threshold fails or (with `--baseline-run`) any grader significantly regressed (uses the compare endpoint).
 - `eval.yaml`: target (model, prompt file/inline, params) + graders — documented with an example.
+- `anvil.yml`: the same file plus the gate (`min_score`, `max_p95_latency_ms`, `max_cost_usd`, `max_error_rate`). Used by default when it exists. Flags override it value by value, and a misspelled limit is an error, because ignoring it would switch off part of the gate.
 - `examples/ci-gate/`: working GitHub Actions workflow — on PR touching `prompts/`, run the CLI, fail the check on regression.
 
 **Acceptance (Phase 7):** CLI passes with a lenient threshold, exits 1 with a strict one; workflow YAML valid and documented.
