@@ -4,6 +4,9 @@ import json
 import re
 from typing import Any
 
+from jsonschema import Draft202012Validator, SchemaError
+from referencing import Registry
+
 from . import GradeContext, GradeResult
 
 
@@ -16,6 +19,31 @@ def _as_text(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False)
     return str(value)
+
+
+class JsonSchema:
+    name = "json_schema"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        schema = config.get("schema")
+        if not isinstance(schema, dict):
+            raise ValueError("schema must be a JSON Schema object")
+        try:
+            Draft202012Validator.check_schema(schema)
+        except SchemaError as exc:
+            raise ValueError(f"invalid schema: {exc.message}") from exc
+
+        # Never fetch remote references from a user-supplied schema.
+        validator = Draft202012Validator(schema, registry=Registry())
+        try:
+            parsed = json.loads(output) if isinstance(output, str) else output
+        except json.JSONDecodeError:
+            return GradeResult(0.0, {"reason": "not valid JSON"})
+
+        error = next(validator.iter_errors(parsed), None)
+        if error is not None:
+            return GradeResult(0.0, {"reason": f"{error.json_path}: {error.message}"[:200]})
+        return GradeResult(1.0, {"reason": "matches schema"})
 
 
 class ValidJson:
@@ -193,6 +221,7 @@ class RegexMatch:
 
 
 BUILTINS = (
+    JsonSchema(),
     ValidJson(),
     Contains(),
     NotContains(),
