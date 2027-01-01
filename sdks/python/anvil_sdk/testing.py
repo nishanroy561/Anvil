@@ -12,6 +12,7 @@ import threading
 from typing import Any
 
 from . import get_client, set_client
+from ._client import Stats
 from ._wire import Span, Trace
 
 log = logging.getLogger("anvil_sdk.testing")
@@ -57,6 +58,14 @@ class InMemorySpanCollector:
         """Discard all captured traces and spans."""
         with self._lock:
             self._traces.clear()
+
+    @property
+    def stats(self) -> Stats:
+        """Return delivery counters compatible with `anvil.stats()`."""
+        snapshot = Stats()
+        with self._lock:
+            snapshot.queued = len(self._traces)
+        return snapshot
 
     def feedback(self, *_args: Any, **_kwargs: Any) -> None:
         """No-op so host code calling `anvil.feedback()` stays offline and safe."""

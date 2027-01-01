@@ -31,7 +31,9 @@ def test_captures_nested_spans_attributes_and_schema(validate_batch):
                     llm.end(output="20C in Berlin", tokens_in=12, tokens_out=6)
                 t.output = "20C in Berlin"
 
-            # Zero-network compatibility no-ops while collector is active.
+            # Zero-network compatibility with module-level API while collector is active.
+            assert anvil.stats()["queued"] == 1
+            assert anvil.stats()["dropped"] == 0
             anvil.feedback(t.id, 1, comment="great")
             anvil.flush()
             anvil.shutdown()
@@ -61,6 +63,7 @@ def test_captures_nested_spans_attributes_and_schema(validate_batch):
             collector.clear()
             assert collector.traces == []
             assert collector.spans == []
+            assert collector.stats.as_dict()["queued"] == 0
 
         assert anvil.get_client() is sentinel_client
     finally:
