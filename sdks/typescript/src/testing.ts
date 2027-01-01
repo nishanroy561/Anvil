@@ -101,14 +101,40 @@ function canonicalize(value: unknown, seen: WeakSet<object>): unknown {
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "function") return `[Function ${value.name || "anonymous"}]`;
   if (typeof value !== "object" || value === null) return value;
+  if (value instanceof Date) {
+    return { __type: "Date", value: Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString() };
+  }
+  if (value instanceof RegExp) return { __type: "RegExp", value: value.toString() };
+  if (value instanceof URL) return { __type: "URL", value: value.toString() };
   if (seen.has(value)) return "[Circular]";
   seen.add(value);
-  if (Array.isArray(value)) return value.map((item) => canonicalize(item, seen));
-  const sorted: Record<string, unknown> = {};
-  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-    sorted[key] = canonicalize((value as Record<string, unknown>)[key], seen);
+  try {
+    if (Array.isArray(value)) return value.map((item) => canonicalize(item, seen));
+    if (value instanceof Set) {
+      const items = [...value].map((item) => canonicalize(item, seen));
+      items.sort((a, b) => (JSON.stringify(a) ?? "").localeCompare(JSON.stringify(b) ?? ""));
+      return { __type: "Set", values: items };
+    }
+    if (value instanceof Map) {
+      const entries = [...value.entries()].map(([k, v]) => [
+        canonicalize(k, seen),
+        canonicalize(v, seen),
+      ] as const);
+      entries.sort((a, b) => (JSON.stringify(a[0]) ?? "").localeCompare(JSON.stringify(b[0]) ?? ""));
+      return { __type: "Map", entries };
+    }
+    const maybeToJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof maybeToJSON === "function") {
+      return canonicalize(maybeToJSON.call(value), seen);
+    }
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalize((value as Record<string, unknown>)[key], seen);
+    }
+    return sorted;
+  } finally {
+    seen.delete(value);
   }
-  return sorted;
 }
 
 function spanSignature(span: Span): string {

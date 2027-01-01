@@ -164,6 +164,48 @@ describe("trajectory assertions", () => {
     expect(() => assertNoRetryLoop(collector, { maxConsecutive: 1 })).not.toThrow();
   });
 
+  it("assertNoRetryLoop distinguishes Date, RegExp, URL, Map, Set, and custom toJSON inputs", async () => {
+    const collector = new InMemorySpanCollector();
+    await collector.run(async () => {
+      await anvil.trace("builtins", async () => {
+        await anvil.span("check", { type: "tool", input: new Date("2026-01-01T00:00:00Z") }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new Date("2026-01-02T00:00:00Z") }, () => undefined);
+        await anvil.span("check", { type: "tool", input: /alpha/gi }, () => undefined);
+        await anvil.span("check", { type: "tool", input: /beta/g }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new URL("https://a.example") }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new URL("https://b.example") }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new Set([1, 2]) }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new Set([1, 3]) }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new Map([["k", 1]]) }, () => undefined);
+        await anvil.span("check", { type: "tool", input: new Map([["k", 2]]) }, () => undefined);
+        await anvil.span("check", { type: "tool", input: { toJSON: () => ({ id: 1 }) } }, () => undefined);
+        await anvil.span("check", { type: "tool", input: { toJSON: () => ({ id: 2 }) } }, () => undefined);
+      });
+    });
+
+    expect(() => assertNoRetryLoop(collector, { maxConsecutive: 1 })).not.toThrow();
+  });
+
+  it("assertNoRetryLoop treats shared non-circular references as equal to inlined copies", async () => {
+    const collector = new InMemorySpanCollector();
+    const shared = { x: 1 };
+    const selfToJSON: { toJSON?: () => unknown } = {};
+    selfToJSON.toJSON = () => selfToJSON;
+
+    await collector.run(async () => {
+      await anvil.trace("shared-refs", async () => {
+        await anvil.span("lookup", { type: "tool", input: { a: shared, b: shared } }, () => undefined);
+        await anvil.span("lookup", { type: "tool", input: { a: { x: 1 }, b: { x: 1 } } }, () => undefined);
+        await anvil.span("loop-json", { type: "tool", input: selfToJSON }, () => undefined);
+      });
+    });
+
+    expect(() => assertNoRetryLoop(collector, { maxConsecutive: 1 })).toThrow(
+      /Retry loop detected.*lookup.*2 consecutive/,
+    );
+    expect(() => assertNoRetryLoop(collector, { maxConsecutive: 2 })).not.toThrow();
+  });
+
   it("assertMaxLlmCalls counts only llm spans", async () => {
     const collector = new InMemorySpanCollector();
     await collector.run(async () => {
