@@ -400,6 +400,7 @@ KEY_ROUTES = {
     "PATCH /v1/dataset-items/{item_id}": FULL,
     "DELETE /v1/dataset-items/{item_id}": FULL,
     "POST /v1/datasets/{dataset_id}/promote": FULL,
+    "POST /v1/datasets/{dataset_id}/snapshots": FULL,
     "GET /v1/graders": READ,
     "POST /v1/eval-runs": FULL,
     "GET /v1/projects/{project_id}/eval-runs": READ,

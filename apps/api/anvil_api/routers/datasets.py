@@ -12,7 +12,15 @@ from starlette.concurrency import run_in_threadpool
 from ..auth import Caller, current_caller
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalRun, EvalSchedule, Trace
+from ..models import (
+    Dataset,
+    DatasetItem,
+    DatasetSnapshot,
+    DatasetSnapshotItem,
+    EvalRun,
+    EvalSchedule,
+    Trace,
+)
 from ..schemas.evaluation import (
     DatasetCreate,
     DatasetImportResult,
@@ -22,6 +30,7 @@ from ..schemas.evaluation import (
     DatasetItemsCreate,
     DatasetItemUpdate,
     DatasetOut,
+    DatasetSnapshotOut,
     DatasetUpdate,
     PromoteRequest,
     PromoteResult,
@@ -79,6 +88,65 @@ def _out(
         created_at=dataset.created_at,
         item_count=item_count,
         last_run_at=last_run_at,
+    )
+
+
+@router.post(
+    "/datasets/{dataset_id}/snapshots",
+    response_model=DatasetSnapshotOut,
+    status_code=201,
+)
+async def create_dataset_snapshot(
+    dataset_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    dataset = await session.scalar(
+        select(Dataset).where(Dataset.id == dataset_id).with_for_update()
+    )
+    if dataset is None:
+        raise NOT_FOUND
+    await owned_project(dataset.project_id, caller, session)
+
+    latest_version = await session.scalar(
+        select(func.max(DatasetSnapshot.version)).where(
+            DatasetSnapshot.dataset_id == dataset.id
+        )
+    )
+    snapshot = DatasetSnapshot(dataset_id=dataset.id, version=(latest_version or 0) + 1)
+    session.add(snapshot)
+    await session.flush()
+
+    items = list(
+        (
+            await session.scalars(
+                select(DatasetItem)
+                .where(DatasetItem.dataset_id == dataset.id)
+                .order_by(DatasetItem.id)
+            )
+        ).all()
+    )
+    session.add_all(
+        [
+            DatasetSnapshotItem(
+                snapshot_id=snapshot.id,
+                source_item_id=item.id,
+                input=item.input,
+                expected_output=item.expected_output,
+                meta=item.meta,
+                source_trace_id=item.source_trace_id,
+            )
+            for item in items
+        ]
+    )
+    await session.commit()
+    await session.refresh(snapshot)
+    return DatasetSnapshotOut(
+        id=snapshot.id,
+        dataset_id=snapshot.dataset_id,
+        version=snapshot.version,
+        created_at=snapshot.created_at,
+        item_count=len(items),
     )
 
 
