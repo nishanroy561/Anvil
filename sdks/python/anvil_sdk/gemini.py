@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import math
 from typing import Any
 
 from ._tracer import current_trace, span
@@ -32,7 +33,48 @@ def _span_context(model: Any, contents: Any) -> tuple[str | None, Any]:
     return model_name, context
 
 
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _confidence_payload(mean_logprob: Any) -> dict[str, float] | None:
+    mean = _finite_number(mean_logprob)
+    if mean is None or mean > 0:
+        return None
+    try:
+        confidence = math.exp(mean)
+    except OverflowError:
+        return None
+    if not math.isfinite(confidence):
+        return None
+    return {"mean_logprob": mean, "mean_confidence": confidence}
+
+
+def _gemini_confidence(response: Any) -> dict[str, float] | None:
+    try:
+        candidates = getattr(response, "candidates", None)
+        if not candidates:
+            return None
+        candidate = candidates[0]
+        if candidate is None:
+            return None
+        return _confidence_payload(getattr(candidate, "avg_logprobs", None))
+    except Exception:  # noqa: BLE001
+        log.debug("anvil: failed to extract Gemini logprobs", exc_info=True)
+        return None
+
+
 def _record(active: Any, model: Any, response: Any) -> None:
+    confidence = _gemini_confidence(response)
+    if confidence is not None:
+        active.attributes["llm.confidence"] = confidence
+
     model_name = model if isinstance(model, str) else None
     usage = getattr(response, "usage_metadata", None)
     active.output = getattr(response, "text", None)

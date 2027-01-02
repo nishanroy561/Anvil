@@ -12,6 +12,7 @@ from __future__ import annotations
 import functools
 import inspect
 import logging
+import math
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, TypeVar
@@ -45,6 +46,52 @@ def _clean_model(value: Any) -> str | None:
 
 def _clean_tokens(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _confidence_payload(mean_logprob: Any) -> dict[str, float] | None:
+    mean = _finite_number(mean_logprob)
+    if mean is None or mean > 0:
+        return None
+    try:
+        confidence = math.exp(mean)
+    except OverflowError:
+        return None
+    if not math.isfinite(confidence):
+        return None
+    return {"mean_logprob": mean, "mean_confidence": confidence}
+
+
+def _openai_confidence(response: Any) -> dict[str, float] | None:
+    try:
+        choices = getattr(response, "choices", None)
+        if not choices:
+            return None
+        logprobs = getattr(choices[0], "logprobs", None)
+        content = getattr(logprobs, "content", None) if logprobs is not None else None
+        if not content:
+            return None
+        values = []
+        for token in content:
+            logprob = _finite_number(getattr(token, "logprob", None))
+            if logprob is None or logprob > 0 or logprob == -9999.0:
+                continue
+            values.append(logprob)
+        if not values:
+            return None
+        return _confidence_payload(sum(values) / len(values))
+    except Exception:  # noqa: BLE001
+        log.debug("anvil: failed to extract OpenAI logprobs", exc_info=True)
+        return None
 
 
 def _snapshot(value: Any) -> Any:
@@ -116,6 +163,10 @@ def _record_response(
             active_span.tokens_out = _clean_tokens(getattr(usage, "completion_tokens", None))
     except Exception:  # noqa: BLE001
         log.debug("anvil: failed to extract OpenAI response usage", exc_info=True)
+
+    confidence = _openai_confidence(response)
+    if confidence is not None:
+        active_span.attributes["llm.confidence"] = confidence
 
 
 @contextmanager
