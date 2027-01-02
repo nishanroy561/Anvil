@@ -781,6 +781,218 @@ def test_tool_sequence_invalid_config_is_an_item_level_error(config, field):
     assert error is not None and f"'{field}'" in error
 
 
+# ---- no_step_repetition -----------------------------------------------------
+
+
+def _tool_span(name, input_value=None, span_id=None):
+    span = {"type": "tool", "name": name, "input": input_value}
+    if span_id is not None:
+        span["id"] = span_id
+    return span
+
+
+def test_no_step_repetition_scores_one_with_empty_or_non_tool_spans():
+    assert grade("no_step_repetition", "done", GradeContext(spans=[])).score == 1.0
+    only_llm = grade(
+        "no_step_repetition",
+        "done",
+        GradeContext(
+            spans=[
+                {"type": "llm", "name": "gpt-4o", "input": "hi", "id": "l1"},
+                {"type": "llm", "name": "gpt-4o", "input": "hi", "id": "l2"},
+                {"type": "llm", "name": "gpt-4o", "input": "hi", "id": "l3"},
+            ]
+        ),
+    )
+    assert only_llm.score == 1.0
+    assert only_llm.detail == {
+        "max_consecutive": 2,
+        "tool_spans_checked": 0,
+        "violations": [],
+        "offending_span_ids": [],
+    }
+
+
+def test_no_step_repetition_allows_calls_up_to_max_consecutive():
+    spans = [
+        _tool_span("search", {"q": "anvil"}, "s1"),
+        _tool_span("search", {"q": "anvil"}, "s2"),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 1.0
+    assert result.detail == {
+        "max_consecutive": 2,
+        "tool_spans_checked": 2,
+        "violations": [],
+        "offending_span_ids": [],
+    }
+
+
+def test_no_step_repetition_detects_loop_with_default_threshold_and_reports_ids():
+    spans = [
+        _tool_span("search", {"q": "anvil"}, "s1"),
+        _tool_span("search", {"q": "anvil"}, "s2"),
+        _tool_span("search", {"q": "anvil"}, "s3"),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert result.detail == {
+        "max_consecutive": 2,
+        "tool_spans_checked": 3,
+        "violations": [{"tool": "search", "count": 3, "span_ids": ["s1", "s2", "s3"]}],
+        "offending_span_ids": ["s1", "s2", "s3"],
+    }
+
+
+def test_no_step_repetition_normalizes_dict_key_order_and_nested_inputs():
+    spans = [
+        _tool_span("search", {"a": 1, "b": [{"y": 2, "x": 1}]}, "s1"),
+        _tool_span("search", {"b": [{"x": 1, "y": 2}], "a": 1}, "s2"),
+        _tool_span("search", {"a": 1, "b": [{"y": 2, "x": 1}]}, "s3"),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert result.detail["offending_span_ids"] == ["s1", "s2", "s3"]
+
+
+def test_no_step_repetition_keeps_distinct_json_types_separate():
+    spans = [
+        _tool_span("check", None, "s1"),
+        _tool_span("check", "", "s2"),
+        _tool_span("check", 1, "s3"),
+        _tool_span("check", True, "s4"),
+        _tool_span("check", 0, "s5"),
+        _tool_span("check", False, "s6"),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 1.0
+    assert result.detail["tool_spans_checked"] == 6
+
+
+def test_no_step_repetition_ignores_interleaved_non_tool_spans():
+    spans = [
+        _tool_span("search", {"q": "x"}, "s1"),
+        {"type": "llm", "name": "plan", "id": "l1"},
+        _tool_span("search", {"q": "x"}, "s2"),
+        {"type": "retrieval", "name": "docs", "id": "r1"},
+        _tool_span("search", {"q": "x"}, "s3"),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert result.detail["offending_span_ids"] == ["s1", "s2", "s3"]
+
+
+def test_no_step_repetition_allows_non_consecutive_identical_tool_calls():
+    spans = [
+        _tool_span("search", {"q": "x"}, "s1"),
+        _tool_span("search", {"q": "x"}, "s2"),
+        _tool_span("fetch", {"id": 1}, "s3"),
+        _tool_span("search", {"q": "x"}, "s4"),
+        _tool_span("search", {"q": "x"}, "s5"),
+    ]
+    assert grade("no_step_repetition", "done", GradeContext(spans=spans)).score == 1.0
+
+
+def test_no_step_repetition_different_tool_names_or_inputs_do_not_trigger():
+    spans = [
+        _tool_span("search", {"q": "a"}, "s1"),
+        _tool_span("search", {"q": "b"}, "s2"),
+        _tool_span("search", {"q": "a"}, "s3"),
+        _tool_span("lookup", {"q": "a"}, "s4"),
+        _tool_span("search", {"q": "a"}, "s5"),
+    ]
+    assert grade("no_step_repetition", "done", GradeContext(spans=spans)).score == 1.0
+
+
+def test_no_step_repetition_respects_custom_max_consecutive():
+    spans = [
+        _tool_span("retry", {"id": 1}, "s1"),
+        _tool_span("retry", {"id": 1}, "s2"),
+        _tool_span("retry", {"id": 1}, "s3"),
+    ]
+    assert (
+        grade("no_step_repetition", "done", GradeContext(spans=spans), {"max_consecutive": 3}).score
+        == 1.0
+    )
+    spans.append(_tool_span("retry", {"id": 1}, "s4"))
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans), {"max_consecutive": 3})
+    assert result.score == 0.0
+    assert result.detail["violations"] == [
+        {"tool": "retry", "count": 4, "span_ids": ["s1", "s2", "s3", "s4"]}
+    ]
+
+
+def test_no_step_repetition_reports_multiple_separate_violations():
+    spans = [
+        _tool_span("a", {"k": 1}, "a1"),
+        _tool_span("a", {"k": 1}, "a2"),
+        _tool_span("a", {"k": 1}, "a3"),
+        _tool_span("other", {}, "o1"),
+        _tool_span("b", "x", "b1"),
+        _tool_span("b", "x", "b2"),
+        _tool_span("b", "x", "b3"),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert result.detail["violations"] == [
+        {"tool": "a", "count": 3, "span_ids": ["a1", "a2", "a3"]},
+        {"tool": "b", "count": 3, "span_ids": ["b1", "b2", "b3"]},
+    ]
+    assert result.detail["offending_span_ids"] == ["a1", "a2", "a3", "b1", "b2", "b3"]
+
+
+def test_no_step_repetition_handles_missing_id_and_name():
+    spans = [
+        _tool_span(None, {"x": 1}),
+        _tool_span("", {"x": 1}),
+        _tool_span(None, {"x": 1}),
+    ]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert result.detail["violations"] == [{"tool": "", "count": 3, "span_ids": []}]
+    assert result.detail["offending_span_ids"] == []
+
+
+def test_no_step_repetition_bounds_detail_size_on_long_loop():
+    spans = [_tool_span("loop", {"i": 0}, f"s{i}") for i in range(150)]
+    result = grade("no_step_repetition", "done", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert result.detail["tool_spans_checked"] == 150
+    assert result.detail["violations"][0]["count"] == 150
+    assert len(result.detail["violations"][0]["span_ids"]) == 100
+    assert len(result.detail["offending_span_ids"]) == 100
+
+
+@pytest.mark.parametrize("bad_spans", [None, "not-a-list", {"type": "tool", "name": "search"}])
+def test_no_step_repetition_missing_or_invalid_spans_is_an_item_level_error(bad_spans):
+    result, error = asyncio.run(
+        run_grader("no_step_repetition", "done", GradeContext(spans=bad_spans), {})
+    )
+    assert result is None
+    assert error is not None and "spans" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"max_consecutive": None},
+        {"max_consecutive": 0},
+        {"max_consecutive": 1},
+        {"max_consecutive": -2},
+        {"max_consecutive": 2.5},
+        {"max_consecutive": "2"},
+        {"max_consecutive": True},
+        {"max_consecutive": False},
+    ],
+)
+def test_no_step_repetition_invalid_config_is_an_item_level_error(config):
+    result, error = asyncio.run(
+        run_grader("no_step_repetition", "done", GradeContext(spans=[]), config)
+    )
+    assert result is None
+    assert error is not None and "ValueError:" in error and "max_consecutive" in error
+
+
 # ---- registry & isolation ---------------------------------------------------
 
 
