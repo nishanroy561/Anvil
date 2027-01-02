@@ -17,6 +17,7 @@ from .db import transaction
 from .graders import GradeContext, run_grader
 from .metrics import MONITOR_SAMPLES
 from .tables import monitor_configs, monitor_scores, traces
+from .trace_spans import load_spans
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +25,9 @@ TICK_S = 30
 
 # Per-monitor cap per cycle to bound judge spend on traffic spikes.
 MAX_PER_RUN = 50
+
+# Traces whose spans are loaded per query, to bound memory.
+SPAN_BATCH = 5
 
 # Lookback window for catch-up while keeping the anti-join bounded.
 LOOKBACK_MINUTES = 120
@@ -109,8 +113,10 @@ def sample(rows: list[dict], rate: float, cap: int = MAX_PER_RUN) -> list[dict]:
     return picked[:cap]
 
 
-async def score_trace(monitor: dict, trace: dict, model_factory=None) -> dict:
-    """Grades one trace's root input/output. Never raises."""
+async def score_trace(
+    monitor: dict, trace: dict, model_factory=None, spans: list[dict] | None = None
+) -> dict:
+    """Grades one trace's root input/output and spans. Never raises."""
     graders = (monitor.get("grader_config") or {}).get("graders", [])
     raw_cost = trace.get("total_cost_usd")
     context = GradeContext(
@@ -120,6 +126,7 @@ async def score_trace(monitor: dict, trace: dict, model_factory=None) -> dict:
         metadata=trace.get("metadata"),
         model_factory=model_factory,
         cost_usd=float(raw_cost) if raw_cost is not None else None,
+        spans=spans,
     )
     scores: dict = {}
     for spec in graders:
@@ -148,7 +155,14 @@ async def run_monitor(monitor: dict, model_factory=None) -> int:
     if not picked:
         return 0
 
-    scored = [await score_trace(monitor, trace, model_factory) for trace in picked]
+    scored = []
+    for start in range(0, len(picked), SPAN_BATCH):
+        batch = picked[start : start + SPAN_BATCH]
+        spans = await load_spans(monitor["project_id"], [t["id"] for t in batch])
+        for trace in batch:
+            scored.append(
+                await score_trace(monitor, trace, model_factory, spans.get(trace["id"]))
+            )
     async with transaction() as conn:
         await conn.execute(monitor_scores.insert(), scored)
     MONITOR_SAMPLES.inc(len(scored))
