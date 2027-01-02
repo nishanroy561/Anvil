@@ -268,6 +268,16 @@
       }
     },
     {
+      "name": "no_premature_termination",
+      "kind": "deterministic",
+      "description": "Scores 0 when the final trace span is a tool call with no synthesizing llm span after it, or when the final output is empty or whitespace; 1 otherwise.",
+      "config_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

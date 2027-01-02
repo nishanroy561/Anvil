@@ -618,6 +618,62 @@ def test_allowed_tools_invalid_config_is_an_item_level_error(config):
     assert error is not None and "allowed" in error
 
 
+# ---- no_premature_termination -----------------------------------------------
+
+
+def test_no_premature_termination_scores_one_with_final_output_and_no_tool_span_at_end():
+    spans = [
+        {"type": "tool", "name": "search"},
+        {"type": "llm", "name": "gpt-4o"},
+    ]
+    assert grade("no_premature_termination", "Here is the answer.", GradeContext(spans=spans)).score == 1.0
+
+
+def test_no_premature_termination_scores_one_with_only_llm_spans():
+    spans = [{"type": "llm", "name": "gpt-4o"}]
+    assert grade("no_premature_termination", "Done.", GradeContext(spans=spans)).score == 1.0
+
+
+def test_no_premature_termination_scores_one_with_no_spans():
+    assert grade("no_premature_termination", "Done.", GradeContext(spans=[])).score == 1.0
+
+
+def test_no_premature_termination_scores_one_with_spans_none():
+    assert grade("no_premature_termination", "Done.", GradeContext(spans=None)).score == 1.0
+
+
+def test_no_premature_termination_scores_zero_when_final_span_is_tool():
+    spans = [
+        {"type": "llm", "name": "gpt-4o"},
+        {"type": "tool", "name": "search"},
+    ]
+    result = grade("no_premature_termination", "partial", GradeContext(spans=spans))
+    assert result.score == 0.0
+    assert "premature termination" in result.detail["reason"]
+
+
+def test_no_premature_termination_scores_zero_when_output_empty():
+    assert grade("no_premature_termination", "").score == 0.0
+
+
+def test_no_premature_termination_scores_zero_when_output_whitespace_only():
+    assert grade("no_premature_termination", "   ").score == 0.0
+
+
+def test_no_premature_termination_scores_zero_when_output_none():
+    assert grade("no_premature_termination", None).score == 0.0
+
+
+def test_no_premature_termination_scores_zero_when_both_conditions():
+    spans = [{"type": "tool", "name": "search"}]
+    result = grade("no_premature_termination", "", GradeContext(spans=spans))
+    assert result.score == 0.0
+
+
+def test_no_premature_termination_scores_one_with_structured_output():
+    assert grade("no_premature_termination", {"answer": "42"}).score == 1.0
+
+
 # ---- registry & isolation ---------------------------------------------------
 
 
