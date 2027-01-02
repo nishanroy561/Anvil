@@ -5,6 +5,7 @@ import { useState } from "react";
 import { formatCost, formatDuration } from "@/lib/format";
 import type { EvalResult, EvalRun } from "@/lib/types";
 import { JsonView } from "@/components/JsonView";
+import { BiasWarnings } from "./BiasWarnings";
 
 function scoreTone(score: number, threshold = 0.5): string {
   return score >= threshold ? "text-status-ok" : "text-status-error";
@@ -16,6 +17,7 @@ export function SummaryCards({ run }: { run: EvalRun }) {
   const graders = Object.entries(summary.graders);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      <BiasWarnings run={run} />
       {graders.map(([name, g]) => (
         <div key={name} className="rounded-lg border border-line bg-iron-900 p-3">
           <p className="truncate font-mono text-2xs uppercase tracking-wider text-ink-faint" title={name}>
