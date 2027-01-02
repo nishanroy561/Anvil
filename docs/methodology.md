@@ -86,12 +86,12 @@ outputs apart ([ADR-0018](../plan/adr/0018-recorded-output-is-kept-apart-from-ex
 Graders that compare an output against the reference (`exact_match` and the
 `accuracy` judge) declare `compares_expected: true`. In rescore mode (not
 generating), when the graded output equals `expected_output`, any score from
-those graders is marked `tautological: true`. `metadata.expected_output_edited`
-`= true` is set separately, when a human edits `expected_output` through the
-dataset API; it records that the reference was edited, not that an output
-matched it. `summarize()` reports `tautological_items` per grader, and a
-comparison where every pair is tautological returns `inconclusive`, not a clean
-zero delta.
+those graders is marked `tautological: true`. The separate flag
+`metadata.expected_output_edited = true` is set when a human edits
+`expected_output` through the dataset API; it records that the reference was
+edited, not that an output matched it. `summarize()` reports
+`tautological_items` per grader, and a comparison where every pair is
+tautological returns `inconclusive`, not a clean zero delta.
 
 Without this split, rescoring a promoted trace would grade an answer against
 itself and report a perfect score that measured nothing.
