@@ -28,6 +28,8 @@ concurrency:
 
 jobs:
   eval:
+    # Fork PRs cannot access the project key. Never run their code with secrets.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -53,37 +55,41 @@ jobs:
           # Settings -> API keys in the dashboard, then add it as a repo secret.
           ANVIL_API_KEY: ${{ secrets.ANVIL_API_KEY }}
           ANVIL_BASE_URL: ${{ secrets.ANVIL_BASE_URL }}
+          ANVIL_WEB_URL: ${{ vars.ANVIL_WEB_URL }}
+          BASELINE_RUN: ${{ vars.ANVIL_BASELINE_RUN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
         run: |
-          set +e
+          args=()
+          if [[ -n "$BASELINE_RUN" ]]; then
+            args+=(--baseline-run "$BASELINE_RUN")
+          fi
+          code=0
           anvil eval run \
-            --config eval.yaml \
-            --name "pr-${{ github.event.pull_request.number }}" \
-            --wait \
-            --min-score accuracy=0.8 \
-            --min-score citation_present=0.9 \
-            --baseline-run "${{ vars.ANVIL_BASELINE_RUN }}" \
-            | tee gate.txt
-          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+            --config anvil.yml \
+            --name "pr-$PR_NUMBER" \
+            --wait --format markdown \
+            "${args[@]}" > "$RUNNER_TEMP/gate.md" || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # Config/API errors can include internal details on stdout.
+          if [[ "$code" == 3 || ! -s "$RUNNER_TEMP/gate.md" ]]; then
+            cat "$RUNNER_TEMP/gate.md" >&2
+            echo "Anvil could not produce a report (exit $code). Check the configuration and credentials." > "$RUNNER_TEMP/gate.md"
+          fi
+          cat "$RUNNER_TEMP/gate.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
 
       - name: Comment the results on the PR
-        if: always()
+        if: always() && steps.gate.outputs.code != ''
         uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
-            const body = fs.existsSync('gate.txt') ? fs.readFileSync('gate.txt', 'utf8') : '(no output)';
-            const code = '${{ steps.gate.outputs.code }}';
-            const heading = code === '0' ? 'Eval gate passed'
-              : code === '1' ? 'Eval gate failed — quality regressed'
-              : code === '2' ? 'Eval run did not finish (infrastructure, not your change)'
-              : 'Eval gate could not run (config or credentials)';
+            const path = require('path');
+            const body = fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'gate.md'), 'utf8');
             await github.rest.issues.createComment({
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: `### ${heading}\n\n\`\`\`\n${body.slice(0, 60000)}\n\`\`\``,
+              body: body.slice(0, 60000),
             });
-
-      - name: Fail the check on a gate failure
-        if: steps.gate.outputs.code != '0'
-        run: exit 1
