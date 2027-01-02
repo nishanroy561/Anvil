@@ -8,6 +8,7 @@ import type {
   Dataset,
   DatasetImportResult,
   DatasetItem,
+  DriftMode,
   EvalResult,
   EvalRun,
   FailureInboxPage,
@@ -374,6 +375,9 @@ export const createMonitor = (
     sample_rate: number;
     schedule_cron: string;
     graders: { name: string; config: Record<string, unknown> }[];
+    anchor_dataset_id?: string | null;
+    anchor_cadence_minutes?: number | null;
+    drift_mode?: DriftMode;
   },
 ) =>
   request<Monitor>(`/v1/projects/${projectId}/monitors`, {
