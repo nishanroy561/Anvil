@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "anvil-plugin-example"
 version = "0.1.0"
-description = "Example Anvil plugin: one grader and two alert channels"
+description = "Example Anvil plugin: one grader and three alert channels"
 requires-python = ">=3.11"
 # Deliberately no dependencies. A plugin gets its HTTP client and its LLM from
 # Anvil (`httpx` is already in the worker image; judges get a configured model
@@ -22,6 +22,7 @@ word_count_bounds = "anvil_plugin_example.grader:WordCountBounds"
 [project.entry-points."anvil.alert_channels"]
 slack = "anvil_plugin_example.channel:SlackChannel"
 discord = "anvil_plugin_example.discord:DiscordChannel"
+pagerduty = "anvil_plugin_example.pagerduty:PagerDutyChannel"
 
 [tool.setuptools]
 packages = ["anvil_plugin_example"]
