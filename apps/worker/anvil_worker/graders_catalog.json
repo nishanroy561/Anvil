@@ -268,6 +268,16 @@
       }
     },
     {
+      "name": "no_premature_termination",
+      "kind": "deterministic",
+      "description": "Scores 0 when the final trace span is a tool call with no synthesizing llm span after it, or when the final output is empty or whitespace; 1 otherwise.",
+      "config_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",
@@ -383,6 +393,30 @@
           }
         },
         "required": ["rubric"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "mast_failure_classifier",
+      "kind": "judge",
+      "description": "LLM judge: did the agent run fail, and why? Classifies it with the MAST taxonomy. Scores 1 when no failure is found. Needs trace spans.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "model": { "type": "string", "title": "Judge model" }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "trail_issue_localizer",
+      "kind": "judge",
+      "description": "LLM judge: where did the agent run first go wrong? Reports the root-cause span and error class. Scores 1 when no issue is found. Needs trace spans.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "model": { "type": "string", "title": "Judge model" }
+        },
         "additionalProperties": false
       }
     }

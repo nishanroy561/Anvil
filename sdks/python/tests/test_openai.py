@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -547,3 +548,230 @@ def test_context_acquisition_failure_isolates_and_executes_once(client, monkeypa
         assert len(failing_fake.chat.completions.calls) == 1
         assert anvil.current_trace() is outer_trace
         assert anvil.current_span() is parent_span
+
+
+def test_openai_token_logprobs_record_mean_logprob_and_confidence(client, validate_batch):
+    tokens = [
+        SimpleNamespace(token="Hel", logprob=-0.1),
+        SimpleNamespace(token="lo", logprob=-0.3),
+    ]
+    tokens_before = [vars(token).copy() for token in tokens]
+    raw_response = make_response(
+        "Hello",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="Hello"),
+                logprobs=SimpleNamespace(content=tokens),
+            )
+        ],
+        usage=False,
+    )
+    choices_before = list(raw_response.choices)
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    result = fake.chat.completions.create(model="m", messages=[{"role": "user", "content": "hi"}])
+
+    assert result is raw_response
+    assert raw_response.choices == choices_before
+    assert [vars(token) for token in tokens] == tokens_before
+    span = single_trace(client, validate_batch)["spans"][0]
+    confidence = span["attributes"]["llm.confidence"]
+    assert confidence["mean_logprob"] == pytest.approx(-0.2)
+    assert confidence["mean_confidence"] == pytest.approx(math.exp(-0.2))
+
+
+def test_openai_logprobs_use_only_valid_token_values(client, validate_batch):
+    tokens = [
+        SimpleNamespace(logprob=-0.2),
+        SimpleNamespace(logprob=None),
+        SimpleNamespace(logprob="bad"),
+        SimpleNamespace(logprob=float("nan")),
+        SimpleNamespace(logprob=True),
+        SimpleNamespace(logprob=0.5),
+        SimpleNamespace(logprob=1.0),
+        SimpleNamespace(logprob=-0.4),
+        SimpleNamespace(),
+    ]
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=SimpleNamespace(content=tokens),
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    confidence = single_trace(client, validate_batch)["spans"][0]["attributes"][
+        "llm.confidence"
+    ]
+    assert confidence["mean_logprob"] == pytest.approx(-0.3)
+    assert confidence["mean_confidence"] == pytest.approx(math.exp(-0.3))
+
+
+@pytest.mark.parametrize(
+    "logprobs",
+    [None, SimpleNamespace(), SimpleNamespace(content=None), SimpleNamespace(content=[])],
+)
+def test_missing_openai_logprobs_omit_confidence(client, validate_batch, logprobs):
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=logprobs,
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    span = single_trace(client, validate_batch)["spans"][0]
+    assert span["output"] == "ok"
+    assert "llm.confidence" not in span["attributes"]
+
+
+def test_openai_response_without_logprobs_omits_confidence(client, validate_batch):
+    raw_response = make_response("ok")
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    span = single_trace(client, validate_batch)["spans"][0]
+    assert "llm.confidence" not in span["attributes"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        object(),
+        [SimpleNamespace(token="a")],
+        [SimpleNamespace(token="a", logprob=None)],
+        [SimpleNamespace(token="a", logprob="bad")],
+        [SimpleNamespace(token="a", logprob=True)],
+        [SimpleNamespace(token="a", logprob=float("nan"))],
+        [SimpleNamespace(token="a", logprob=float("inf"))],
+        [SimpleNamespace(token="a", logprob=float("-inf"))],
+        [SimpleNamespace(token="a", logprob=1000.0)],
+    ],
+)
+def test_malformed_openai_logprobs_omit_confidence(client, validate_batch, content):
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=SimpleNamespace(content=content),
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    span = single_trace(client, validate_batch)["spans"][0]
+    assert "llm.confidence" not in span["attributes"]
+
+
+def test_openai_logprob_access_failure_keeps_response(client, validate_batch):
+    class ExplodingLogprobs:
+        @property
+        def content(self):
+            raise RuntimeError("bad logprobs")
+
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=ExplodingLogprobs(),
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    span = single_trace(client, validate_batch)["spans"][0]
+    assert span["output"] == "ok"
+    assert "llm.confidence" not in span["attributes"]
+
+
+@pytest.mark.parametrize("logprob", [0.5, 1.0])
+def test_positive_openai_logprobs_omit_confidence(client, validate_batch, logprob):
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=SimpleNamespace(content=[SimpleNamespace(logprob=logprob)]),
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    span = single_trace(client, validate_batch)["spans"][0]
+    assert "llm.confidence" not in span["attributes"]
+
+
+def test_openai_ignores_9999_sentinel_in_mean(client, validate_batch):
+    tokens = [
+        SimpleNamespace(token="a", logprob=-0.2),
+        SimpleNamespace(token="b", logprob=-9999.0),
+        SimpleNamespace(token="c", logprob=-0.4),
+    ]
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=SimpleNamespace(content=tokens),
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    confidence = single_trace(client, validate_batch)["spans"][0]["attributes"][
+        "llm.confidence"
+    ]
+    assert confidence["mean_logprob"] == pytest.approx(-0.3)
+    assert confidence["mean_confidence"] == pytest.approx(math.exp(-0.3))
+
+
+def test_openai_keeps_other_negative_logprobs(client, validate_batch):
+    tokens = [SimpleNamespace(token="a", logprob=-9998.0)]
+    raw_response = make_response(
+        "ok",
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(content="ok"),
+                logprobs=SimpleNamespace(content=tokens),
+            )
+        ],
+        usage=False,
+    )
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    confidence = single_trace(client, validate_batch)["spans"][0]["attributes"][
+        "llm.confidence"
+    ]
+    assert confidence["mean_logprob"] == pytest.approx(-9998.0)
+    assert confidence["mean_confidence"] == 0.0
+
+
+@pytest.mark.parametrize("choices", [None, []])
+def test_openai_missing_choices_omit_confidence(client, validate_batch, choices):
+    raw_response = make_response("ok", choices=choices, usage=False)
+    fake = wrap_openai(FakeOpenAI(lambda **_: raw_response))
+
+    assert fake.chat.completions.create(model="m", messages=[]) is raw_response
+    span = single_trace(client, validate_batch)["spans"][0]
+    assert "llm.confidence" not in span["attributes"]

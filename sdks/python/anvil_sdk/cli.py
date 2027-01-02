@@ -1,4 +1,4 @@
-"""`anvil` — CI evaluation gate.
+"""`anvil` — CI evaluation gate and trace inspection.
 
 Exit codes:
     0  every threshold met, no significant regression against baseline
@@ -6,7 +6,8 @@ Exit codes:
     2  run did not finish (failed, cancelled, or timed out)
     3  invocation/config/credential/API error (`EXIT_USAGE`)
 
-Eval uses `ANVIL_API_KEY` (ADR-0021). Trace reads require an Anvil session.
+Eval uses `ANVIL_API_KEY` (ADR-0021). `traces tail` requires an Anvil session.
+`traces get` uses `ANVIL_API_KEY` (ADR-0026); it exits 0 on success, 3 on any error.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import math
 import os
 import sys
 import time
+import uuid
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -32,9 +35,18 @@ EXIT_USAGE = 3
 
 TERMINAL = ("completed", "failed", "cancelled")
 
+GATE_CONFIG = "anvil.yml"
+LEGACY_CONFIG = "eval.yaml"
+LIMIT_KEYS = ("max_p95_latency_ms", "max_cost_usd", "max_error_rate")
+
 
 class CliError(Exception):
     """A problem with the invocation or environment — exits `EXIT_USAGE`."""
+
+
+def find_config(path: str | None) -> str:
+    """The given path, else `./anvil.yml` if there is one, else `./eval.yaml`."""
+    return path or (GATE_CONFIG if os.path.isfile(GATE_CONFIG) else LEGACY_CONFIG)
 
 
 def load_config(path: str) -> dict:
@@ -65,8 +77,45 @@ def load_config(path: str) -> dict:
     return parsed
 
 
+def _is_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    )
+
+
+def validate_config(config: dict, path: str) -> None:
+    """Refuse a malformed config, naming the key, before anything is sent."""
+    for key, kind, expected in (
+        ("dataset", str, "a dataset id"),
+        ("name", str, "text"),
+        ("target", dict, "a mapping"),
+        ("graders", list, "a list"),
+        ("min_score", dict, "a mapping of grader to minimum, such as 'accuracy: 0.8'"),
+    ):
+        if config.get(key) is not None and not isinstance(config[key], kind):
+            raise CliError(f"{path}: '{key}' must be {expected}, got {config[key]!r}")
+
+    for grader, minimum in (config.get("min_score") or {}).items():
+        if not isinstance(grader, str) or not _is_number(minimum):
+            raise CliError(f"{path}: min_score for {grader!r} must be a number, got {minimum!r}")
+    for key in LIMIT_KEYS:
+        value = config.get(key)
+        if value is None:
+            continue
+        if not _is_number(value) or value < 0:
+            raise CliError(f"{path}: '{key}' must be a number of at least 0, got {value!r}")
+        if key == "max_error_rate" and value > 1:
+            raise CliError(f"{path}: '{key}' must be between 0 and 1, got {value!r}")
+
+    # A misspelled limit would switch off that part of the gate while CI stays green.
+    for key in config:
+        if str(key).lower().startswith(("min", "max")) and key not in ("min_score", *LIMIT_KEYS):
+            known = ", ".join(("min_score", *LIMIT_KEYS))
+            raise CliError(f"{path}: unknown limit {key!r}; use one of {known}")
+
+
 def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
-    """Turn `eval.yaml` into a `POST /v1/eval-runs` body."""
+    """Turn the config file into a `POST /v1/eval-runs` body."""
     target = dict(config.get("target") or {})
     prompt_file = target.pop("prompt_file", None)
     if prompt_file:
@@ -152,6 +201,26 @@ class Api:
 
     def list_traces(self, project: str, params: dict) -> dict:
         return self._check(self._client.get(f"/v1/projects/{project}/traces", params=params))
+
+    def get_trace(self, trace_id: str) -> dict:
+        res = self._client.get(f"/v1/traces/{trace_id}")
+        if res.status_code == 401:
+            raise CliError(
+                "not authorised (401): check that ANVIL_API_KEY is valid and not revoked, and "
+                "that ANVIL_BASE_URL points at the server that issued it. Servers without "
+                "API-key access to traces also answer 401; upgrade the API."
+            )
+        if res.status_code == 403:
+            raise CliError(
+                "forbidden (403): this API key can't read traces. Use a key with the "
+                "'read' or 'full' scope."
+            )
+        if res.status_code == 404:
+            raise CliError(
+                f"trace {trace_id} not found (404): check the id and that the API key belongs "
+                "to the trace's project. A just-finished trace may not be stored yet."
+            )
+        return self._check(res)
 
     def create_run(self, body: dict) -> dict:
         return self._check(self._client.post("/v1/eval-runs", json=body))
@@ -287,6 +356,89 @@ def check_thresholds(run: dict, thresholds: dict[str, float], out) -> list[str]:
     return failures
 
 
+def _validate_composite_limits(args: argparse.Namespace) -> None:
+    if args.max_p95_latency_ms is not None and (
+        not math.isfinite(args.max_p95_latency_ms) or args.max_p95_latency_ms < 0
+    ):
+        raise CliError("--max-p95-latency-ms must be a finite non-negative number")
+    if args.max_cost_usd is not None and (
+        not math.isfinite(args.max_cost_usd) or args.max_cost_usd < 0
+    ):
+        raise CliError("--max-cost-usd must be a finite non-negative number")
+    if args.max_error_rate is not None and (
+        not math.isfinite(args.max_error_rate)
+        or args.max_error_rate < 0
+        or args.max_error_rate > 1
+    ):
+        raise CliError("--max-error-rate must be a finite number between 0 and 1")
+
+
+def _summary_error_rate(summary: dict) -> float | None:
+    if summary.get("error_rate") is not None:
+        return float(summary["error_rate"])
+    graders = summary.get("graders") or {}
+    total_items_raw = summary.get("total_items")
+    if total_items_raw is not None:
+        total_items = int(total_items_raw)
+        if total_items <= 0:
+            return None
+        failed_items = int(summary.get("failed_items") or 0)
+        rates = [failed_items / total_items]
+        for g in graders.values():
+            err_count = int(g.get("errored_items", 0) or 0)
+            rates.append((failed_items + err_count) / total_items)
+        return min(1.0, max(rates))
+    errored = 0
+    total = 0
+    for g in graders.values():
+        scored = int(g.get("scored_items", 0) or 0)
+        err_count = int(g.get("errored_items", 0) or 0)
+        errored += err_count
+        total += scored + err_count
+    return (errored / total) if total > 0 else None
+
+
+def check_composite_gates(
+    run: dict,
+    *,
+    max_p95_latency_ms: float | None = None,
+    max_cost_usd: float | None = None,
+    max_error_rate: float | None = None,
+) -> list[str]:
+    """Check optional latency, cost, and error-rate gates against run summary."""
+    failures: list[str] = []
+    summary = run.get("summary") or {}
+
+    if max_p95_latency_ms is not None:
+        p95 = summary.get("p95_latency_ms")
+        if p95 is None:
+            failures.append(
+                f"p95_latency_ms: missing from summary (limit <= {max_p95_latency_ms:.2f}ms)"
+            )
+        elif float(p95) > max_p95_latency_ms:
+            failures.append(f"p95_latency_ms: {float(p95):.2f}ms > {max_p95_latency_ms:.2f}ms")
+
+    if max_cost_usd is not None:
+        cost = summary.get("total_cost_usd")
+        if cost is None:
+            failures.append(
+                f"total_cost_usd: missing from run summary (cannot verify <= ${max_cost_usd:.6f})"
+            )
+        elif float(cost) > max_cost_usd:
+            failures.append(f"total_cost_usd: ${float(cost):.6f} > ${max_cost_usd:.6f}")
+
+    if max_error_rate is not None:
+        error_rate = _summary_error_rate(summary)
+        if error_rate is None:
+            failures.append(
+                f"error_rate: missing from run summary (cannot verify <= {max_error_rate:.3f})"
+            )
+        elif error_rate > max_error_rate:
+            failures.append(f"error_rate: {error_rate:.3f} > {max_error_rate:.3f}")
+
+    return failures
+
+
 def check_regressions(comparison: dict, out, *, quiet: bool = False) -> list[str]:
     """Fail only on a significant regression; inconclusive verdicts do not block."""
     failures = []
@@ -404,14 +556,22 @@ def print_markdown_results(
 
 
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
+    _validate_composite_limits(args)
     base_url, api_key = _resolve_api_config(args)
 
-    config = load_config(args.config)
+    config_path = find_config(args.config)
+    config = load_config(config_path)
+    validate_config(config, config_path)
     dataset_id = args.dataset or config.get("dataset")
     if not dataset_id:
         raise CliError("no dataset: pass --dataset or set 'dataset' in the config")
     body = build_run_body(config, dataset_id, args.name)
-    thresholds = parse_thresholds(args.min_score or [])
+    # Flags win one by one, so overriding one limit keeps the others from the file.
+    thresholds = {**(config.get("min_score") or {}), **parse_thresholds(args.min_score or [])}
+    limits = {
+        key: config.get(key) if getattr(args, key) is None else getattr(args, key)
+        for key in LIMIT_KEYS
+    }
 
     markdown = args.format == "markdown"
     quiet = args.json or markdown
@@ -483,6 +643,7 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
             print_results(run, out)
 
         failures = check_thresholds(run, thresholds, out)
+        failures += check_composite_gates(run, **limits)
         comparison = None
         if args.baseline_run:
             comparison = api.compare(args.baseline_run, run["id"])
@@ -583,6 +744,95 @@ def cmd_traces_tail(args: argparse.Namespace, out) -> int:
         raise CliError(f"cannot reach Anvil at {base_url}: {exc}") from exc
     finally:
         api.close()
+
+
+def _one_line(value: Any) -> str:
+    """Trace text is untrusted: keep it on one line and strip terminal control codes."""
+    text = " ".join(str(value).split())
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def _latency(row: dict) -> str:
+    if not row.get("started_at") or not row.get("ended_at"):
+        return "-"
+    # Python < 3.11 can't parse a trailing "Z".
+    start, end = (
+        datetime.fromisoformat(row[k].replace("Z", "+00:00")) for k in ("started_at", "ended_at")
+    )
+    return f"{round((end - start).total_seconds() * 1000)}ms"
+
+
+def _cost(value: float | None) -> str:
+    return "-" if value is None else f"${value:.6f}"
+
+
+def print_trace(trace: dict, out) -> None:
+    latency = trace.get("latency_ms")
+    print(
+        f"trace {trace['id']}  {_one_line(trace['name'])}\n"
+        f"status={trace['status']}  latency={'-' if latency is None else f'{latency}ms'}  "
+        f"cost={_cost(trace.get('total_cost_usd'))}",
+        file=out,
+    )
+
+    spans = trace.get("spans") or []
+    if not spans:
+        print("(no spans)", file=out)
+        return
+    ids = {s["id"] for s in spans}
+    children: dict[str | None, list[dict]] = {}
+    for span in spans:
+        parent = span.get("parent_span_id")
+        children.setdefault(parent if parent in ids else None, []).append(span)
+
+    seen: set[str] = set()
+
+    def walk(root: dict) -> None:
+        # Iterative, so a very deep agent trace can't hit the recursion limit.
+        stack = [(root, 0)]
+        while stack:
+            span, depth = stack.pop()
+            if span["id"] in seen:
+                continue
+            seen.add(span["id"])
+            indent = "  " * depth
+            print(
+                f"{indent}- [{span['type']}] {_one_line(span['name'])}  "
+                f"latency={_latency(span)}  cost={_cost(span.get('cost_usd'))}",
+                file=out,
+            )
+            if span.get("error"):
+                print(f"{indent}    error: {_one_line(span['error'])}", file=out)
+            elif span.get("status") == "error":
+                print(f"{indent}    error: (no message)", file=out)
+            stack.extend((child, depth + 1) for child in reversed(children.get(span["id"], [])))
+
+    for root in children.get(None, []):
+        walk(root)
+    # Spans whose parents form a cycle have no root; still show them.
+    for span in spans:
+        if span["id"] not in seen:
+            walk(span)
+
+
+def cmd_traces_get(args: argparse.Namespace, out) -> int:
+    base_url, api_key = _resolve_api_config(args)
+    try:
+        trace_id = str(uuid.UUID(args.trace_id))
+    except ValueError as exc:
+        raise CliError(f"{args.trace_id!r} is not a valid trace id (expected a UUID)") from exc
+
+    api = Api(base_url, api_key)
+    try:
+        trace = api.get_trace(trace_id)
+    finally:
+        api.close()
+
+    if args.json:
+        _emit_json(trace, out)
+    else:
+        print_trace(trace, out)
+    return EXIT_OK
 
 
 def cmd_datasets_list(args: argparse.Namespace, out) -> int:
@@ -740,7 +990,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run = ev.add_parser("run", help="run an eval and gate on the result")
     run.add_argument("--dataset", help="dataset id (or set 'dataset' in the config)")
-    run.add_argument("--config", default="eval.yaml", help="eval config file (default: eval.yaml)")
+    run.add_argument(
+        "--config",
+        help="eval config file (default: ./anvil.yml if it exists, else ./eval.yaml)",
+    )
     run.add_argument("--name", help="run name (default: from config, else ci-<timestamp>)")
     run.add_argument("--wait", action="store_true", help="poll to completion and apply the gate")
     run.add_argument(
@@ -748,6 +1001,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="GRADER=VALUE",
         help="fail if the grader's mean is below VALUE; repeatable",
+    )
+    run.add_argument(
+        "--max-p95-latency-ms",
+        type=float,
+        help="fail if run summary p95_latency_ms exceeds VALUE",
+    )
+    run.add_argument(
+        "--max-cost-usd",
+        type=float,
+        help="fail if run summary total_cost_usd exceeds VALUE",
+    )
+    run.add_argument(
+        "--max-error-rate",
+        type=float,
+        help="fail if run error rate (0..1) exceeds VALUE",
     )
     run.add_argument(
         "--baseline-run",
@@ -776,6 +1044,12 @@ def build_parser() -> argparse.ArgumentParser:
     tail.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
     tail.add_argument("--json", action="store_true", help="output newline-delimited JSON")
     tail.set_defaults(func=cmd_traces_tail)
+
+    get = traces.add_parser("get", help="show a trace and its span tree")
+    get.add_argument("trace_id", help="trace id (UUID)")
+    get.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(get)
+    get.set_defaults(func=cmd_traces_get)
 
     datasets = sub.add_parser("datasets", help="dataset commands").add_subparsers(
         dest="command", required=True

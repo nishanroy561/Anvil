@@ -7,7 +7,7 @@ everything 1.0, looks healthy).
 
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from anvil_api.db import engine
@@ -70,11 +70,17 @@ async def insert_trace(project_id: str) -> str:
     return str(trace_id)
 
 
-async def insert_score(monitor_id: str, trace_id: str, scores: dict, days_ago: int = 0):
+async def insert_score(
+    monitor_id: str,
+    trace_id: str,
+    scores: dict,
+    days_ago: int = 0,
+    at: datetime | None = None,
+):
     # The timestamp is computed here rather than as `now() - interval` in SQL:
     # asyncpg binds an interval from a timedelta, not a string, and passing a
     # ready datetime keeps the helper obvious.
-    created_at = datetime.now(UTC) - timedelta(days=days_ago)
+    created_at = at or datetime.now(UTC) - timedelta(days=days_ago)
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -226,6 +232,190 @@ async def test_a_grader_error_is_excluded_from_the_series(tenant):
     assert body["buckets"][-1]["samples"] == 1
 
 
+async def test_hourly_series_breaks_down_samples_and_errors_per_grader(tenant):
+    monitor = await make_monitor(tenant)
+    base = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"correctness": {"score": 1.0}, "tone": {"score": 0.5}},
+        at=base,
+    )
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"correctness": {"score": 0.0}, "tone": {"error": "provider 429"}},
+        at=base + timedelta(minutes=10),
+    )
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"correctness": {"error": "timeout"}},
+        at=base + timedelta(minutes=20),
+    )
+
+    res = await tenant.client.get(
+        f"/v1/monitors/{monitor['id']}/scores",
+        params={
+            "bucket": "hour",
+            "since": (base - timedelta(minutes=30)).isoformat(),
+            "until": (base + timedelta(minutes=59)).isoformat(),
+        },
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["graders"] == ["correctness", "tone"]
+    assert len(body["buckets"]) == 1
+    bucket = body["buckets"][0]
+    assert datetime.fromisoformat(bucket["bucket"]).replace(tzinfo=UTC) == base
+    assert bucket["mean_score"] == 0.5
+    assert bucket["samples"] == 3
+    assert bucket["sample_count"] == 3
+    assert bucket["error_count"] == 2
+    assert bucket["graders"]["correctness"] == {
+        "mean_score": 0.5,
+        "sample_count": 2,
+        "error_count": 1,
+    }
+    assert bucket["graders"]["tone"] == {
+        "mean_score": 0.5,
+        "sample_count": 1,
+        "error_count": 1,
+    }
+
+
+async def test_an_all_errored_bucket_has_a_null_mean_not_zero(tenant):
+    monitor = await make_monitor(tenant)
+    base = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"judge": {"error": "provider 429"}},
+        at=base,
+    )
+
+    body = (
+        await tenant.client.get(
+            f"/v1/monitors/{monitor['id']}/scores",
+            params={
+                "bucket": "hour",
+                "since": (base - timedelta(minutes=1)).isoformat(),
+                "until": (base + timedelta(minutes=1)).isoformat(),
+            },
+        )
+    ).json()
+    assert len(body["buckets"]) == 1
+    bucket = body["buckets"][0]
+    assert bucket["mean_score"] is None
+    assert bucket["sample_count"] == 0
+    assert bucket["error_count"] == 1
+    assert bucket["graders"]["judge"] == {
+        "mean_score": None,
+        "sample_count": 0,
+        "error_count": 1,
+    }
+
+
+async def test_bucket_grain_and_inclusive_utc_window_filter_scores(tenant):
+    monitor = await make_monitor(tenant)
+    first = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=12, minute=15, second=0, microsecond=0
+    )
+    second = first + timedelta(hours=2)
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"valid_json": {"score": 1.0}},
+        at=first,
+    )
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"valid_json": {"score": 0.5}},
+        at=second,
+    )
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"valid_json": {"score": 0.0}},
+        at=first - timedelta(days=2),
+    )
+
+    daily = (
+        await tenant.client.get(
+            f"/v1/monitors/{monitor['id']}/scores",
+            params={"bucket": "day", "since": first.isoformat(), "until": second.isoformat()},
+        )
+    ).json()
+    assert len(daily["buckets"]) == 1
+    assert daily["buckets"][0]["mean_score"] == 0.75
+    assert daily["buckets"][0]["sample_count"] == 2
+
+    hourly = (
+        await tenant.client.get(
+            f"/v1/monitors/{monitor['id']}/scores",
+            params={"bucket": "hour", "since": first.isoformat(), "until": second.isoformat()},
+        )
+    ).json()
+    assert len(hourly["buckets"]) == 2
+    assert [b["sample_count"] for b in hourly["buckets"]] == [1, 1]
+
+    # A non-UTC offset for the same instants selects the same window.
+    plus_five_thirty = timezone(timedelta(hours=5, minutes=30))
+    offset = (
+        await tenant.client.get(
+            f"/v1/monitors/{monitor['id']}/scores",
+            params={
+                "bucket": "day",
+                "since": first.astimezone(plus_five_thirty).isoformat(),
+                "until": second.astimezone(plus_five_thirty).isoformat(),
+            },
+        )
+    ).json()
+    assert offset["buckets"] == daily["buckets"]
+
+    # Naive timestamps are interpreted as UTC, matching the documented contract.
+    naive = (
+        await tenant.client.get(
+            f"/v1/monitors/{monitor['id']}/scores",
+            params={
+                "bucket": "day",
+                "since": first.replace(tzinfo=None).isoformat(),
+                "until": second.replace(tzinfo=None).isoformat(),
+            },
+        )
+    ).json()
+    assert naive["buckets"] == daily["buckets"]
+
+
+async def test_an_invalid_bucket_grain_is_rejected_with_the_error_envelope(tenant):
+    monitor = await make_monitor(tenant)
+    res = await tenant.client.get(
+        f"/v1/monitors/{monitor['id']}/scores", params={"bucket": "week"}
+    )
+    assert res.status_code == 422
+    body = res.json()
+    assert body["error"]["code"] == "invalid_request"
+    assert any(field["path"] == "query.bucket" for field in body["error"]["fields"])
+
+
+async def test_an_inverted_or_empty_time_window_is_rejected(tenant):
+    monitor = await make_monitor(tenant)
+    now = datetime.now(UTC)
+    for params in (
+        {"since": now.isoformat(), "until": now.isoformat()},
+        {
+            "since": now.isoformat(),
+            "until": (now - timedelta(hours=1)).isoformat(),
+        },
+    ):
+        res = await tenant.client.get(
+            f"/v1/monitors/{monitor['id']}/scores", params=params
+        )
+        assert res.status_code == 400
+        assert res.json()["error"]["code"] == "invalid_time_range"
+
+
 async def test_recent_samples_are_listed_newest_first(tenant):
     monitor = await make_monitor(tenant)
     for days_ago in (3, 1, 0):
@@ -366,6 +556,16 @@ async def test_cross_tenant_access_is_404_never_403(tenant_factory):
     assert (await theirs.client.patch(f"/v1/monitors/{monitor['id']}", json={"enabled": False})).status_code == 404
     assert (await theirs.client.delete(f"/v1/monitors/{monitor['id']}")).status_code == 404
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}/scores")).status_code == 404
+    assert (
+        await theirs.client.get(
+            f"/v1/monitors/{monitor['id']}/scores",
+            params={
+                "bucket": "hour",
+                "since": "2027-01-01T00:00:00Z",
+                "until": "2027-01-02T00:00:00Z",
+            },
+        )
+    ).status_code == 404
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}/samples")).status_code == 404
     assert (await theirs.client.patch(f"/v1/alert-rules/{rule['id']}", json={"enabled": False})).status_code == 404
     assert (await theirs.client.delete(f"/v1/alert-rules/{rule['id']}")).status_code == 404

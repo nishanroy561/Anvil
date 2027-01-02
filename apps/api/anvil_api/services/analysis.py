@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Hashable, Iterable, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
+from statistics import NormalDist
+from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -21,12 +23,81 @@ CI_PERCENTILES = (2.5, 97.5)
 # Fixed seed for reproducible CIs across requests.
 BOOTSTRAP_SEED = 0
 
+# For the minimum detectable effect: a two-sided test at alpha=0.05 with 80% power.
+_MDE_Z = NormalDist().inv_cdf(1 - 0.05 / 2) + NormalDist().inv_cdf(0.80)
+# The true difference that `required_n` is sized for, in score points.
+DEFAULT_TARGET_DELTA = 0.05
+
 # Bounds per-chunk index/value arrays during cluster bootstrap (~8 MB per int64/float64 array).
 _BOOTSTRAP_CHUNK_ELEMENTS = 1_000_000
 
 ClusterBy = Literal["session_id", "cluster_id"]
 
 Verdict = str  # "improved" | "regressed" | "inconclusive"
+
+
+# Matched against the start of the model name once any provider path is dropped.
+_FAMILY_PREFIXES = (
+    ("gpt-", "openai"),
+    ("chatgpt-", "openai"),
+    ("o1", "openai"),
+    ("o3", "openai"),
+    ("o4", "openai"),
+    ("claude-", "anthropic"),
+    ("gemini-", "google"),
+    ("gemma", "google"),
+    ("llama", "meta"),
+    ("mistral", "mistral"),
+    ("mixtral", "mistral"),
+    ("qwen", "alibaba"),
+    ("deepseek", "deepseek"),
+)
+# Used when the name itself says nothing. A host such as `groq/` serves several
+# families, so it is not listed.
+_FAMILY_PROVIDERS = {"openai": "openai", "anthropic": "anthropic", "gemini": "google"}
+
+
+def model_family(model: str | None) -> str | None:
+    """Who made `model`, or `None` when the name does not say."""
+    if not isinstance(model, str) or not model.strip():
+        return None
+    parts = model.strip().lower().split("/")
+    for prefix, family in _FAMILY_PREFIXES:
+        if parts[-1].startswith(prefix):
+            return family
+    return _FAMILY_PROVIDERS.get(parts[0]) if len(parts) > 1 else None
+
+
+def self_enhancement_warnings(
+    target_config: dict | None, grader_config: dict | None, judge_names: set[str]
+) -> list[dict]:
+    """One warning for each judge from the same family as the model it grades.
+
+    Only models named in the run's config are compared: which model a judge
+    falls back to is decided by the worker's keys, which the API cannot see.
+    """
+    target = target_config or {}
+    if target.get("mode", "generate") != "generate":
+        return []
+    family = model_family(target.get("model"))
+    if family is None:
+        return []
+    warnings = []
+    for spec in (grader_config or {}).get("graders", []):
+        judge = (spec.get("config") or {}).get("model")
+        if spec.get("name") in judge_names and model_family(judge) == family:
+            warnings.append(
+                {
+                    "code": "self_enhancement_bias",
+                    "grader": spec["name"],
+                    "message": (
+                        f"Judge model {judge} is from the same family ({family}) as the "
+                        f"evaluated model {target['model']}. Judges tend to score their own "
+                        "family's output higher."
+                    ),
+                }
+            )
+    return warnings
 
 
 def _usable(entry: Any) -> bool:
@@ -51,6 +122,34 @@ def _mcnemar_exact(only_a: int, only_b: int) -> float:
     k = min(only_a, only_b)
     tail = sum(math.comb(n, i) for i in range(k + 1))
     return min(1.0, 2.0 * tail / (2**n))
+
+
+def _wilcoxon_signed_rank_normal(deltas: Sequence[float]) -> float:
+    """Tie-corrected, two-sided normal approximation for paired signed ranks."""
+    nonzero = [delta for delta in deltas if delta != 0.0]
+    if not nonzero:
+        return 1.0
+
+    ordered = sorted((abs(delta), delta) for delta in nonzero)
+    positive_rank_sum = 0.0
+    squared_rank_sum = 0.0
+    start = 0
+    while start < len(ordered):
+        end = start + 1
+        while end < len(ordered) and ordered[end][0] == ordered[start][0]:
+            end += 1
+
+        # Average ranks handle ties; their squared sum gives the tie-corrected variance.
+        average_rank = ((start + 1) + end) / 2.0
+        squared_rank_sum += (end - start) * average_rank**2
+        positive_rank_sum += sum(average_rank for _, delta in ordered[start:end] if delta > 0.0)
+        start = end
+
+    mean_rank_sum = len(ordered) * (len(ordered) + 1) / 4.0
+    standard_deviation = math.sqrt(squared_rank_sum / 4.0)
+    distance = max(0.0, abs(positive_rank_sum - mean_rank_sum) - 0.5)
+    p_value = math.erfc(distance / (standard_deviation * math.sqrt(2.0)))
+    return min(1.0, max(0.0, p_value))
 
 
 def _bootstrap_ci(deltas: np.ndarray) -> tuple[float, float]:
@@ -134,6 +233,77 @@ def _bootstrap_cluster_ci(
     return float(lo), float(hi)
 
 
+def _resolution(
+    deltas: np.ndarray,
+    target_delta: float,
+    clusters: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, float | int | None]:
+    """How small a true difference this comparison could have detected.
+
+    Separates "the runs are about the same" from "there is too little data to tell"
+    (Kotawala, arXiv:2605.30315). `mde_80` is the smallest true mean delta found 80% of
+    the time at alpha=0.05. `required_n` is the number of paired items that detects
+    `target_delta`, and `resolution_ratio` is `n / required_n`, so below 1 means
+    under-resolved. They are a normal approximation, and never change the verdict.
+
+    `clusters` holds per-cluster sums and counts. Items in a cluster are not independent,
+    so the spread is then taken between clusters. With one item per cluster this is the
+    ordinary sample standard deviation.
+
+    All None when the spread is unknown: fewer than two independent units, or no spread at
+    all. Identical deltas do not show that the true spread is zero.
+    """
+    unknown = {"mde_80": None, "required_n": None, "resolution_ratio": None}
+    n = deltas.size
+    sums, counts = clusters if clusters is not None else (deltas, np.ones(n))
+    units = sums.size
+    if units < 2:
+        return unknown
+    residuals = sums - counts * deltas.mean()
+    s_d = math.sqrt(float((residuals**2).sum()) * units / ((units - 1) * n))
+    if s_d < 1e-9:  # Equal deltas such as 0.3 - 0.2 still differ by float rounding.
+        return unknown
+    required_n = math.ceil((_MDE_Z * s_d / target_delta) ** 2)
+    return {
+        "mde_80": _MDE_Z * s_d / math.sqrt(n),
+        "required_n": required_n,
+        "resolution_ratio": n / required_n,
+    }
+
+
+def _single_run_ci(values: list[float]) -> list[float] | None:
+    """95% CI of one grader's mean over one run, or `None` below two scores.
+
+    Each item is its own cluster, which is an ordinary bootstrap of the mean
+    that holds only a chunk of the resamples in memory at a time.
+    """
+    if len(values) < 2:
+        return None
+    scores = np.asarray(values, dtype=float)
+    return list(_bootstrap_cluster_ci(scores, np.ones(scores.size)))
+
+
+def add_grader_cis(summary: dict, score_rows: list[dict | None]) -> dict:
+    """A copy of a run summary with a `ci` beside each grader's mean.
+
+    Errored and unscored entries are left out, as they are from the mean.
+    """
+    graders = {
+        name: {
+            **stats,
+            "ci": _single_run_ci(
+                [
+                    float(row[name]["score"])
+                    for row in score_rows
+                    if row and _usable(row.get(name))
+                ]
+            ),
+        }
+        for name, stats in (summary.get("graders") or {}).items()
+    }
+    return {**summary, "graders": graders}
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
@@ -148,10 +318,33 @@ def _delta(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else b - a
 
 
+def estimate_required_n(
+    *,
+    mde: float,
+    baseline_std: float,
+    alpha: float = 0.05,
+    power: float = 0.8,
+    correlation: float | None = None,
+) -> int:
+    """Items needed to detect `mde` at the given alpha/power, with the MIN_N floor.
+
+    Without `correlation` this is the per-group size for two independent sets;
+    with it, the number of paired items, using the standard deviation of the
+    paired difference, `baseline_std * sqrt(2 * (1 - correlation))`.
+    """
+    z = NormalDist().inv_cdf(1 - alpha / 2) + NormalDist().inv_cdf(power)
+    if correlation is None:
+        raw = 2 * ((z * baseline_std) / mde) ** 2
+    else:
+        raw = ((z * baseline_std * math.sqrt(2 * (1 - correlation))) / mde) ** 2
+    return max(MIN_N, math.ceil(raw))
+
+
 def compare_grader(
     grader: str,
     pairs: list[tuple[float, float, bool]],
     cluster_ids: Sequence[Hashable] | None = None,
+    target_delta: float = DEFAULT_TARGET_DELTA,
 ) -> dict:
     """Statistics for one grader over its paired scores.
 
@@ -160,7 +353,12 @@ def compare_grader(
     provided, whole clusters are bootstrapped while preserving the item-weighted
     mean, `cluster_count` is included, ADR-0008's minimum-n check applies to
     independent clusters, and exact McNemar is omitted when units repeat.
+
+    `mde_80`, `required_n` and `resolution_ratio` say how small a difference the data can
+    resolve, with `required_n` sized for a true delta of `target_delta`.
     """
+    if not target_delta > 0:
+        raise ValueError(f"target_delta must be above 0, got {target_delta!r}")
     n = len(pairs)
     tautological = sum(1 for *_, taut in pairs if taut)
     scores_a = [a for a, _, _ in pairs]
@@ -178,6 +376,9 @@ def compare_grader(
         "verdict": "inconclusive",
         "reason": None,
         "tautological_pairs": tautological,
+        "mde_80": None,
+        "required_n": None,
+        "resolution_ratio": None,
     }
 
     cluster_count: int | None = None
@@ -202,17 +403,22 @@ def compare_grader(
     if cluster_ids is not None:
         cluster_sums, cluster_counts = _aggregate_clusters(deltas, cluster_ids)
         lo, hi = _bootstrap_cluster_ci(cluster_sums, cluster_counts)
+        result |= _resolution(deltas, target_delta, (cluster_sums, cluster_counts))
     else:
         lo, hi = _bootstrap_ci(deltas)
+        result |= _resolution(deltas, target_delta)
     result["ci"] = [lo, hi]
 
     has_repeated_units = cluster_count is not None and cluster_count < n
-    # Infer binary from data so 0/1 plugin graders get exact McNemar automatically.
-    # Omit McNemar when clusters repeat because it assumes independent paired items.
-    if not has_repeated_units and all(s in (0.0, 1.0) for s in scores_a + scores_b):
-        only_a = sum(1 for a, b, _ in pairs if a == 1.0 and b == 0.0)
-        only_b = sum(1 for a, b, _ in pairs if a == 0.0 and b == 1.0)
-        result["p_value"] = _mcnemar_exact(only_a, only_b)
+    # Both tests assume independent pairs, so omit them when cluster IDs repeat.
+    if not has_repeated_units:
+        # Infer binary from data so 0/1 plugin graders keep exact McNemar.
+        if all(s in (0.0, 1.0) for s in scores_a + scores_b):
+            only_a = sum(1 for a, b, _ in pairs if a == 1.0 and b == 0.0)
+            only_b = sum(1 for a, b, _ in pairs if a == 0.0 and b == 1.0)
+            result["p_value"] = _mcnemar_exact(only_a, only_b)
+        else:
+            result["p_value"] = _wilcoxon_signed_rank_normal(deltas.tolist())
 
     ci_spans_zero = lo <= 0.0 <= hi
     effective_n = cluster_count if cluster_count is not None else n
@@ -322,3 +528,119 @@ def compare_runs(
             "mean_b": metrics_b["mean_cost_usd"],
         },
     }
+
+
+READINESS_WEIGHTS: Mapping[str, float] = MappingProxyType(
+    {"quality": 0.4, "latency": 0.2, "cost": 0.2, "reliability": 0.2}
+)
+# Latency and cost have no budget that suits every product, so without one they are not scored.
+READINESS_BUDGETS: Mapping[str, float | None] = MappingProxyType(
+    {"latency": None, "cost": None, "reliability": 0.0}
+)
+
+
+def _within_budget(actual: float, budget: float) -> float:
+    """1 up to the budget, then falling in proportion: twice the budget scores 0.5."""
+    return 1.0 if actual <= budget else budget / actual
+
+
+def compute_readiness_score(
+    quality: float | None,
+    p95_latency_ms: float | None,
+    mean_cost_usd: float | None,
+    error_rate: float | None,
+    weights: Mapping[str, float] | None = None,
+    budgets: Mapping[str, float | None] | None = None,
+) -> dict:
+    """Weighted mean of quality, latency, cost and reliability, each in `[0, 1]`.
+
+    `weights` and `budgets` override the defaults per dimension. Weights are
+    relative. The budgets are the highest p95 latency, mean cost per item and
+    error rate that still score 1.
+
+    A dimension that was not measured or has no budget gets no score and no
+    weight, and the others share its weight. Without a quality score there is no
+    composite, because fast and cheap says nothing about a run nobody graded.
+    """
+    weights = {**READINESS_WEIGHTS, **(weights or {})}
+    budgets = {**READINESS_BUDGETS, **(budgets or {})}
+    if unknown := (weights.keys() - READINESS_WEIGHTS.keys()) | (
+        budgets.keys() - READINESS_BUDGETS.keys()
+    ):
+        raise ValueError(f"unknown readiness dimension: {', '.join(sorted(unknown))}")
+    if not all(math.isfinite(w) and w >= 0 for w in weights.values()):
+        raise ValueError("readiness weights must be finite and not negative")
+    if not all(b is None or (math.isfinite(b) and b >= 0) for b in budgets.values()):
+        raise ValueError("readiness budgets must be finite and not negative")
+    if weights["quality"] == 0:
+        raise ValueError("the quality weight must be more than 0")
+
+    values = {
+        "quality": quality,
+        "latency": p95_latency_ms,
+        "cost": mean_cost_usd,
+        "reliability": error_rate,
+    }
+    scores: dict[str, float | None] = dict.fromkeys(values)
+    if quality is not None:
+        scores["quality"] = min(1.0, max(0.0, quality))
+    for name in ("latency", "cost"):
+        if values[name] is not None and budgets[name] is not None:
+            scores[name] = _within_budget(values[name], budgets[name])
+    if error_rate is not None and budgets["reliability"] is not None:
+        # Compares the share that worked, so that a budget of 0 is still a scale.
+        allowed = min(1.0, budgets["reliability"])
+        scores["reliability"] = (
+            1.0 if error_rate <= allowed else max(0.0, 1.0 - error_rate) / (1.0 - allowed)
+        )
+
+    total = sum(weights[name] for name, score in scores.items() if score is not None)
+    dimensions = {
+        name: {
+            "value": values[name],
+            "budget": budgets.get(name),
+            "score": score,
+            "weight": weights[name] / total if score is not None and total else 0.0,
+            "over_budget": (
+                score is not None and name in budgets and values[name] > budgets[name]
+            ),
+        }
+        for name, score in scores.items()
+    }
+    return {
+        "score": (
+            None
+            if quality is None
+            else sum(d["weight"] * d["score"] for d in dimensions.values() if d["score"] is not None)
+        ),
+        "dimensions": dimensions,
+    }
+
+
+def run_readiness(
+    summary: Mapping[str, Any],
+    weights: Mapping[str, float] | None = None,
+    budgets: Mapping[str, float | None] | None = None,
+) -> dict:
+    """`compute_readiness_score` for the summary a worker stored on a finished run."""
+    graders = summary.get("graders") or {}
+    means = [
+        g["mean"]
+        for g in graders.values()
+        # An output graded against itself can only be right, so it says nothing (ADR-0018).
+        if g.get("mean") is not None and g.get("tautological_items", 0) < g.get("scored_items", 0)
+    ]
+    items = summary.get("total_items") or 0
+    # An item whose target call failed has no grades at all, so count the ones that should be there.
+    expected = items * len(graders)
+    scored = sum(g.get("scored_items", 0) for g in graders.values())
+    # The worker stores 0 when it knows no price, which must not look like a free run.
+    cost = summary.get("total_cost_usd")
+    return compute_readiness_score(
+        quality=_mean(means),
+        p95_latency_ms=summary.get("p95_latency_ms"),
+        mean_cost_usd=cost / items if cost and items else None,
+        error_rate=max(0, expected - scored) / expected if expected else None,
+        weights=weights,
+        budgets=budgets,
+    )

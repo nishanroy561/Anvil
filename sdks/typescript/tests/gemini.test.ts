@@ -155,6 +155,130 @@ describe("wrapGemini", () => {
     await expect(ai.models.generateContent({ model: "m", contents: "x" })).resolves.toBe(reply);
   });
 
+  it("records mean logprob and confidence from the first candidate's avgLogprobs", async () => {
+    server = fakeServer();
+    const reply = response("Confident");
+    (reply.candidates[0] as { avgLogprobs?: number }).avgLogprobs = -0.2;
+    Object.freeze(reply.candidates[0]);
+    Object.freeze(reply.candidates);
+    Object.freeze(reply);
+    const ai = anvil.wrapGemini(fakeGemini(async () => reply));
+
+    const result = await anvil.trace("chat", () =>
+      ai.models.generateContent({ model: "gemini-2.5-flash", contents: "hi" }),
+    );
+
+    expect(result).toBe(reply);
+    const [llm] = queued(server)[0].spans;
+    const confidence = llm.attributes["llm.confidence"];
+    expect(confidence.mean_logprob).toBeCloseTo(-0.2);
+    expect(confidence.mean_confidence).toBeCloseTo(Math.exp(-0.2));
+    expect((reply.candidates[0] as { avgLogprobs?: number }).avgLogprobs).toBe(-0.2);
+  });
+
+  it("omits confidence when avgLogprobs is missing", async () => {
+    server = fakeServer();
+    const reply = response("No logprobs");
+    const ai = anvil.wrapGemini(fakeGemini(async () => reply));
+
+    const result = await anvil.trace("chat", () =>
+      ai.models.generateContent({ model: "m", contents: "hi" }),
+    );
+
+    expect(result).toBe(reply);
+    const [llm] = queued(server)[0].spans;
+    expect(llm.attributes).toEqual({ model: "m" });
+    expect(llm.attributes).not.toHaveProperty("llm.confidence");
+  });
+
+  it.each([
+    ["null", { candidates: [{ avgLogprobs: null, content: { parts: [{ text: "x" }] } }] }],
+    ["empty candidates", { candidates: [] }],
+    ["missing candidates", {}],
+    ["string value", { candidates: [{ avgLogprobs: "bad", content: { parts: [{ text: "x" }] } }] }],
+    ["boolean value", { candidates: [{ avgLogprobs: true, content: { parts: [{ text: "x" }] } }] }],
+    ["positive 0.5", { candidates: [{ avgLogprobs: 0.5, content: { parts: [{ text: "x" }] } }] }],
+    ["positive 1.0", { candidates: [{ avgLogprobs: 1.0, content: { parts: [{ text: "x" }] } }] }],
+    ["NaN", { candidates: [{ avgLogprobs: Number.NaN, content: { parts: [{ text: "x" }] } }] }],
+    [
+      "Infinity",
+      { candidates: [{ avgLogprobs: Number.POSITIVE_INFINITY, content: { parts: [{ text: "x" }] } }] },
+    ],
+    [
+      "overflowing exp",
+      { candidates: [{ avgLogprobs: 1000, content: { parts: [{ text: "x" }] } }] },
+    ],
+  ])("ignores malformed avgLogprobs: %s", async (_label, malformed) => {
+    server = fakeServer();
+    const reply = malformed as unknown as GeminiGenerateContentResponse;
+    const ai = anvil.wrapGemini(fakeGemini(async () => reply));
+
+    const result = await anvil.trace("chat", () =>
+      ai.models.generateContent({ model: "m", contents: "x" }),
+    );
+
+    expect(result).toBe(reply);
+    const [llm] = queued(server)[0].spans;
+    expect(llm.attributes).not.toHaveProperty("llm.confidence");
+  });
+
+  it("records confidence even when reading response text throws", async () => {
+    server = fakeServer();
+    const reply = {
+      candidates: [
+        {
+          avgLogprobs: -0.2,
+          content: { parts: [{ text: "unused" }] },
+        },
+      ],
+      get text(): string {
+        throw new Error("no text");
+      },
+    };
+    Object.freeze(reply.candidates[0]);
+    Object.freeze(reply.candidates);
+    Object.freeze(reply);
+    const ai = anvil.wrapGemini(fakeGemini(async () => reply));
+
+    const result = await anvil.trace("chat", () =>
+      ai.models.generateContent({ model: "m", contents: "x" }),
+    );
+
+    expect(result).toBe(reply);
+    const batch = queued(server);
+    validateBatch(batch);
+    expect(batch[0].spans).toHaveLength(1);
+    const [llm] = batch[0].spans;
+    const confidence = llm.attributes["llm.confidence"];
+    expect(confidence.mean_logprob).toBeCloseTo(-0.2);
+    expect(confidence.mean_confidence).toBeCloseTo(Math.exp(-0.2));
+    expect(llm.output).toBeNull();
+  });
+
+  it("keeps the response when reading avgLogprobs throws", async () => {
+    server = fakeServer();
+    const reply = {
+      candidates: [
+        {
+          get avgLogprobs(): number {
+            throw new Error("no logprobs");
+          },
+          content: { parts: [{ text: "still here" }] },
+        },
+      ],
+    };
+    const ai = anvil.wrapGemini(fakeGemini(async () => reply));
+
+    const result = await anvil.trace("chat", () =>
+      ai.models.generateContent({ model: "m", contents: "x" }),
+    );
+
+    expect(result).toBe(reply);
+    const [llm] = queued(server)[0].spans;
+    expect(llm.output).toBe("still here");
+    expect(llm.attributes).not.toHaveProperty("llm.confidence");
+  });
+
   it("wraps a client only once", async () => {
     server = fakeServer();
     const gemini = fakeGemini(async () => response("once"));

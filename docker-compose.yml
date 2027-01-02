@@ -154,6 +154,7 @@ services:
         # A *build* arg, because Next bakes `rewrites()` into the build — see the
         # note in apps/web/Dockerfile. Overriding it needs a rebuild, not a restart.
         WEB_API_BASE_URL: ${WEB_API_BASE_URL:-http://api:8000}
+        NEXT_PUBLIC_OTEL_TRACE_URL_TEMPLATE: "${NEXT_PUBLIC_OTEL_TRACE_URL_TEMPLATE:-}"
     ports:
       - "3000:3000"
     depends_on:

@@ -584,6 +584,35 @@ class AllowedTools:
         )
 
 
+class NoPrematureTermination:
+    name = "no_premature_termination"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        text = _as_text(output)
+        if not text or not text.strip():
+            return GradeResult(0.0, {"reason": "final output is empty or whitespace"})
+
+        spans = context.spans
+        if spans is None:
+            raise ValueError("missing spans on context; cannot evaluate no_premature_termination")
+        if not isinstance(spans, list):
+            raise ValueError("invalid spans on context; expected a list")
+
+        if spans:
+            last_span = spans[-1]
+            if isinstance(last_span, dict) and last_span.get("type") == "tool":
+                return GradeResult(
+                    0.0,
+                    {
+                        "reason": "premature termination: final span is a tool call with no synthesizing llm span after it",
+                        "last_span_type": last_span.get("type"),
+                        "last_span_name": last_span.get("name"),
+                    },
+                )
+
+        return GradeResult(1.0, {"reason": "final output present and not terminated mid-tool-call"})
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -599,4 +628,5 @@ BUILTINS = (
     CostUnder(),
     JsonPathEquals(),
     AllowedTools(),
+    NoPrematureTermination(),
 )

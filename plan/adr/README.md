@@ -33,6 +33,7 @@ Every load-bearing decision gets an ADR: short, immutable once accepted, superse
 | [0023](0023-worker-announces-its-grader-registry-over-redis.md) | Worker announces installed plugin graders over Redis so they reach the picker | Accepted |
 | [0024](0024-versioning-and-deprecation-policy.md) | Independent SemVer and deprecation policy | Accepted |
 | [0025](0025-traces-can-be-deleted-by-id-or-user.md) | Traces can be deleted by id or `user_ref`; dataset copies stay | Accepted |
+| [0026](0026-api-keys-can-read-a-single-trace.md) | An API key can read one trace in its project, for `anvil traces get` | Accepted |
 
 ## Template
 

@@ -17,6 +17,7 @@ on:
   pull_request:
     paths:
       - "prompts/**"
+      - "eval.yaml"
       - "anvil.yml"
 
 # One run per PR. A force-push mid-eval should cancel the old run rather than
@@ -54,6 +55,7 @@ jobs:
           # Settings -> API keys in the dashboard, then add it as a repo secret.
           ANVIL_API_KEY: ${{ secrets.ANVIL_API_KEY }}
           ANVIL_BASE_URL: ${{ secrets.ANVIL_BASE_URL }}
+          ANVIL_WEB_URL: ${{ vars.ANVIL_WEB_URL }}
           BASELINE_RUN: ${{ vars.ANVIL_BASELINE_RUN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         shell: bash
@@ -67,12 +69,11 @@ jobs:
             --config anvil.yml \
             --name "pr-$PR_NUMBER" \
             --wait --format markdown \
-            --min-score accuracy=0.8 \
-            --min-score citation_present=0.9 \
             "${args[@]}" > "$RUNNER_TEMP/gate.md" || code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
           # Config/API errors can include internal details on stdout.
           if [[ "$code" == 3 || ! -s "$RUNNER_TEMP/gate.md" ]]; then
+            cat "$RUNNER_TEMP/gate.md" >&2
             echo "Anvil could not produce a report (exit $code). Check the configuration and credentials." > "$RUNNER_TEMP/gate.md"
           fi
           cat "$RUNNER_TEMP/gate.md" >> "$GITHUB_STEP_SUMMARY"

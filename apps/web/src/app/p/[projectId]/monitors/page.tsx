@@ -59,14 +59,25 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
             <Spinner />
           </div>
         ) : monitors.length === 0 && !creating ? (
-          <div className="flex items-center justify-center py-16">
-            <div className="max-w-md text-center">
-              <h2 className="font-display text-base font-semibold">No monitors yet</h2>
+          <div className="flex flex-1 items-center justify-center px-6 py-16">
+            <div className="w-full max-w-lg rounded-lg border border-line bg-iron-900 p-6 text-center">
+              <h2 className="font-display text-base font-semibold">
+                Keep an eye on your AI quality
+              </h2>
+
               <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-                A monitor samples a slice of live traffic on a schedule and scores it, so
-                quality drift shows up on a chart instead of in a support ticket. Pair one with
-                an alert rule to be told about it.
+                Monitors periodically sample live traffic and score it using
+                configured graders. Track quality changes over time and detect
+                potential regressions before they affect your users.
               </p>
+
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="btn-ember mt-5"
+              >
+                Create your first monitor
+              </button>
             </div>
           </div>
         ) : (

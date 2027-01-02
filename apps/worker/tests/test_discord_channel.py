@@ -121,7 +121,7 @@ async def test_a_failure_is_reported_and_never_logs_the_url(discord, caplog, rep
     with caplog.at_level(logging.INFO):
         assert await ch.deliver(FIRED, RULE, CONFIG) is False
 
-    assert "alert channel 'discord' failed" in caplog.text
+    assert "alert channel 'discord' attempt 1 failed" in caplog.text
     assert TOKEN not in caplog.text
 
 

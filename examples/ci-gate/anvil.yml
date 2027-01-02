@@ -7,10 +7,17 @@ target:
   prompt_file: prompts/answer.txt
   max_tokens: 512
 
-# These names must match both --min-score arguments in workflow.yml.
 graders:
   - name: accuracy
     config:
       threshold: 0.7
       model: groq/llama-3.3-70b-versatile
   - name: citation_present
+
+# Tune these limits to the dataset size and model.
+min_score:
+  accuracy: 0.8
+  citation_present: 0.9
+max_p95_latency_ms: 2500
+max_cost_usd: 0.50
+max_error_rate: 0.05
