@@ -244,6 +244,7 @@ export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "can
 
 interface GraderSummary {
   mean: number | null;
+  ci?: [number, number] | null;
   pass_rate: number | null;
   scored_items: number;
   errored_items: number;
