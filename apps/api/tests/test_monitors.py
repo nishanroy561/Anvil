@@ -890,3 +890,42 @@ async def test_anchor_cadence_minutes_is_validated_on_update(tenant):
         )
         assert res.status_code == 200, res.text
         assert res.json()["anchor_cadence_minutes"] == valid
+
+
+# ---- monitor scope validation ----------------------------------------------
+
+
+async def test_monitor_scope_defaults_updates_and_validates(tenant):
+    created = await make_monitor(tenant)
+    assert created["scope"] == "trace"
+
+    session_monitor = await make_monitor(tenant, name="Session drift", scope="session")
+    assert session_monitor["scope"] == "session"
+
+    listed = (await tenant.client.get(f"/v1/projects/{tenant.project_id}/monitors")).json()
+    by_id = {m["id"]: m for m in listed}
+    assert by_id[created["id"]]["scope"] == "trace"
+    assert by_id[session_monitor["id"]]["scope"] == "session"
+
+    fetched = (await tenant.client.get(f"/v1/monitors/{session_monitor['id']}")).json()
+    assert fetched["scope"] == "session"
+
+    updated = await tenant.client.patch(
+        f"/v1/monitors/{created['id']}",
+        json={"scope": "session"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["scope"] == "session"
+
+    for bad in ("span", "", None):
+        res_create = await tenant.client.post(
+            f"/v1/projects/{tenant.project_id}/monitors",
+            json=monitor_body(scope=bad),
+        )
+        assert res_create.status_code == 422, (bad, res_create.text)
+
+        res_patch = await tenant.client.patch(
+            f"/v1/monitors/{created['id']}",
+            json={"scope": bad},
+        )
+        assert res_patch.status_code == 422, (bad, res_patch.text)

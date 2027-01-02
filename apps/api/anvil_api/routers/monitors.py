@@ -113,6 +113,7 @@ async def create_monitor(
         anchor_dataset_id=body.anchor_dataset_id,
         anchor_cadence_minutes=body.anchor_cadence_minutes,
         drift_mode=body.drift_mode,
+        scope=body.scope,
     )
     session.add(monitor)
     await session.commit()
@@ -172,6 +173,8 @@ async def update_monitor(
         monitor.anchor_cadence_minutes = fields["anchor_cadence_minutes"]
     if "drift_mode" in fields and fields["drift_mode"] is not None:
         monitor.drift_mode = fields["drift_mode"]
+    if "scope" in fields and fields["scope"] is not None:
+        monitor.scope = fields["scope"]
 
     await session.commit()
     await session.refresh(monitor)
