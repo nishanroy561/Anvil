@@ -1,4 +1,4 @@
-"""`anvil` — CI evaluation gate.
+"""`anvil` — CI evaluation gate and trace inspection.
 
 Exit codes:
     0  every threshold met, no significant regression against baseline
@@ -6,7 +6,8 @@ Exit codes:
     2  run did not finish (failed, cancelled, or timed out)
     3  invocation/config/credential/API error (`EXIT_USAGE`)
 
-Eval uses `ANVIL_API_KEY` (ADR-0021). Trace reads require an Anvil session.
+Eval uses `ANVIL_API_KEY` (ADR-0021). `traces tail` requires an Anvil session.
+`traces get` uses `ANVIL_API_KEY` (ADR-0026); it exits 0 on success, 3 on any error.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import math
 import os
 import sys
 import time
+import uuid
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -152,6 +155,26 @@ class Api:
 
     def list_traces(self, project: str, params: dict) -> dict:
         return self._check(self._client.get(f"/v1/projects/{project}/traces", params=params))
+
+    def get_trace(self, trace_id: str) -> dict:
+        res = self._client.get(f"/v1/traces/{trace_id}")
+        if res.status_code == 401:
+            raise CliError(
+                "not authorised (401): check that ANVIL_API_KEY is valid and not revoked, and "
+                "that ANVIL_BASE_URL points at the server that issued it. Servers without "
+                "API-key access to traces also answer 401; upgrade the API."
+            )
+        if res.status_code == 403:
+            raise CliError(
+                "forbidden (403): this API key can't read traces. Use a key with the "
+                "'read' or 'full' scope."
+            )
+        if res.status_code == 404:
+            raise CliError(
+                f"trace {trace_id} not found (404): check the id and that the API key belongs "
+                "to the trace's project. A just-finished trace may not be stored yet."
+            )
+        return self._check(res)
 
     def create_run(self, body: dict) -> dict:
         return self._check(self._client.post("/v1/eval-runs", json=body))
@@ -585,6 +608,95 @@ def cmd_traces_tail(args: argparse.Namespace, out) -> int:
         api.close()
 
 
+def _one_line(value: Any) -> str:
+    """Trace text is untrusted: keep it on one line and strip terminal control codes."""
+    text = " ".join(str(value).split())
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def _latency(row: dict) -> str:
+    if not row.get("started_at") or not row.get("ended_at"):
+        return "-"
+    # Python < 3.11 can't parse a trailing "Z".
+    start, end = (
+        datetime.fromisoformat(row[k].replace("Z", "+00:00")) for k in ("started_at", "ended_at")
+    )
+    return f"{round((end - start).total_seconds() * 1000)}ms"
+
+
+def _cost(value: float | None) -> str:
+    return "-" if value is None else f"${value:.6f}"
+
+
+def print_trace(trace: dict, out) -> None:
+    latency = trace.get("latency_ms")
+    print(
+        f"trace {trace['id']}  {_one_line(trace['name'])}\n"
+        f"status={trace['status']}  latency={'-' if latency is None else f'{latency}ms'}  "
+        f"cost={_cost(trace.get('total_cost_usd'))}",
+        file=out,
+    )
+
+    spans = trace.get("spans") or []
+    if not spans:
+        print("(no spans)", file=out)
+        return
+    ids = {s["id"] for s in spans}
+    children: dict[str | None, list[dict]] = {}
+    for span in spans:
+        parent = span.get("parent_span_id")
+        children.setdefault(parent if parent in ids else None, []).append(span)
+
+    seen: set[str] = set()
+
+    def walk(root: dict) -> None:
+        # Iterative, so a very deep agent trace can't hit the recursion limit.
+        stack = [(root, 0)]
+        while stack:
+            span, depth = stack.pop()
+            if span["id"] in seen:
+                continue
+            seen.add(span["id"])
+            indent = "  " * depth
+            print(
+                f"{indent}- [{span['type']}] {_one_line(span['name'])}  "
+                f"latency={_latency(span)}  cost={_cost(span.get('cost_usd'))}",
+                file=out,
+            )
+            if span.get("error"):
+                print(f"{indent}    error: {_one_line(span['error'])}", file=out)
+            elif span.get("status") == "error":
+                print(f"{indent}    error: (no message)", file=out)
+            stack.extend((child, depth + 1) for child in reversed(children.get(span["id"], [])))
+
+    for root in children.get(None, []):
+        walk(root)
+    # Spans whose parents form a cycle have no root; still show them.
+    for span in spans:
+        if span["id"] not in seen:
+            walk(span)
+
+
+def cmd_traces_get(args: argparse.Namespace, out) -> int:
+    base_url, api_key = _resolve_api_config(args)
+    try:
+        trace_id = str(uuid.UUID(args.trace_id))
+    except ValueError as exc:
+        raise CliError(f"{args.trace_id!r} is not a valid trace id (expected a UUID)") from exc
+
+    api = Api(base_url, api_key)
+    try:
+        trace = api.get_trace(trace_id)
+    finally:
+        api.close()
+
+    if args.json:
+        _emit_json(trace, out)
+    else:
+        print_trace(trace, out)
+    return EXIT_OK
+
+
 def cmd_datasets_list(args: argparse.Namespace, out) -> int:
     base_url, api_key = _resolve_api_config(args)
     api = Api(base_url, api_key)
@@ -776,6 +888,12 @@ def build_parser() -> argparse.ArgumentParser:
     tail.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
     tail.add_argument("--json", action="store_true", help="output newline-delimited JSON")
     tail.set_defaults(func=cmd_traces_tail)
+
+    get = traces.add_parser("get", help="show a trace and its span tree")
+    get.add_argument("trace_id", help="trace id (UUID)")
+    get.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(get)
+    get.set_defaults(func=cmd_traces_get)
 
     datasets = sub.add_parser("datasets", help="dataset commands").add_subparsers(
         dest="command", required=True

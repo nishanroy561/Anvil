@@ -52,7 +52,7 @@ Then `XACK` + `XDEL`. On crash, pending entries are reclaimed via `XAUTOCLAIM` (
 ## 5. Trace APIs (session auth)
 
 - `GET /v1/projects/{id}/traces` — cursor-paginated (`started_at,id`); filters: time range, status, name, model, `metadata.<key>=<value>`, and free text via `search_text ILIKE '%q%'` backed by the trigram GIN index. **Never ILIKE over the JSONB columns** (seq scan; dies at a few hundred thousand rows). Free-text queries require a bounded time range (default last 7 days, max 30 — server-enforced) so cost stays capped when trigram selectivity is poor, and a 3-character minimum (trigram floor).
-- `GET /v1/traces/{id}` — trace + full span tree.
+- `GET /v1/traces/{id}` — trace + full span tree. Also accepts an API key (ADR-0026).
 - `POST /v1/projects/{id}/traces/delete` — deletes up to 500 traces, by `trace_ids` or by `user_ref` (exactly one). Returns `{"deleted": n, "has_more": bool}`; repeat a `user_ref` request while `has_more` is true. Session only, and dataset items keep their copy ([ADR-0025](adr/0025-traces-can-be-deleted-by-id-or-user.md)).
 - `GET /v1/projects/{id}/metrics/overview` — counts, error rate, p50/p95 latency, cost/token totals bucketed hour/day (`date_trunc` aggregates; covering index if slow; ClickHouse is the decided scale path — architecture.md §8).
 
