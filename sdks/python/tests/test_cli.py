@@ -1577,3 +1577,58 @@ def test_a_flag_does_not_hide_a_malformed_file(tmp_path, monkeypatch):
     config = {**GATED, "max_cost_usd": "cheap"}
     code, out, body = gate(tmp_path, monkeypatch, config, "--max-cost-usd", "1")
     assert (code, body) == (cli.EXIT_USAGE, None), out
+
+
+@pytest.mark.parametrize("output_args", [
+    [],
+    ["--format", "markdown"],
+    ["--json"],
+])
+@respx.mock
+def test_prompt_version_id_forwarded(tmp_path, output_args):
+    version_id = "44444444-4444-4444-4444-444444444444"
+    row = dict(run_row(), prompt_version_id=version_id)
+
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(
+        return_value=httpx.Response(201, json=row)
+    )
+
+    config = write_config(tmp_path, target={"mode": "generate"})
+    code, out = invoke(
+        base_args(config, "--prompt-version-id", version_id, *output_args)
+    )
+
+    assert code == cli.EXIT_OK, out
+    assert route.called
+    assert json.loads(route.calls.last.request.content)["prompt_version_id"] == version_id
+    if "--json" in output_args:
+        assert json.loads(out)["run"]["prompt_version_id"] == version_id
+    else:
+        assert version_id in out
+
+
+@pytest.mark.parametrize("version_id", ["invalid", "", "1234"])
+@respx.mock
+def test_invalid_prompt_version_id(tmp_path, version_id):
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(
+        return_value=httpx.Response(201, json=run_row())
+    )
+    config = write_config(tmp_path, target={"mode": "generate"})
+
+    code, out = invoke(base_args(config, "--prompt-version-id", version_id))
+
+    assert code == cli.EXIT_USAGE
+    assert "valid UUID" in out
+    assert not route.called
+
+
+@respx.mock
+def test_prompt_version_id_is_optional(tmp_path):
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(
+        return_value=httpx.Response(201, json=run_row())
+    )
+
+    code, out = invoke(base_args(write_config(tmp_path)))
+
+    assert code == cli.EXIT_OK, out
+    assert "prompt_version_id" not in json.loads(route.calls.last.request.content)

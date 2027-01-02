@@ -114,7 +114,13 @@ def validate_config(config: dict, path: str) -> None:
             raise CliError(f"{path}: unknown limit {key!r}; use one of {known}")
 
 
-def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
+def build_run_body(
+    config: dict,
+    dataset_id: str,
+    name: str | None,
+    *,
+    prompt_version_id: str | None = None,
+) -> dict:
     """Turn the config file into a `POST /v1/eval-runs` body."""
     target = dict(config.get("target") or {})
     prompt_file = target.pop("prompt_file", None)
@@ -128,7 +134,21 @@ def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
             raise CliError(f"couldn't read prompt_file {prompt_file!r}: {exc}") from exc
 
     target.setdefault("mode", "generate")
-    if target["mode"] == "generate" and not target.get("model"):
+    if prompt_version_id is not None:
+        try:
+            prompt_version_id = str(uuid.UUID(prompt_version_id))
+        except ValueError as exc:
+            raise CliError("--prompt-version-id must be a valid UUID") from exc
+        if target["mode"] == "rescore":
+            raise CliError("--prompt-version-id cannot be used in rescore mode")
+        if target.get("prompt") is not None:
+            raise CliError("use either --prompt-version-id or target.prompt, not both")
+
+    if (
+        target["mode"] == "generate"
+        and not target.get("model")
+        and prompt_version_id is None
+    ):
         raise CliError("target.mode is 'generate' but no target.model is set")
 
     graders = config.get("graders") or []
@@ -148,6 +168,7 @@ def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
         "name": name or config.get("name") or f"ci-{int(time.time())}",
         "target": target,
         "graders": normalised,
+        **({"prompt_version_id": prompt_version_id} if prompt_version_id is not None else {}),
     }
 
 
@@ -529,6 +550,8 @@ def print_markdown_results(
         g["grader"]: g["verdict"] for g in (comparison or {}).get("graders", [])
     }
     print(f"## Anvil evaluation - {verdict}\n", file=out)
+    if run.get("prompt_version_id"):
+        print(f"Prompt version ID: `{run['prompt_version_id']}`\n", file=out)
     print("| Grader | Mean score | Gate | Run p95 (ms) | Run cost (USD) | Run |", file=out)
     print("| --- | ---: | --- | ---: | ---: | --- |", file=out)
     for name, grader in sorted(graders.items()):
@@ -565,7 +588,9 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
     dataset_id = args.dataset or config.get("dataset")
     if not dataset_id:
         raise CliError("no dataset: pass --dataset or set 'dataset' in the config")
-    body = build_run_body(config, dataset_id, args.name)
+    body = build_run_body(
+        config, dataset_id, args.name, prompt_version_id=args.prompt_version_id
+    )
     # Flags win one by one, so overriding one limit keeps the others from the file.
     thresholds = {**(config.get("min_score") or {}), **parse_thresholds(args.min_score or [])}
     limits = {
@@ -589,6 +614,8 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
 
         if not quiet:
             print(f"run {run['id']} created ({run['total']} items)", file=out)
+            if run.get("prompt_version_id"):
+                print(f"Prompt version ID: {run['prompt_version_id']}", file=out)
         if not args.wait:
             if args.json:
                 _emit_json(
@@ -995,6 +1022,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="eval config file (default: ./anvil.yml if it exists, else ./eval.yaml)",
     )
     run.add_argument("--name", help="run name (default: from config, else ci-<timestamp>)")
+    run.add_argument("--prompt-version-id", help="saved prompt version UUID")
     run.add_argument("--wait", action="store_true", help="poll to completion and apply the gate")
     run.add_argument(
         "--min-score",
