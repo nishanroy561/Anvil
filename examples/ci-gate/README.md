@@ -44,6 +44,7 @@ PASSED
 | File | What it is |
 |---|---|
 | `eval.yaml` | The eval config — target model, prompt, graders. Commented. |
+| `anvil.yml` | Minimal config for the workflow, with both gated graders. |
 | `workflow.yml` | GitHub Actions workflow. Copy to `.github/workflows/eval-gate.yml`. |
 
 ## Keep the thresholds in the repo
@@ -70,7 +71,7 @@ the file and leaves the other limits alone. A misspelled limit exits with `3`.
 | Result | Meaning | What to check |
 |---|---|---|
 | `0` (`EXIT_OK`) | Thresholds met, no significant regression | The eval gate passed. |
-| `1` (`EXIT_GATE_FAILED`) | A `--min-score` threshold failed, or a grader significantly regressed | Review the prompt change and the per-grader output. |
+| `1` (`EXIT_GATE_FAILED`) | A score or run budget failed, or a grader significantly regressed | Review the prompt change and the per-grader output. |
 | `2` (`EXIT_RUN_INCOMPLETE`) | The run failed, was cancelled, or `--timeout` elapsed before it finished | Check the run and worker; this is not a quality verdict. |
 | `3` (`EXIT_USAGE`) | Invocation, config, credential, or API error | Read the CLI error output; check `anvil.yml` or `eval.yaml`, credentials, and API availability. A `403` means the key does not have `full` scope; a `401` means it is wrong, revoked or expired. |
 | `inconclusive` verdict | Fewer than 30 paired items (`n < 30`), or a confidence interval still includes zero | This verdict alone does not fail the regression gate. Add more paired data for a more conclusive comparison. |
@@ -82,23 +83,36 @@ the file and leaves the other limits alone. A misspelled limit exits with `3`.
 your change; "the eval never ran" is an infrastructure problem. A red check that
 conflates them is a red check people learn to ignore.
 
-The run-specific options declared by [`cli.py`](../../sdks/python/anvil_sdk/cli.py)
-are `--dataset`, `--config`, `--name`, `--wait`, repeatable
-`--min-score GRADER=VALUE`, `--baseline-run`, `--timeout`, `--api-key`, and
-`--base-url`. The Actions workflow supplies `ANVIL_API_KEY` and
-`ANVIL_BASE_URL` as environment variables, and passes the baseline through
-`--baseline-run`.
+## Run the gate in GitHub Actions
+
+1. Copy [anvil.yml](./anvil.yml) to the checkout root. Set the dataset ID,
+   supply `prompts/answer.txt` and select a model available on your worker.
+2. Copy [workflow.yml](./workflow.yml) to `.github/workflows/eval-gate.yml`.
+   The install step assumes the SDK is in the checkout. For other repositories,
+   install a trusted CLI build with `anvil eval run --format markdown` support.
+3. Set the [project credentials](#credentials) in Actions secrets. Optionally
+   set `ANVIL_BASELINE_RUN` in repository variables for paired comparisons.
+   Without a baseline the score thresholds and run budgets still apply.
+4. Set the repository variable `ANVIL_WEB_URL` to your dashboard origin
+   (for example, `https://anvil.example.org`). The CLI uses it for Markdown
+   links to the run in the dashboard. Locally, `--web-url URL` overrides
+   the variable. Without a web URL or project ID, the link opens the API JSON.
+
+The workflow runs on same-repository PRs changing the config or prompts.
+Only run it on trusted branches. Fork PRs skip this job because the project
+secret is unavailable to them.
 
 ## What the gate will and won't fail on
 
-It fails on a **significant** regression only. Anvil compares two runs with a
+Absolute score thresholds apply at any sample size. The optional baseline
+check fails only on a **significant** regression. Anvil compares two runs with a
 paired bootstrap and reports `inconclusive` when the data can't support a call —
 n < 30, or a confidence interval that still contains zero
 ([ADR-0008](../../plan/adr/0008-small-n-statistics.md)). Those don't block the
 merge, because a gate that fires on noise gets switched off within a week.
 
-The practical consequence: **a 12-item dataset will almost never block
-anything.** If you want the gate to have teeth, grow the dataset. The failure
+A 12-item dataset can fail a threshold but is too small for a significant
+paired regression. Grow the dataset for more informative comparisons. The failure
 inbox (Phase 9) is designed to feed it from real thumbs-down traffic.
 
 Three things *will* fail the gate that might look like passes:
@@ -141,37 +155,16 @@ patterns:
 
 Pin one unless you have a reason not to.
 
-## PR summary comment
+## Read the job summary and PR comment
 
-The supplied [workflow.yml](./workflow.yml) already posts the eval output as a
-PR comment. Keep `pull-requests: write` under the job's `permissions`, capture
-the `anvil eval run` output in `gate.txt`, and save its exit code as the `code`
-step output. The comment step must run with `if: always()` so it can report
-failed gates too. It uses `actions/github-script@v7` and the GitHub Actions PR
-context to create the comment:
+The workflow runs the evaluation once. It appends the Markdown report to
+`$GITHUB_STEP_SUMMARY` and posts the same table on the PR, even when a score
+fails. The gate step exits with the original CLI code. If the CLI fails before
+producing a table, the step prints the diagnostic to stderr in the Actions
+log and posts only a short failure notice. The table includes a run link,
+so use a URL that can be shared with everyone who can see the PR.
+To use only the job summary, remove the comment step and `pull-requests: write`.
 
-```yaml
-      - name: Comment the results on the PR
-        if: always()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            const body = fs.existsSync('gate.txt') ? fs.readFileSync('gate.txt', 'utf8') : '(no output)';
-            const code = '${{ steps.gate.outputs.code }}';
-            const heading = code === '0' ? 'Eval gate passed'
-              : code === '1' ? 'Eval gate failed — quality regressed'
-              : code === '2' ? 'Eval run did not finish (infrastructure, not your change)'
-              : 'Eval gate could not run (config or credentials)';
-            await github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `### ${heading}\n\n\`\`\`\n${body.slice(0, 60000)}\n\`\`\``,
-            });
-```
-
-The preceding gate step in `workflow.yml` writes `code=${PIPESTATUS[0]}` to
-`$GITHUB_OUTPUT`, making the value available as
-`${{ steps.gate.outputs.code }}`. Keep the output name, step ID, and
-`gate.txt` path in sync if you adapt that workflow.
+The example gates on accuracy (0.8), citation presence (0.9), p95 latency
+(2,500 ms), total cost ($0.50) and error rate (5%). Check that your worker
+reports each metric. Missing budget measurements fail the gate.

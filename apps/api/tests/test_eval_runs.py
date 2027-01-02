@@ -362,3 +362,84 @@ async def test_an_unfinished_run_has_no_readiness(tenant, stored, status):
 async def test_bad_query_values_are_refused(tenant, query):
     run_id = await seeded(tenant, summary({"accuracy": grader()}))
     assert (await tenant.client.get(f"/v1/eval-runs/{run_id}?{query}")).status_code == 422
+
+
+@requires_services
+async def test_pareto_endpoint_filters_and_isolates_tenants(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    items = await make_items(mine, dataset["id"], 2)
+
+    good_id = await seed_run(mine.project_id, dataset["id"], items, [1.0, 1.0])
+    bad_id = await seed_run(mine.project_id, dataset["id"], items, [0.5, 0.5])
+    cancelled_id = await seed_run(mine.project_id, dataset["id"], items, [1.0, 1.0])
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_runs SET summary = CAST(:s AS jsonb), status = 'completed' WHERE id = :id"),
+            {
+                "id": uuid.UUID(good_id),
+                "s": json.dumps(
+                    summary(
+                        {"accuracy": grader(0.9), "tone": grader(0.6)},
+                        p95_latency_ms=100,
+                        total_cost_usd=0.02,
+                    )
+                ),
+            },
+        )
+        await conn.execute(
+            text("UPDATE eval_runs SET summary = CAST(:s AS jsonb), status = 'completed' WHERE id = :id"),
+            {
+                "id": uuid.UUID(bad_id),
+                "s": json.dumps(
+                    summary(
+                        {"accuracy": grader(0.6), "tone": grader(0.95)},
+                        p95_latency_ms=300,
+                        total_cost_usd=0.05,
+                    )
+                ),
+            },
+        )
+        await conn.execute(
+            text("UPDATE eval_runs SET summary = CAST(:s AS jsonb), status = 'cancelled' WHERE id = :id"),
+            {
+                "id": uuid.UUID(cancelled_id),
+                "s": json.dumps(summary({"accuracy": grader(1.0)}, p95_latency_ms=1, total_cost_usd=0.001)),
+            },
+        )
+
+    res = await mine.client.get(
+        f"/v1/projects/{mine.project_id}/evals/pareto",
+        params={"dataset_id": dataset["id"], "grader": "accuracy"},
+    )
+    assert res.status_code == 200, res.text
+    rows = {row["id"]: row for row in res.json()}
+    assert set(rows) == {good_id, bad_id}
+    assert rows[good_id]["is_pareto_optimal"] is True
+    assert rows[bad_id]["is_pareto_optimal"] is False
+
+    # Switching to a grader where rankings invert changes Pareto optimality.
+    tone_res = await mine.client.get(
+        f"/v1/projects/{mine.project_id}/evals/pareto",
+        params={"dataset_id": dataset["id"], "grader": "tone"},
+    )
+    assert tone_res.status_code == 200, tone_res.text
+    tone_rows = {row["id"]: row for row in tone_res.json()}
+    assert set(tone_rows) == {good_id, bad_id}
+    assert tone_rows[good_id]["is_pareto_optimal"] is True
+    assert tone_rows[bad_id]["is_pareto_optimal"] is True
+
+    # Cross-tenant project and dataset both return 404.
+    assert (
+        await theirs.client.get(
+            f"/v1/projects/{mine.project_id}/evals/pareto",
+            params={"dataset_id": dataset["id"]},
+        )
+    ).status_code == 404
+    assert (
+        await theirs.client.get(
+            f"/v1/projects/{theirs.project_id}/evals/pareto",
+            params={"dataset_id": dataset["id"]},
+        )
+    ).status_code == 404

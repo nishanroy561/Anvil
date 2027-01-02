@@ -7,8 +7,12 @@ from its baseline; attribution follows Li (arXiv:2606.15474).
 Session coherence (Hafez et al., arXiv:2604.13061) measures label-free
 input/output continuity, repeated/correction re-asks, and error cascades across
 multi-turn sessions without returning raw text.
+
+Risk thresholds for safety monitors are calibrated on healthy scores instead of guessed
+(Schirmer et al., arXiv:2607.02510).
 """
 
+import math
 import re
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -108,6 +112,38 @@ def classify_drift(
     elif e_value >= 1.0 / alpha:
         verdict = "system_drift"
     return DriftResult(verdict, e_value, anchor_e_value)
+
+
+def calibrate_risk_threshold(
+    calibration_scores: Sequence[float], target_fpr: float = 0.05
+) -> float:
+    """Pick the threshold that raises an alarm on at most `target_fpr` of healthy scores.
+
+    Alarm when a live score is strictly below the returned threshold. Scores run from 0 to
+    1 and a low one is bad, as for Anvil's graders. `calibration_scores` must come from
+    traffic known to be healthy, without items whose grader failed.
+
+    This is split conformal calibration. If the live score is exchangeable with `n`
+    calibration scores, it falls below the k-th lowest of them with probability at most
+    `k / (n + 1)`, for any score distribution and also with ties. The largest k within
+    `target_fpr` is used. The limit applies to each score, averaged over calibration sets:
+    one set can land a little above it, and a long stream still gives some false alarms.
+
+    At least `1 / target_fpr - 1` scores are needed (19 for 0.05), because with fewer no
+    threshold keeps the limit. Raises ValueError below that.
+    """
+    if not 0.0 < target_fpr < 1.0:
+        raise ValueError(f"target_fpr must be between 0 and 1, got {target_fpr!r}")
+    _check_scores("calibration_scores", calibration_scores)
+    n = len(calibration_scores)
+    # The small term undoes float rounding, as in 0.29 * 100 == 28.999999999999996.
+    rank = min(n, math.floor(target_fpr * (n + 1) + 1e-9))
+    if rank < 1:
+        needed = max(1, math.ceil(1.0 / target_fpr - 1e-9) - 1)
+        raise ValueError(
+            f"calibration_scores needs at least {needed} scores for target_fpr={target_fpr}, got {n}"
+        )
+    return float(sorted(calibration_scores)[rank - 1])
 
 
 _TEXT_KEYS = (

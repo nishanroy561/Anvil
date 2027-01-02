@@ -689,6 +689,98 @@ def test_no_premature_termination_scores_one_with_structured_output():
     assert grade("no_premature_termination", {"answer": "42"}, GradeContext(spans=[])).score == 1.0
 
 
+# ---- tool_sequence ----------------------------------------------------------
+
+
+def _calls(*names):
+    """Tool spans with the model calls and retrievals of a real trace around them."""
+    spans = [{"type": "llm", "name": "plan"}]
+    for name in names:
+        spans += [{"type": "tool", "name": name}, {"type": "retriever", "name": "book"}]
+    return GradeContext(spans=spans)
+
+
+@pytest.mark.parametrize(
+    ("actual", "strict", "reason"),
+    [
+        (["search", "book"], False, None),
+        (["login", "search", "search", "pay", "book", "mail"], False, None),
+        (["book", "search", "book"], False, None),
+        (["book", "search"], False, "'book' was not called after 'search'"),
+        (["search"], False, "'book' was not called after 'search'"),
+        (["Search", "book"], False, "'search' was not called"),
+        ([], False, "'search' was not called"),
+        (["search", "book"], True, None),
+        (["search", "pay", "book"], True, "call 2 was 'pay', expected 'book'"),
+        (["login", "search", "book"], True, "call 1 was 'login', expected 'search'"),
+        (["search", "book", "mail"], True, "'mail' was called after the expected sequence"),
+        (["search"], True, "'book' was not called after 'search'"),
+        ([], True, "'search' was not called"),
+    ],
+)
+def test_tool_sequence(actual, strict, reason):
+    config = {"expected_tools": ["search", "book"], "strict": strict}
+    result = grade("tool_sequence", "done", _calls(*actual), config)
+    assert result.score == (1.0 if reason is None else 0.0)
+    assert result.detail.get("reason") == reason
+    assert result.detail["actual_tools"] == actual
+    assert result.detail["tool_calls"] == len(actual)
+
+
+def test_tool_sequence_is_not_strict_by_default():
+    config = {"expected_tools": ["search", "book"]}
+    result = grade("tool_sequence", "done", _calls("search", "pay", "book"), config)
+    assert result.score == 1.0
+    assert result.detail["strict"] is False
+
+
+@pytest.mark.parametrize(("calls", "score"), [(1, 0.0), (2, 1.0), (3, 1.0)])
+def test_tool_sequence_repeated_tools_need_as_many_calls(calls, score):
+    config = {"expected_tools": ["search", "search"]}
+    assert grade("tool_sequence", "done", _calls(*["search"] * calls), config).score == score
+
+
+def test_tool_sequence_counts_a_call_without_a_name():
+    context = GradeContext(spans=[{"type": "tool", "name": None}, {"type": "tool", "name": "search"}])
+    assert grade("tool_sequence", "done", context, {"expected_tools": ["search"]}).score == 1.0
+    exact = grade("tool_sequence", "done", context, {"expected_tools": ["search"], "strict": True})
+    assert exact.score == 0.0
+    assert exact.detail["actual_tools"] == ["", "search"]
+
+
+def test_tool_sequence_keeps_the_detail_short_but_reads_every_call():
+    context = _calls(*["search"] * 300, "book")
+    result = grade("tool_sequence", "done", context, {"expected_tools": ["search", "book"]})
+    assert result.score == 1.0
+    assert len(result.detail["actual_tools"]) == 100
+    assert result.detail["tool_calls"] == 301
+
+
+@pytest.mark.parametrize("bad_spans", [None, "not-a-list", {"type": "tool", "name": "search"}])
+def test_tool_sequence_missing_or_invalid_spans_is_an_item_level_error(bad_spans):
+    context, config = GradeContext(spans=bad_spans), {"expected_tools": ["search"]}
+    result, error = asyncio.run(run_grader("tool_sequence", "done", context, config))
+    assert result is None
+    assert error is not None and "spans" in error
+
+
+@pytest.mark.parametrize(
+    ("config", "field"),
+    [
+        ({}, "expected_tools"),
+        ({"expected_tools": []}, "expected_tools"),
+        ({"expected_tools": "search"}, "expected_tools"),
+        ({"expected_tools": ["search", ""]}, "expected_tools"),
+        ({"expected_tools": ["search", 1]}, "expected_tools"),
+        ({"expected_tools": ["search"], "strict": "no"}, "strict"),
+    ],
+)
+def test_tool_sequence_invalid_config_is_an_item_level_error(config, field):
+    result, error = asyncio.run(run_grader("tool_sequence", "done", _calls("search"), config))
+    assert result is None
+    assert error is not None and f"'{field}'" in error
+
+
 # ---- registry & isolation ---------------------------------------------------
 
 

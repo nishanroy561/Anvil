@@ -1,9 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDuration } from "@/lib/format";
 import type { TraceDetail } from "@/lib/types";
+import { ignoreTraceNavigationTarget, nextTraceIndex, traceNavigationAction } from "@/lib/traceNavigation";
 import { buildWaterfall, rulerTicks, spanDurationShare, type WaterfallRow } from "@/lib/waterfall";
 import { SPAN_COLORS } from "./spanColors";
 import { SpanTypeBadge } from "./SpanTypeBadge";
@@ -14,13 +15,16 @@ export function Waterfall({
   trace,
   selectedId,
   onSelect,
+  onBack,
 }: {
   trace: TraceDetail;
   selectedId: string | null;
-  onSelect: (spanId: string) => void;
+  onSelect: (spanId: string | null) => void;
+  onBack?: () => void;
 }) {
   const model = useMemo(() => buildWaterfall(trace), [trace]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const visible = useMemo(() => {
     const out: WaterfallRow[] = [];
@@ -42,6 +46,62 @@ export function Waterfall({
       return next;
     });
 
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const root = rootRef.current;
+      const target = event.target;
+      if (!root || ignoreTraceNavigationTarget(target)) return;
+
+      const action = traceNavigationAction(event);
+      if (!action) return;
+      const fromPage = target === document.body || target === document.documentElement;
+      const withinWidget = target instanceof Node && root.contains(target);
+      if (!withinWidget && !(fromPage && action === "clear" && onBack)) return;
+
+      const focused = target instanceof Element
+        ? target.closest<HTMLElement>("[data-trace-nav-item]")
+        : null;
+      const id = focused?.dataset.traceNavItem ?? selectedId;
+      const current = visible.findIndex((row) => row.span.id === id);
+
+      if (action === "clear") {
+        if (selectedId !== null) {
+          event.preventDefault();
+          onSelect(null);
+          root.focus({ preventScroll: true });
+        } else if (onBack) {
+          event.preventDefault();
+          onBack();
+        } else if (current >= 0) {
+          event.preventDefault();
+          root.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (action === "activate") {
+        if (current < 0) return;
+        event.preventDefault();
+        onSelect(visible[current].span.id);
+        return;
+      }
+
+      const next = nextTraceIndex(current, visible.length, action);
+      if (next < 0) return;
+      const nextId = visible[next].span.id;
+      const item = root.querySelector<HTMLElement>(
+        `[data-trace-nav-item="${CSS.escape(nextId)}"]`,
+      );
+      if (!item) return;
+      event.preventDefault();
+      item.focus({ preventScroll: true });
+      item.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [visible, selectedId, onSelect, onBack]);
+
   const ticks = rulerTicks(model.totalMs);
   const traceOpen = trace.status === "in_progress" || trace.status === "abandoned";
 
@@ -56,7 +116,14 @@ export function Waterfall({
   }
 
   return (
-    <div className="min-w-0 flex-1 overflow-auto">
+    <div
+      ref={rootRef}
+      data-trace-waterfall
+      role="region"
+      aria-label="Waterfall keyboard navigation"
+      tabIndex={0}
+      className="min-w-0 flex-1 overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-ember"
+    >
       <div className="w-full min-w-[520px] sm:min-w-0">
         <div className="sticky top-0 z-10 flex border-b border-line bg-iron-950">
           <div className="w-[140px] shrink-0 border-r border-line px-3 py-1.5 font-mono text-2xs uppercase tracking-wider text-ink-faint sm:w-[220px]">
@@ -145,8 +212,9 @@ export function Waterfall({
                   )}
                   <button
                     type="button"
+                    data-trace-nav-item={s.id}
                     onClick={() => onSelect(s.id)}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
+                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-ember"
                   >
                     <SpanTypeBadge type={s.type} compact />
                     <span
@@ -170,9 +238,10 @@ export function Waterfall({
 
                 <button
                   type="button"
+                  data-trace-nav-item={s.id}
                   onClick={() => onSelect(s.id)}
                   aria-label={`${s.name}, ${durationLabel}, ${share === null ? "share unavailable" : `${share} of elapsed trace time`}`}
-                  className="relative min-w-0 flex-1 cursor-pointer overflow-hidden"
+                  className="relative min-w-0 flex-1 cursor-pointer overflow-hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ember"
                 >
                   {ticks.slice(1, -1).map((t) => (
                     <span

@@ -352,7 +352,7 @@ function TracePane({
   label: "A" | "B";
   slot: TraceSlot;
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
   onRetry: () => void;
 }) {
   const selectedSpan = useMemo(

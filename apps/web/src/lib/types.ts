@@ -327,6 +327,12 @@ export interface GraderComparison {
   verdict: "improved" | "regressed" | "inconclusive";
   reason: InconclusiveReason | null;
   tautological_pairs: number;
+  /** Smallest true delta that `n` items find 80% of the time. Null when unknown. */
+  mde_80?: number | null;
+  /** Paired items needed to find a true delta of 0.05 with 80% power. */
+  required_n?: number | null;
+  /** `n / required_n`. Below 1, the comparison is under-resolved. */
+  resolution_ratio?: number | null;
 }
 
 export interface RunComparison {

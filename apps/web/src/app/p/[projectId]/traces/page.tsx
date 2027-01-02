@@ -199,6 +199,7 @@ export default function TracesPage({ params }: { params: { projectId: string } }
               return next;
             })
           }
+          onClearSelection={() => setSelected(new Set())}
           onToggleAll={() =>
             setSelected((prev) =>
               prev.size === traces.length ? new Set() : new Set(traces.map((t) => t.id)),

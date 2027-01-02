@@ -356,6 +356,7 @@ async def test_no_route_open_to_a_read_key_returns_the_webhook_url(tenant):
     }
     params = {
         "GET /v1/eval-runs/compare": {"a": ids["run_id"], "b": ids["run_id"]},
+        "GET /v1/projects/{project_id}/evals/pareto": {"dataset_id": ids["dataset_id"]},
         "GET /v1/projects/{project_id}/evals/power-estimate": {"mde": 0.1, "baseline_std": 0.5},
     }
     key = (await create_key(tenant, scope="read"))["key"]
@@ -401,6 +402,7 @@ KEY_ROUTES = {
     "DELETE /v1/datasets/{dataset_id}": FULL,
     "GET /v1/datasets/{dataset_id}/items": READ,
     "POST /v1/datasets/{dataset_id}/items": FULL,
+    "POST /v1/datasets/{dataset_id}/items/from-session": FULL,
     "POST /v1/projects/{project_id}/datasets/{dataset_id}/clone": FULL,
     "POST /v1/projects/{project_id}/datasets/{dataset_id}/items/import": FULL,
     "PATCH /v1/dataset-items/{item_id}": FULL,
@@ -412,6 +414,7 @@ KEY_ROUTES = {
     "POST /v1/eval-runs": FULL,
     "GET /v1/projects/{project_id}/eval-runs": READ,
     "DELETE /v1/projects/{project_id}/eval-runs/{run_id}": FULL,
+    "GET /v1/projects/{project_id}/evals/pareto": READ,
     "GET /v1/projects/{project_id}/evals/power-estimate": READ,
     "GET /v1/eval-runs/compare": READ,
     "GET /v1/eval-runs/{run_id}": READ,

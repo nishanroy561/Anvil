@@ -1,5 +1,6 @@
 """Eval run APIs and job-queue producer (plan/evaluation.md §3)."""
 
+import asyncio
 import logging
 import math
 import uuid
@@ -34,6 +35,7 @@ from ..schemas.evaluation import (
     EvalRunOut,
     GraderConfig,
     GraderInfo,
+    ParetoRunOut,
     PowerEstimateOut,
     PromptVersionRef,
     ReadinessOut,
@@ -45,6 +47,7 @@ from ..services.analysis import (
     ClusterBy,
     add_grader_cis,
     compare_runs,
+    compute_pareto_frontier,
     estimate_required_n,
     run_readiness,
     self_enhancement_warnings,
@@ -332,6 +335,40 @@ async def list_eval_runs(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
     return await run_outs(list(rows.scalars()), session)
+
+
+@router.get("/projects/{project_id}/evals/pareto", response_model=list[ParetoRunOut])
+async def get_eval_pareto_frontier(
+    project_id: uuid.UUID,
+    dataset_id: uuid.UUID = Query(...),
+    grader: str | None = Query(default=None),
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return completed runs for `dataset_id` tagged with `is_pareto_optimal`."""
+    project = await owned_project(project_id, caller, session)
+    dataset = await session.get(Dataset, dataset_id)
+    if dataset is None or dataset.project_id != project.id:
+        raise NOT_FOUND
+
+    stmt = (
+        select(EvalRun.id, EvalRun.name, EvalRun.summary)
+        .where(
+            EvalRun.project_id == project.id,
+            EvalRun.dataset_id == dataset.id,
+            EvalRun.status == "completed",
+        )
+        .order_by(EvalRun.created_at.desc())
+        .execution_options(yield_per=200)
+    )
+    runs: list[dict] = []
+    stream = await session.stream(stmt)
+    async for partition in stream.partitions(200):
+        for run_id, name, summary in partition:
+            runs.append({"id": run_id, "name": name, "summary": summary})
+
+    frontier = await asyncio.to_thread(compute_pareto_frontier, runs, grader=grader)
+    return [ParetoRunOut(**entry) for entry in frontier]
 
 
 @router.get("/projects/{project_id}/evals/power-estimate", response_model=PowerEstimateOut)

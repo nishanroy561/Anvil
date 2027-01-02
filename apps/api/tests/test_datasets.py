@@ -18,18 +18,40 @@ from .conftest import requires_services
 pytestmark = requires_services
 
 
-async def insert_trace(project_id: str, *, input_json: str = '{"q": "why"}', output_json: str = '"because"') -> str:
-    trace_id = uuid.uuid4()
+async def insert_trace(
+    project_id: str,
+    *,
+    trace_id: str | uuid.UUID | None = None,
+    name: str = "ask",
+    status: str = "ok",
+    session_id: str | None = None,
+    started_at: datetime | None = None,
+    input_json: str = '{"q": "why"}',
+    output_json: str = '"because"',
+    metadata_json: str = '{"env": "prod"}',
+) -> str:
+    new_id = uuid.UUID(trace_id) if trace_id else uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO traces (id, project_id, name, status, started_at, input, output, metadata) "
-                "VALUES (:id, :pid, 'ask', 'ok', now(), CAST(:inp AS jsonb), CAST(:out AS jsonb), "
-                "CAST('{\"env\": \"prod\"}' AS jsonb))"
+                "INSERT INTO traces (id, project_id, name, status, session_id, started_at, "
+                "input, output, metadata) "
+                "VALUES (:id, :pid, :name, :status, :sid, :started, CAST(:inp AS jsonb), "
+                "CAST(:out AS jsonb), CAST(:meta AS jsonb))"
             ),
-            {"id": trace_id, "pid": project_id, "inp": input_json, "out": output_json},
+            {
+                "id": new_id,
+                "pid": project_id,
+                "name": name,
+                "status": status,
+                "sid": session_id,
+                "started": started_at or datetime.now(UTC),
+                "inp": input_json,
+                "out": output_json,
+                "meta": metadata_json,
+            },
         )
-    return str(trace_id)
+    return str(new_id)
 
 
 async def make_dataset(tenant, name="Golden set"):
@@ -514,6 +536,300 @@ async def test_promoting_another_tenants_trace_skips_it_rather_than_failing_the_
     )
     assert res.status_code == 200
     assert res.json() == {"promoted": 1, "skipped": 1}
+
+
+# ---- session promotion -------------------------------------------------------
+
+
+async def test_promote_session_packs_turns_in_chronological_order(tenant):
+    dataset = await make_dataset(tenant)
+    base = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    # Insert out of order so ordering must come from `started_at`, not insertion.
+    later = await insert_trace(
+        tenant.project_id,
+        session_id="sess-1",
+        started_at=base.replace(minute=10),
+        input_json='{"q": "follow-up"}',
+        output_json='"final answer"',
+    )
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-1",
+        started_at=base,
+        input_json='{"q": "first"}',
+        output_json='"first answer"',
+    )
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-1",
+        started_at=base.replace(minute=5),
+        input_json='{"q": "second"}',
+        output_json='"second answer"',
+    )
+    # Another session must not be mixed in.
+    await insert_trace(
+        tenant.project_id,
+        session_id="other-session",
+        started_at=base.replace(minute=3),
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-1"},
+    )
+    assert res.status_code == 201, res.text
+    item = res.json()
+    assert item["input"] == {
+        "turns": [
+            {"input": {"q": "first"}, "output": "first answer"},
+            {"input": {"q": "second"}, "output": "second answer"},
+            {"input": {"q": "follow-up"}},
+        ]
+    }
+    assert item["expected_output"] == "final answer"
+    assert item["metadata"]["recorded_output"] == "final answer"
+    assert item["metadata"]["expected_output_edited"] is False
+    assert item["metadata"]["promoted_from_session"] == "sess-1"
+    assert item["metadata"]["promoted_from_trace"] == later
+    assert item["source_trace_id"] == later
+    assert item["dataset_id"] == dataset["id"]
+    listed = (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()
+    assert listed["total"] == 1
+    assert len(listed["items"][0]["input"]["turns"]) == 3
+
+
+async def test_promote_session_uses_trace_id_as_deterministic_tie_breaker(tenant):
+    dataset = await make_dataset(tenant)
+    started = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    await insert_trace(
+        tenant.project_id,
+        trace_id="00000000-0000-0000-0000-000000000001",
+        session_id="tie",
+        started_at=started,
+        input_json='{"q": "a"}',
+        output_json='"a"',
+    )
+    second = await insert_trace(
+        tenant.project_id,
+        trace_id="00000000-0000-0000-0000-000000000002",
+        session_id="tie",
+        started_at=started,
+        input_json='{"q": "b"}',
+        output_json='"b"',
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "tie"},
+    )
+    assert res.status_code == 201, res.text
+    assert [t["input"] for t in res.json()["input"]["turns"]] == [{"q": "a"}, {"q": "b"}]
+    assert res.json()["metadata"]["recorded_output"] == "b"
+    assert res.json()["source_trace_id"] == second
+
+
+async def test_promote_session_accepts_explicit_expected_output(tenant):
+    dataset = await make_dataset(tenant)
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-ref",
+        output_json='"recorded"',
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-ref", "expected_output": "human reference"},
+    )
+    assert res.status_code == 201, res.text
+    item = res.json()
+    assert item["expected_output"] == "human reference"
+    assert item["metadata"]["recorded_output"] == "recorded"
+    assert item["metadata"]["expected_output_edited"] is True
+
+
+async def test_promote_session_accepts_explicit_null_expected_output(tenant):
+    dataset = await make_dataset(tenant)
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-null-ref",
+        output_json='"recorded"',
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-null-ref", "expected_output": None},
+    )
+    assert res.status_code == 201, res.text
+    item = res.json()
+    assert item["expected_output"] is None
+    assert item["metadata"]["expected_output_edited"] is True
+    assert item["metadata"]["recorded_output"] == "recorded"
+
+
+async def test_promote_session_from_another_projects_dataset_is_404(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    await insert_trace(mine.project_id, session_id="sess-1")
+
+    res = await theirs.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-1"},
+    )
+    assert res.status_code == 404
+    assert res.json()["error"]["code"] == "not_found"
+    assert (await mine.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["total"] == 0
+
+
+async def test_promote_session_with_no_traces_in_project_is_404(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    await insert_trace(theirs.project_id, session_id="foreign-session")
+
+    for session_id in ("unknown-session", "foreign-session"):
+        res = await mine.client.post(
+            f"/v1/datasets/{dataset['id']}/items/from-session",
+            json={"session_id": session_id},
+        )
+        assert res.status_code == 404, session_id
+        assert res.json()["error"]["code"] == "not_found"
+        assert "foreign" not in res.text
+    assert (await mine.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["total"] == 0
+
+
+async def test_promote_session_mixed_project_traces_do_not_leak(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    shared = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    ours = await insert_trace(
+        mine.project_id,
+        session_id="shared-session",
+        started_at=shared,
+        input_json='{"q": "mine"}',
+        output_json='"my output"',
+    )
+    await insert_trace(
+        theirs.project_id,
+        session_id="shared-session",
+        started_at=shared.replace(minute=1),
+        input_json='{"q": "theirs"}',
+        output_json='"secret output"',
+    )
+
+    res = await mine.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "shared-session"},
+    )
+    assert res.status_code == 201, res.text
+    item = res.json()
+    assert item["input"] == {"turns": [{"input": {"q": "mine"}}]}
+    assert item["metadata"]["recorded_output"] == "my output"
+    assert item["source_trace_id"] == ours
+    assert "theirs" not in res.text and "secret" not in res.text
+
+
+async def test_promote_session_handles_missing_payloads(tenant):
+    dataset = await make_dataset(tenant)
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-empty-payload",
+        input_json="null",
+        output_json="null",
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-empty-payload"},
+    )
+    assert res.status_code == 201, res.text
+    item = res.json()
+    assert item["input"] == {"turns": [{"input": None}]}
+    assert item["expected_output"] is None
+    assert item["metadata"]["recorded_output"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"session_id": ""},
+        {"session_id": None},
+        {"session_id": 123},
+        {"session_id": "s" * 257},
+    ],
+)
+async def test_promote_session_rejects_missing_or_malformed_request(tenant, body):
+    dataset = await make_dataset(tenant)
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session", json=body
+    )
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["code"] == "invalid_request"
+    assert (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["total"] == 0
+
+
+async def test_promote_session_omits_final_output_from_input_turns(tenant):
+    dataset = await make_dataset(tenant)
+    base = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-leak",
+        started_at=base,
+        input_json='{"q": "first"}',
+        output_json='"first answer"',
+    )
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-leak",
+        started_at=base.replace(minute=5),
+        input_json='{"q": "follow-up"}',
+        output_json='"final answer"',
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-leak"},
+    )
+    assert res.status_code == 201, res.text
+    turns = res.json()["input"]["turns"]
+    assert turns[0] == {"input": {"q": "first"}, "output": "first answer"}
+    assert turns[-1] == {"input": {"q": "follow-up"}}
+    assert "output" not in turns[-1]
+    assert res.json()["metadata"]["recorded_output"] == "final answer"
+
+
+async def test_promote_session_rejects_oversized_session(tenant, monkeypatch):
+    from datetime import timedelta
+
+    from anvil_api.routers import datasets as datasets_router
+
+    monkeypatch.setattr(datasets_router, "MAX_SESSION_TRACES", 2, raising=False)
+    dataset = await make_dataset(tenant)
+    base = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    for i in range(3):
+        await insert_trace(
+            tenant.project_id,
+            session_id="big-session",
+            started_at=base + timedelta(minutes=i),
+            input_json=f'{{"q": "turn {i}"}}',
+            output_json=f'"answer {i}"',
+        )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "big-session"},
+    )
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["code"] == "session_too_large"
+    assert "turn limit" in res.json()["error"]["message"]
+    assert (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["total"] == 0
+
+
+async def test_promote_session_requires_authentication(client):
+    res = await client.post(
+        f"/v1/datasets/{uuid.uuid4()}/items/from-session",
+        json={"session_id": "sess-1"},
+    )
+    assert res.status_code == 401
 
 
 # ---- eval runs & spend guards ----------------------------------------------
