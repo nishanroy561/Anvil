@@ -86,14 +86,25 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
           <Spinner />
         </div>
       ) : datasets.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center">
-            <h2 className="font-display text-base font-semibold">No datasets yet</h2>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-lg rounded-lg border border-line bg-iron-900 p-6 text-center">
+            <h2 className="font-display text-base font-semibold">
+              Your first dataset starts here
+            </h2>
+
             <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-              A dataset is the ground truth your evals score against. Create one
-              here, then promote real traces into it from the Traces page — or
-              add items by hand.
+              Datasets store examples of your AI application&apos;s inputs and outputs.
+              Use them to evaluate your application&apos;s quality with different graders.
+              Create your first dataset to get started.
             </p>
+
+            <button
+              type="button"
+              onClick={() => document.getElementById("new-dataset")?.focus()}
+              className="btn-ember mt-5"
+            >
+              Create your first dataset
+            </button>
           </div>
         </div>
       ) : (
