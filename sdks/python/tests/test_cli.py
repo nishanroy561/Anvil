@@ -332,6 +332,12 @@ def test_malformed_min_score_is_a_usage_error():
         cli.parse_thresholds(["accuracy=high"])
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_non_finite_min_score_is_a_usage_error(value):
+    with pytest.raises(cli.CliError, match="finite number"):
+        cli.parse_thresholds([f"accuracy={value}"])
+
+
 def test_dataset_may_come_from_the_config(tmp_path):
     config = write_config(tmp_path, dataset=DATASET_ID)
     with respx.mock:
@@ -1962,6 +1968,26 @@ def test_eval_gate_uses_comparison_latency_and_cost_when_summary_omits_them():
     assert code == cli.EXIT_GATE_FAILED, out
     assert "p95_latency_ms: 650.00ms > 500.00ms" in out
     assert "total_cost_usd: $0.025000 > $0.010000" in out
+
+
+@respx.mock
+def test_eval_gate_ignores_comparison_latency_and_cost_when_coverage_is_partial():
+    bare_run = run_row()
+    bare_run["summary"].pop("total_cost_usd", None)
+    comparison = _gate_comparison("improved", p95_b=100.0, cost_b=0.001, partial=True)
+    comparison["compared_items"] = 30
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(200, json=bare_run)
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(200, json=comparison)
+    )
+
+    code, out = invoke(_gate_args("--max-p95-latency-ms", "500", "--max-cost-usd", "0.01"))
+
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "p95_latency_ms: missing from summary" in out
+    assert "total_cost_usd: missing from run summary" in out
 
 
 @respx.mock

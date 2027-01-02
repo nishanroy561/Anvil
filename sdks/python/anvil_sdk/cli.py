@@ -181,9 +181,13 @@ def parse_thresholds(pairs: list[str]) -> dict[str, float]:
             raise CliError(f"--min-score expects grader=value, got {pair!r}")
         grader, _, value = pair.partition("=")
         try:
-            out[grader.strip()] = float(value)
+            minimum = float(value)
         except ValueError as exc:
             raise CliError(f"--min-score value in {pair!r} isn't a number") from exc
+        # `mean < nan` is always false, so a NaN minimum would silently disable the gate.
+        if not math.isfinite(minimum):
+            raise CliError(f"--min-score value in {pair!r} must be a finite number")
+        out[grader.strip()] = minimum
     return out
 
 
@@ -514,8 +518,16 @@ def _fmt_signed(value: float | None, digits: int = 3, *, prefix: str = "", suffi
 
 
 def _effective_gate_run(run: dict, comparison: dict) -> dict:
-    """Fill missing latency/cost summary metrics from comparison response when available."""
+    """Fill missing latency/cost summary metrics from the comparison when it covers the run.
+
+    The comparison's latency and cost cover only the items both runs share, so they can
+    understate the candidate. Without full coverage the metric stays missing and the
+    budget check fails closed.
+    """
     summary = dict(run.get("summary") or {})
+    total_items = (comparison.get("run_b") or {}).get("total_items")
+    if total_items is None or comparison.get("compared_items", 0) < total_items:
+        return {**run, "summary": summary}
     latency = comparison.get("latency") or {}
     cost = comparison.get("cost") or {}
     if summary.get("p95_latency_ms") is None and latency.get("p95_b") is not None:
