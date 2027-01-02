@@ -281,3 +281,185 @@ def test_trail_needs_spans():
 
 def test_trail_issue_localizer_is_registered_as_a_judge():
     assert get_grader("trail_issue_localizer").kind == "judge"
+
+
+class FakeScoreJudge:
+    """Returns scripted Verdict scores keyed by prompt substring or call order."""
+
+    def __init__(self, scores):
+        self.scores = scores
+        self.prompts = []
+
+    async def ainvoke(self, prompt):
+        idx = len(self.prompts)
+        self.prompts.append(prompt)
+        if isinstance(self.scores, dict):
+            outcome = next(
+                (val for key, val in self.scores.items() if key in prompt),
+                AssertionError(f"no matching rubric in prompt: {prompt!r}"),
+            )
+        else:
+            outcome = self.scores[idx]
+        if isinstance(outcome, Exception):
+            raise outcome
+        raw = type("Raw", (), {"usage_metadata": {"input_tokens": 10, "output_tokens": 5}})()
+        parsed = judges.Verdict(score=outcome, reasoning=f"variant-{idx}")
+        return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+
+def test_consistency_disabled_by_default_keeps_single_call():
+    model = FakeScoreJudge([0.8])
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer", context, {"model": "claude-sonnet-5", "rubric": "Be accurate."}
+        )
+    )
+    assert len(model.prompts) == 1
+    assert "Be accurate." in model.prompts[0]
+    assert result.score == 0.8
+    assert "variant_scores" not in result.detail
+    assert "consistency_warning" not in result.detail
+
+
+def test_consistency_consistent_rubric_variants_no_warning():
+    rubric = "Be accurate."
+    variants = ["Answer must be factually correct.", "Verify accuracy."]
+    model = FakeScoreJudge(
+        {
+            rubric: 0.8,
+            variants[0]: 0.75,
+            variants[1]: 0.85,
+        }
+    )
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer",
+            context,
+            {
+                "model": "claude-sonnet-5",
+                "rubric": rubric,
+                "rubric_variants": variants,
+            },
+        )
+    )
+    assert len(model.prompts) == 3
+    assert len(set(model.prompts)) == 3
+    for expected in (rubric, *variants):
+        assert any(expected in prompt for prompt in model.prompts)
+    assert result.score == 0.8
+    assert result.detail["variant_scores"] == [0.8, 0.75, 0.85]
+    assert result.detail["variant_std"] == pytest.approx((0.005 / 3) ** 0.5)
+    assert result.detail["consistency_warning"] is False
+    assert (result.tokens_in, result.tokens_out) == (30, 15)
+
+
+def test_consistency_sensitive_rubric_variants_flags_warning():
+    rubric = "Be concise."
+    variants = ["Keep it brief.", "Avoid unnecessary words."]
+    model = FakeScoreJudge(
+        {
+            rubric: 0.9,
+            variants[0]: 0.4,
+            variants[1]: 0.8,
+        }
+    )
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer",
+            context,
+            {
+                "model": "claude-sonnet-5",
+                "rubric": rubric,
+                "rubric_variants": variants,
+            },
+        )
+    )
+    assert len(set(model.prompts)) == 3
+    for expected in (rubric, *variants):
+        assert any(expected in prompt for prompt in model.prompts)
+    assert result.score == 0.9
+    assert result.detail["variant_scores"] == [0.9, 0.4, 0.8]
+    assert result.detail["consistency_warning"] is True
+    assert result.detail["variant_std"] > 0.2
+
+
+def test_consistency_caps_variants_at_max_and_supports_check_consistency_flag():
+    model = FakeScoreJudge([0.8, 0.7, 0.9, 0.1])
+    context = GradeContext(input="q", expected_output="ref", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.AccuracyJudge().grade(
+            "answer",
+            context,
+            {
+                "model": "claude-sonnet-5",
+                "rubric_variants": ["v1", "v2", "v3", "v4"],
+            },
+        )
+    )
+    assert len(model.prompts) == judges.MAX_RUBRIC_VARIANTS
+    assert len(set(model.prompts)) == judges.MAX_RUBRIC_VARIANTS
+    assert any("same substance as the reference" in p for p in model.prompts)
+    assert any("v1" in p for p in model.prompts)
+    assert any("v2" in p for p in model.prompts)
+    assert not any("v3" in p or "v4" in p for p in model.prompts)
+    assert len(result.detail["variant_scores"]) == 3
+
+    auto_model = FakeScoreJudge([0.9, 0.9, 0.9])
+    auto_ctx = GradeContext(input="q", expected_output="ref", model_factory=lambda _name: auto_model)
+    auto_res = asyncio.run(
+        judges.AccuracyJudge().grade(
+            "answer",
+            auto_ctx,
+            {"model": "claude-sonnet-5", "check_consistency": True},
+        )
+    )
+    assert len(auto_model.prompts) == 3
+    assert len(set(auto_model.prompts)) == 3
+    assert auto_res.detail["consistency_warning"] is False
+    assert auto_res.detail["variant_std"] == 0.0
+
+
+def test_consistency_rejects_invalid_config_and_handles_variant_failure():
+    model = FakeScoreJudge([0.8])
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    with pytest.raises(ValueError, match="rubric_variants"):
+        asyncio.run(
+            judges.CustomJudge().grade(
+                "answer", context, {"rubric": "Be clear.", "rubric_variants": "not-a-list"}
+            )
+        )
+    with pytest.raises(ValueError, match="consistency_threshold"):
+        asyncio.run(
+            judges.CustomJudge().grade(
+                "answer",
+                context,
+                {
+                    "rubric": "Be clear.",
+                    "check_consistency": True,
+                    "consistency_threshold": 1.5,
+                },
+            )
+        )
+
+    partial_model = FakeScoreJudge([0.8, 0.3, ValueError("bad variant")])
+    partial_ctx = GradeContext(input="q", model_factory=lambda _name: partial_model)
+    partial_res = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer", partial_ctx, {"rubric": "Be clear.", "check_consistency": True}
+        )
+    )
+    assert partial_res.detail["variant_scores"] == [0.8, 0.3]
+    assert partial_res.detail["consistency_warning"] is True
+    assert len(partial_res.detail["variant_errors"]) == 1
+
+    fail_model = FakeScoreJudge([0.8, ValueError("bad1"), ValueError("bad2")])
+    fail_ctx = GradeContext(input="q", model_factory=lambda _name: fail_model)
+    with pytest.raises(RuntimeError, match="all variant rubrics"):
+        asyncio.run(
+            judges.CustomJudge().grade(
+                "answer", fail_ctx, {"rubric": "Be clear.", "check_consistency": True}
+            )
+        )

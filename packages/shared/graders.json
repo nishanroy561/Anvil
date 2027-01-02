@@ -324,6 +324,27 @@
             "default": 1,
             "title": "Judge samples",
             "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
+          },
+          "rubric_variants": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "maxItems": 2,
+            "title": "Rubric variants",
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
+          },
+          "check_consistency": {
+            "type": "boolean",
+            "default": false,
+            "title": "Check rubric consistency",
+            "description": "Re-evaluate with paraphrased rubric variants to detect prompt sensitivity."
+          },
+          "consistency_threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.25,
+            "title": "Consistency spread threshold",
+            "description": "Set consistency_warning when variant score spread exceeds this value."
           }
         },
         "additionalProperties": false
@@ -351,6 +372,27 @@
             "default": 1,
             "title": "Judge samples",
             "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
+          },
+          "rubric_variants": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "maxItems": 2,
+            "title": "Rubric variants",
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
+          },
+          "check_consistency": {
+            "type": "boolean",
+            "default": false,
+            "title": "Check rubric consistency",
+            "description": "Re-evaluate with paraphrased rubric variants to detect prompt sensitivity."
+          },
+          "consistency_threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.25,
+            "title": "Consistency spread threshold",
+            "description": "Set consistency_warning when variant score spread exceeds this value."
           }
         },
         "additionalProperties": false
@@ -383,6 +425,27 @@
             "default": 1,
             "title": "Judge samples",
             "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
+          },
+          "rubric_variants": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "maxItems": 2,
+            "title": "Rubric variants",
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
+          },
+          "check_consistency": {
+            "type": "boolean",
+            "default": false,
+            "title": "Check rubric consistency",
+            "description": "Re-evaluate with paraphrased rubric variants to detect prompt sensitivity."
+          },
+          "consistency_threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.25,
+            "title": "Consistency spread threshold",
+            "description": "Set consistency_warning when variant score spread exceeds this value."
           }
         },
         "additionalProperties": false
@@ -415,6 +478,27 @@
             "default": 1,
             "title": "Judge samples",
             "description": "Number of independent judge votes to aggregate by majority vote (odd integers recommended; 1 disables voting)."
+          },
+          "rubric_variants": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "maxItems": 2,
+            "title": "Rubric variants",
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
+          },
+          "check_consistency": {
+            "type": "boolean",
+            "default": false,
+            "title": "Check rubric consistency",
+            "description": "Re-evaluate with paraphrased rubric variants to detect prompt sensitivity."
+          },
+          "consistency_threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.25,
+            "title": "Consistency spread threshold",
+            "description": "Set consistency_warning when variant score spread exceeds this value."
           }
         },
         "required": ["rubric"],
