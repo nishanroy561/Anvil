@@ -5,6 +5,7 @@ LLM injected through `GradeContext.model_factory`.
 """
 
 import asyncio
+import json
 
 import pytest
 from anvil_worker.graders import (
@@ -54,6 +55,83 @@ def test_valid_json_required_keys_reports_which_are_missing():
     assert result.detail["missing"] == ["b"]
 
 
+# ---- valid_markdown_links ---------------------------------------------------
+
+
+def test_valid_markdown_links_accepts_http_and_https_without_network_requests():
+    result = grade(
+        "valid_markdown_links",
+        "Read [docs](https://example.com/guide) or [status](http://status.example.com).",
+    )
+    assert result.score == 1.0
+    assert result.detail == {"links_found": 2, "invalid_links": []}
+
+
+def test_valid_markdown_links_rejects_malformed_markdown_syntax():
+    result = grade("valid_markdown_links", "See [unfinished](https://example.com")
+    assert result.score == 0.0
+    assert result.detail["invalid_links"] == [
+        {
+            "label": "unfinished",
+            "url": "https://example.com",
+            "reason": "missing closing ')' in Markdown link",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("javascript:alert(1)", "scheme 'javascript' is not allowed"),
+        ("{{url}}", "URL must be absolute and include an allowed scheme"),
+        ("https://", "HTTPS URL must include a host"),
+        ("https://example.com/%zz", "URL contains an invalid percent escape"),
+        ("https://example.com:99999", "URL has an invalid port"),
+    ],
+)
+def test_valid_markdown_links_reports_disallowed_or_malformed_urls(url, reason):
+    result = grade("valid_markdown_links", f"[bad link]({url})")
+    assert result.score == 0.0
+    assert result.detail["invalid_links"][0]["url"] == url
+    assert reason in result.detail["invalid_links"][0]["reason"]
+
+
+def test_valid_markdown_links_rejects_empty_urls():
+    result = grade("valid_markdown_links", "[empty]()")
+    assert result.score == 0.0
+    assert result.detail["invalid_links"] == [
+        {"label": "empty", "url": "", "reason": "URL is empty"}
+    ]
+
+
+def test_valid_markdown_links_can_allow_custom_schemes():
+    result = grade(
+        "valid_markdown_links",
+        "[email](mailto:help@example.com)",
+        config={"allowed_schemes": ["mailto"]},
+    )
+    assert result.score == 1.0
+    assert result.detail["invalid_links"] == []
+
+
+def test_valid_markdown_links_defaults_to_allowing_no_links():
+    result = grade("valid_markdown_links", "No links here.")
+    assert result.score == 1.0
+    assert result.detail == {"links_found": 0, "invalid_links": []}
+
+
+def test_valid_markdown_links_can_require_at_least_one_link():
+    result = grade(
+        "valid_markdown_links",
+        "No links here.",
+        config={"require_at_least_one": True},
+    )
+    assert result.score == 0.0
+    assert result.detail["invalid_links"] == [
+        {"label": "", "url": "", "reason": "no Markdown links found"}
+    ]
+
+
 # ---- contains / not_contains ------------------------------------------------
 
 
@@ -79,6 +157,62 @@ def test_contains_searches_serialized_structured_output():
 def test_not_contains_inverts():
     assert grade("not_contains", "all good", config={"value": "error"}).score == 1.0
     assert grade("not_contains", "an error", config={"value": "error"}).score == 0.0
+
+
+def test_not_contains_value_still_searches_structured_output():
+    result = grade("not_contains", {"answer": "yes"}, config={"value": '"answer"'})
+    assert result.score == 0.0
+    assert result.detail == {"needle": '"answer"', "regex": False, "found": True}
+
+
+def test_not_contains_substrings_reports_every_match():
+    config = {"substrings": ["as an AI", "I'm sorry", "system prompt"]}
+    assert grade("not_contains", "Your order has shipped.", config=config).score == 1.0
+
+    result = grade("not_contains", "I'M SORRY, as an ai I can't.", config=config)
+    assert result.score == 0.0
+    assert result.detail["matched_substrings"] == ["as an AI", "I'm sorry"]
+
+
+def test_not_contains_substrings_respects_case_sensitivity():
+    config = {"substrings": ["ACME"], "case_sensitive": True}
+    assert grade("not_contains", "acme", config=config).score == 1.0
+    assert grade("not_contains", "ACME", config=config).score == 0.0
+
+
+def test_not_contains_substrings_are_literal_text():
+    assert grade("not_contains", "abc", config={"substrings": ["a.c"], "regex": True}).score == 1.0
+
+
+def test_not_contains_checks_value_and_substrings_together():
+    config = {"value": r"sk-\d+", "regex": True, "substrings": ["secret"]}
+    assert grade("not_contains", "nothing here", config=config).score == 1.0
+    assert grade("not_contains", "key sk-123", config=config).score == 0.0
+    assert grade("not_contains", "a secret", config=config).score == 0.0
+
+
+def test_not_contains_ignores_an_empty_value_next_to_substrings():
+    config = {"value": "", "substrings": ["secret"]}
+    assert grade("not_contains", "all good", config=config).score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("output", "config", "expected_error"),
+    [
+        ("text", {}, "missing 'value' or 'substrings'"),
+        ("text", {"substrings": []}, "non-empty list"),
+        ("text", {"substrings": None}, "non-empty list"),
+        ("text", {"substrings": "secret"}, "non-empty list"),
+        ("text", {"substrings": ["ok", ""]}, "non-empty string"),
+        ("text", {"substrings": ["ok", 5]}, "non-empty string"),
+        ({"a": 1}, {"substrings": ["a"]}, "string output, got dict"),
+        (None, {"substrings": ["a"]}, "string output, got NoneType"),
+    ],
+)
+def test_not_contains_bad_input_is_an_item_level_error(output, config, expected_error):
+    result, error = asyncio.run(run_grader("not_contains", output, GradeContext(), config))
+    assert result is None
+    assert error is not None and expected_error in error
 
 
 def test_invalid_regex_becomes_a_grader_error_not_a_silent_zero():
@@ -206,6 +340,282 @@ def test_regex_match_invalid_config_is_an_item_level_error(config, expected_erro
     result, error = asyncio.run(run_grader("regex_match", "ORD-1", GradeContext(), config))
     assert result is None
     assert error is not None and expected_error in error
+
+
+# ---- cost_under -------------------------------------------------------------
+
+
+def test_cost_under_scores_one_when_within_or_equal_to_budget():
+    under = grade("cost_under", "ok", GradeContext(cost_usd=0.01), config={"max_usd": 0.05})
+    assert under.score == 1.0
+    assert under.detail == {"cost_usd": 0.01, "max_usd": 0.05, "within_budget": True}
+
+    exact = grade("cost_under", "ok", GradeContext(cost_usd=0.05), config={"max_usd": 0.05})
+    assert exact.score == 1.0
+    assert exact.detail["within_budget"] is True
+
+    zero = grade("cost_under", "ok", GradeContext(cost_usd=0.0), config={"max_usd": 0.01})
+    assert zero.score == 1.0
+
+
+def test_cost_under_scores_zero_when_over_budget():
+    result = grade("cost_under", "ok", GradeContext(cost_usd=0.06), config={"max_usd": 0.05})
+    assert result.score == 0.0
+    assert result.detail == {"cost_usd": 0.06, "max_usd": 0.05, "within_budget": False}
+
+
+def test_cost_under_accepts_decimal_cost():
+    from decimal import Decimal
+
+    result = grade(
+        "cost_under", "ok", GradeContext(cost_usd=Decimal("0.025")), config={"max_usd": 0.05}
+    )
+    assert result.score == 1.0
+    assert result.detail["cost_usd"] == 0.025
+
+
+def test_cost_under_missing_cost_usd_is_an_item_level_error():
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=None), {"max_usd": 0.05})
+    )
+    assert result is None
+    assert error is not None and "cost_usd" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"max_usd": None},
+        {"max_usd": 0},
+        {"max_usd": -0.01},
+        {"max_usd": "0.05"},
+        {"max_usd": True},
+        {"max_usd": float("nan")},
+        {"max_usd": float("inf")},
+    ],
+)
+def test_cost_under_invalid_max_usd_is_an_item_level_error(config):
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=0.01), config)
+    )
+    assert result is None
+    assert error is not None and "max_usd" in error
+
+
+@pytest.mark.parametrize(
+    "bad_cost",
+    [-0.001, "0.01", True, float("nan"), float("inf")],
+)
+def test_cost_under_invalid_cost_usd_is_an_item_level_error(bad_cost):
+    result, error = asyncio.run(
+        run_grader("cost_under", "ok", GradeContext(cost_usd=bad_cost), {"max_usd": 0.05})
+    )
+    assert result is None
+    assert error is not None and "cost_usd" in error
+
+
+# ---- json_path_equals -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("output", "path", "expected"),
+    [
+        ({"result": {"status": "approved"}}, "result.status", "approved"),
+        ('{"items":[{"status":"approved"}]}', "items.0.status", "approved"),
+        ([{"status": "approved"}], "0.status", "approved"),
+        ({"0": None}, "0", None),
+        ('{"result":{"status":null}}', "result.status", None),
+        ({"data": {"values": [1, False], "ok": True}}, "data", {"ok": True, "values": [1.0, False]}),
+    ],
+)
+def test_json_path_equals_matches_json_values(output, path, expected):
+    result = grade("json_path_equals", output, config={"path": path, "expected": expected})
+    assert result.score == 1.0
+    assert result.detail == {"path": path, "reason": "matched"}
+
+
+@pytest.mark.parametrize(
+    ("output", "path", "expected", "reason"),
+    [
+        ("not JSON", "status", "approved", "not valid JSON"),
+        ('{"status": NaN}', "status", None, "not valid JSON"),
+        ({"result": {}}, "result.status", None, "missing path"),
+        ('{"result":{}}', "result.status", None, "missing path"),
+        ({"result": None}, "result.status", None, "missing path"),
+        ({"items": []}, "items.0.status", "approved", "list index out of bounds"),
+        ({"items": ["approved"]}, "items.-1", "approved", "missing path"),
+        ({"items": ["approved"]}, "items.first", "approved", "missing path"),
+        ({"status": "denied"}, "status", "approved", "value mismatch"),
+        ({"count": 1}, "count", "1", "value mismatch"),
+        ({"flags": [True]}, "flags", [1], "value mismatch"),
+        ({"data": [[1, 2]]}, "data", [[2, 1]], "value mismatch"),
+        ({"data": [[1, 2]]}, "data", [[1]], "value mismatch"),
+    ],
+)
+def test_json_path_equals_reports_failed_checks(output, path, expected, reason):
+    result = grade("json_path_equals", output, config={"path": path, "expected": expected})
+    assert result.score == 0.0
+    assert result.detail["path"] == path
+    assert result.detail["reason"] == reason
+
+
+@pytest.mark.parametrize(
+    ("output_number", "expected_number", "score"),
+    [
+        ("0.1", "0.1", 1.0),
+        ("1e-1", "0.1", 1.0),
+        ("1.0", "1", 1.0),
+        ("9007199254740993.0", "9007199254740993", 1.0),
+        ("9007199254740993.0", "9007199254740992", 0.0),
+        ("1.0000000000000001", "1", 0.0),
+        ("1e-400", "0", 0.0),
+        ("0.10000000000000001", "0.10000000000000001", 0.0),
+    ],
+)
+def test_json_path_equals_compares_raw_numbers_to_api_decoded_values(
+    output_number, expected_number, score
+):
+    output = f'{{"data": [{output_number}]}}'
+    # The API has already decoded config JSON before the grader can compare it.
+    config = json.loads(f'{{"path": "data", "expected": [{expected_number}]}}')
+    assert grade("json_path_equals", output, config=config).score == score
+
+
+def test_json_path_equals_uses_the_same_float_contract_for_decoded_output():
+    output = {"value": 0.1}
+    assert grade("json_path_equals", output, config={"path": "value", "expected": 0.1}).score == 1.0
+
+
+def test_json_path_equals_never_matches_nonfinite_decoded_numbers():
+    output = json.loads('{"value": 1e400}')
+    config = {"path": "value", "expected": output["value"]}
+    result = grade("json_path_equals", output, config=config)
+    assert result.score == 0.0
+    assert result.detail["reason"] == "value mismatch"
+
+
+def test_json_path_equals_compares_deeply_nested_arrays():
+    depth = 600
+    expected = json.loads("[" * depth + "true" + "]" * depth)
+    output = '{"data":' + "[" * depth + "true" + "]" * depth + "}"
+    assert grade("json_path_equals", output, config={"path": "data", "expected": expected}).score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("config", "field"),
+    [
+        ({"expected": None}, "path"),
+        ({"path": "", "expected": None}, "path"),
+        ({"path": "items..status", "expected": None}, "path"),
+        ({"path": 0, "expected": None}, "path"),
+        ({"path": "status"}, "expected"),
+    ],
+)
+def test_json_path_equals_invalid_config_is_an_item_level_error(config, field):
+    result, error = asyncio.run(run_grader("json_path_equals", {}, GradeContext(), config))
+    assert result is None
+    assert error is not None and f"'{field}'" in error
+
+
+# ---- allowed_tools ----------------------------------------------------------
+
+
+def test_allowed_tools_scores_one_when_all_tool_spans_are_allowed():
+    spans = [
+        {"type": "llm", "name": "gpt-4o"},
+        {"type": "tool", "name": "search"},
+        {"type": "retriever", "name": "vector_db"},
+        {"type": "tool", "name": "get_weather"},
+    ]
+    result = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=spans),
+        config={"allowed": ["search", "get_weather"]},
+    )
+    assert result.score == 1.0
+    assert result.detail == {"tool_spans_checked": 2, "violations": []}
+
+
+def test_allowed_tools_scores_one_with_no_tool_spans():
+    assert grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=[]),
+        config={"allowed": ["search"]},
+    ).detail == {"tool_spans_checked": 0, "violations": []}
+
+    only_llm = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=[{"type": "llm", "name": "gpt-4o"}]),
+        config={"allowed": ["search"]},
+    )
+    assert only_llm.score == 1.0
+    assert only_llm.detail == {"tool_spans_checked": 0, "violations": []}
+
+
+def test_allowed_tools_scores_zero_and_lists_unique_violations_in_order():
+    spans = [
+        {"type": "tool", "name": "search"},
+        {"type": "tool", "name": "shell"},
+        {"type": "tool", "name": "delete_file"},
+        {"type": "tool", "name": "shell"},
+        {"type": "llm", "name": "shell"},
+    ]
+    result = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=spans),
+        config={"allowed": ["search"]},
+    )
+    assert result.score == 0.0
+    assert result.detail == {"tool_spans_checked": 4, "violations": ["shell", "delete_file"]}
+
+
+def test_allowed_tools_is_case_sensitive_and_catches_missing_name():
+    spans = [
+        {"type": "tool", "name": "Search"},
+        {"type": "tool"},
+        {"type": "tool", "name": 123},
+    ]
+    result = grade(
+        "allowed_tools",
+        "done",
+        GradeContext(spans=spans),
+        config={"allowed": ["search"]},
+    )
+    assert result.score == 0.0
+    assert result.detail == {"tool_spans_checked": 3, "violations": ["Search", "", "123"]}
+
+
+@pytest.mark.parametrize("bad_spans", [None, "not-a-list", {"type": "tool", "name": "search"}])
+def test_allowed_tools_missing_or_invalid_spans_is_an_item_level_error(bad_spans):
+    result, error = asyncio.run(
+        run_grader("allowed_tools", "done", GradeContext(spans=bad_spans), {"allowed": ["search"]})
+    )
+    assert result is None
+    assert error is not None and "spans" in error
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"allowed": None},
+        {"allowed": []},
+        {"allowed": "search"},
+        {"allowed": [""]},
+        {"allowed": ["search", 123]},
+    ],
+)
+def test_allowed_tools_invalid_config_is_an_item_level_error(config):
+    result, error = asyncio.run(
+        run_grader("allowed_tools", "done", GradeContext(spans=[]), config)
+    )
+    assert result is None
+    assert error is not None and "allowed" in error
 
 
 # ---- registry & isolation ---------------------------------------------------
@@ -355,3 +765,200 @@ def test_missing_key_is_a_graceful_item_error(monkeypatch):
     )
     assert result is None
     assert "no judge key configured" in error
+
+
+def test_json_schema_grades_parsed_and_text_output():
+    config = {"schema": {"type": "object", "required": ["id"],
+                         "properties": {"id": {"type": "integer"}}}}
+    for output in ({"id": 1}, '{"id":1}'):
+        assert grade("json_schema", output, config=config).score == 1.0
+    for output in ({"id": "1"}, "{}", "not JSON"):
+        result = grade("json_schema", output, config=config)
+        assert result.score == 0.0
+        assert result.detail["reason"]
+
+
+@pytest.mark.parametrize("config", [{}, {"schema": True}, {"schema": {"type": "bogus"}}])
+def test_json_schema_bad_config_is_an_item_error_even_for_bad_output(config):
+    result, error = asyncio.run(run_grader("json_schema", "not JSON", GradeContext(), config))
+    assert result is None
+    assert error.startswith("ValueError:") and "schema" in error
+
+
+# ---- multi-judge majority vote ---------------------------------------------
+
+
+class ScriptedJudge:
+    """Returns a sequence of verdicts or exceptions across consecutive ainvoke calls."""
+
+    def __init__(self, outcomes: list[dict | Exception]):
+        self._outcomes = list(outcomes)
+        self.calls = 0
+
+    async def ainvoke(self, prompt: str):
+        idx = self.calls
+        self.calls += 1
+        outcome = self._outcomes[idx]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def test_majority_vote_samples_1_preserves_existing_shape():
+    judge = FakeJudge(0.85, "good")
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 1})
+    assert judge.calls == 1
+    assert result.score == 0.85
+    assert result.detail == {"threshold": 0.7, "passed": True}
+
+
+def test_majority_vote_passes_when_majority_passes_and_sums_tokens():
+    class Raw:
+        def __init__(self, tin: int, tout: int):
+            self.usage_metadata = {"input_tokens": tin, "output_tokens": tout}
+
+    judge = ScriptedJudge(
+        [
+            {"raw": Raw(100, 20), "parsed": {"score": 0.9, "reasoning": "v1"}, "parsing_error": None},
+            {"raw": Raw(110, 25), "parsed": {"score": 0.2, "reasoning": "v2"}, "parsing_error": None},
+            {"raw": Raw(120, 30), "parsed": {"score": 0.8, "reasoning": "v3"}, "parsing_error": None},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 3, "threshold": 0.7})
+
+    assert judge.calls == 3
+    assert result.detail["passed"] is True
+    assert result.detail["samples"] == 3
+    assert result.detail["valid_votes"] == 3
+    assert result.detail["errored_votes"] == 0
+    assert result.detail["pass_votes"] == 2
+    assert result.detail["fail_votes"] == 1
+    assert result.detail["tie"] is False
+    assert result.score == pytest.approx(0.85)
+    assert len(result.detail["votes"]) == 3
+    assert result.tokens_in == 330
+    assert result.tokens_out == 75
+
+
+def test_majority_vote_fails_when_majority_fails():
+    judge = ScriptedJudge(
+        [
+            {"score": 0.9, "reasoning": "pass"},
+            {"score": 0.3, "reasoning": "fail 1"},
+            {"score": 0.4, "reasoning": "fail 2"},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "London", context, config={"samples": 3, "threshold": 0.7})
+
+    assert result.detail["passed"] is False
+    assert result.detail["pass_votes"] == 1
+    assert result.detail["fail_votes"] == 2
+    assert result.detail["tie"] is False
+    assert result.score == pytest.approx(0.35)
+
+
+def test_majority_vote_excludes_minority_error_honestly():
+    judge = ScriptedJudge(
+        [
+            {"score": 0.8, "reasoning": "pass 1"},
+            ValueError("bad request"),  # non-retryable
+            {"score": 0.9, "reasoning": "pass 2"},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 3})
+
+    assert result.detail["passed"] is True
+    assert result.detail["valid_votes"] == 2
+    assert result.detail["errored_votes"] == 1
+    assert result.detail["votes"][1]["error"].startswith("ValueError: bad request")
+
+
+def test_majority_vote_tie_fails_closed_and_records_tie():
+    judge = ScriptedJudge(
+        [
+            {"score": 0.9, "reasoning": "pass"},
+            ValueError("bad request"),
+            {"score": 0.3, "reasoning": "fail"},
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result = grade("accuracy", "Paris", context, config={"samples": 3})
+
+    assert result.detail["tie"] is True
+    assert result.detail["passed"] is False
+    assert result.detail["pass_votes"] == 1
+    assert result.detail["fail_votes"] == 1
+    assert result.score == pytest.approx(0.6)
+
+
+def test_majority_vote_fails_item_when_majority_of_votes_error():
+    judge = ScriptedJudge(
+        [
+            ValueError("err 1"),
+            {"score": 1.0, "reasoning": "pass"},
+            ValueError("err 2"),
+        ]
+    )
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result, error = asyncio.run(
+        run_grader("accuracy", "Paris", context, {"samples": 3})
+    )
+
+    assert result is None
+    assert error is not None and "majority of judge votes failed (2/3)" in error
+
+
+def test_majority_vote_fails_item_when_all_votes_error():
+    judge = ScriptedJudge([ValueError("e1"), ValueError("e2"), ValueError("e3")])
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: judge)
+    result, error = asyncio.run(
+        run_grader("accuracy", "Paris", context, {"samples": 3})
+    )
+
+    assert result is None
+    assert error is not None and "all 3 judge votes failed" in error
+
+
+@pytest.mark.parametrize("bad_samples", [0, -1, True, "3"])
+def test_majority_vote_rejects_invalid_samples_as_item_error(bad_samples):
+    context = GradeContext(expected_output="Paris", model_factory=lambda _m: FakeJudge())
+    result, error = asyncio.run(
+        run_grader("accuracy", "Paris", context, {"samples": bad_samples})
+    )
+    assert result is None
+    assert error is not None and "samples" in error
+
+
+# ---- no_pii -----------------------------------------------------------------
+
+
+def test_no_pii_passes_clean_text():
+    assert grade("no_pii", "Your order has shipped.").score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("category", "text"),
+    [
+        ("email", "mail me at a.b@example.com"),
+        ("phone", "call +91 98765 43210"),
+        ("ssn", "SSN 123-45-6789"),
+        ("credit_card", "card 4111 1111 1111 1111"),
+        ("api_key", "key sk-abcdefghijklmnop1234"),
+    ],
+)
+def test_no_pii_detects_each_category(category, text):
+    result = grade("no_pii", text, config={"categories": [category]})
+    assert result.score == 0.0
+    assert result.detail == {"matched": {category: 1}}
+
+
+@pytest.mark.parametrize("categories", [[], ["passport"]])
+def test_no_pii_rejects_bad_categories(categories):
+    _, error = asyncio.run(
+        run_grader("no_pii", "hi", GradeContext(), {"categories": categories})
+    )
+    assert error is not None

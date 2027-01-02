@@ -14,6 +14,36 @@ For ongoing backups, upgrades, scaling, and incident runbooks, see [OPERATIONS.m
 
 ---
 
+## First deployment on a single VPS
+
+This example runs Caddy on the host and Anvil in Docker Compose. Replace the
+two example hostnames with DNS names that point to your VPS.
+
+1. **Prepare the host.** Install Docker with Compose and Caddy. Allow inbound
+   TCP 80 and 443 for Caddy. Keep SSH restricted to your administration
+   network. At the provider firewall, block public access to ports 3000 and
+   8000, which Compose publishes for the dashboard and API. Keep PostgreSQL
+   (5432) and Redis (6379) private too.
+2. **Configure before starting.** Clone the repository and copy `.env.example`
+   as shown in section 1. Generate a fresh `SECRET_KEY` with `openssl rand -hex 32`
+   and save the output privately in `.env`. Set `WEB_ORIGIN` to the dashboard
+   origin (`https://anvil.example.com`), and set `FORWARDED_ALLOW_IPS` to the
+   trusted proxy address or subnet the API actually sees. Leave
+   `WEB_API_BASE_URL` unset so the dashboard builds with `http://api:8000`.
+   Set the database password in section 2 before creating the first volume.
+3. **Start the stack.** Run the section 1 command with both `docker-compose.yml`
+   and `docker-compose.prod.yml`. After `--wait` succeeds, run the seed command
+   once for the first user. Store the printed key privately.
+4. **Enable HTTPS.** Use the Caddy configuration in section 3 with your own
+   hostnames. Reload Caddy and check that both names serve valid certificates.
+   Route the dashboard to port 3000 and the API to port 8000.
+5. **Verify from outside the VPS.** Run
+   `curl -fsS https://anvil-api.example.com/healthz` with your API hostname.
+   A 503 warrants checking PostgreSQL and Redis. Open the dashboard over
+   HTTPS, sign in as the first user and reload the page to confirm the session
+   persists. Check that the raw service ports are unreachable from the public
+   internet even while both HTTPS endpoints work.
+
 ## 1. Get it running
 
 ```bash

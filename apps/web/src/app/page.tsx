@@ -1,236 +1,402 @@
 import Link from "next/link";
 import { Wordmark } from "@/components/Brand";
 import { HeroWaterfall } from "@/components/landing/HeroWaterfall";
+import {
+  FailureToGateStory,
+  HeroCopyCommand,
+  LandingRailNav,
+  SdkWorkbench,
+} from "@/components/landing/LandingInteractive";
 import { Reveal } from "@/components/Reveal";
 
-const SNIPPET = `from anvil_sdk import Anvil, observe
-
-anvil = Anvil(api_key="ak_...")
-
-@observe(anvil, name="answer_question")
-def answer(q: str) -> str:
-    docs = retriever.search(q)      # retrieval span
-    return llm.invoke(prompt(docs)) # llm span, tokens + cost`;
-
-const FEATURES: { title: string; status?: "coming"; dot: string; body: string }[] = [
+const LEDGER_ROWS: {
+  label: string;
+  tag?: string;
+  lead: string;
+  detail: string;
+}[] = [
   {
-    title: "Waterfall tracing",
-    dot: "#7C3AED",
-    body: "The full execution tree of every AI request — nested spans, latency proportions, and the slowest span highlighted so you look there first.",
+    label: "Tracing",
+    lead: "Full span waterfalls.",
+    detail: "Nested retrievals, retries, and LLM calls with the critical bottleneck surfaced first.",
   },
   {
-    title: "Cost per request",
-    dot: "#3B76FF",
-    body: "Token counts and dollar cost on every model call, rolled up per trace. Know which feature burns the budget before the invoice does.",
+    label: "Cost accounting",
+    lead: "Per-request spend rollups.",
+    detail: "Token counts and exact USD cost rolled up per trace before invoices surprise you.",
   },
   {
-    title: "Kill-safe SDKs",
-    dot: "#039855",
-    body: "Python and TypeScript. If Anvil goes down, your app doesn't: traces buffer client-side and the backlog drains itself on reconnect.",
+    label: "Host safety",
+    lead: "Kill-safe SDKs.",
+    detail: "Non-blocking client buffers swallow internal errors so observability never breaks user traffic.",
   },
   {
-    title: "Search & filters",
-    dot: "#DC6803",
-    body: "Free-text search over prompts and outputs, plus filters on status, model, and your own metadata. Errors are one click away.",
+    label: "Search & filters",
+    lead: "Instant failure triage.",
+    detail: "Query prompts, outputs, models, status codes, and custom metadata in one view.",
   },
   {
-    title: "Self-hosted & MIT",
-    dot: "#64748B",
-    body: "docker compose up gives you the whole platform on your own hardware. No caps, no nags, and your prompts never leave your network.",
+    label: "Evals",
+    tag: "Roadmap",
+    lead: "Datasets, graders & live monitors.",
+    detail: "Promote production traces, score prompts statistically, and catch live drift.",
   },
   {
-    title: "Evals & monitors",
-    status: "coming",
-    dot: "#DD2590",
-    body: "Promote real traces into datasets, score them with graders and LLM judges, gate CI on regressions, and catch drift in live traffic.",
+    label: "Deployment",
+    lead: "MIT · FastAPI + Redis Streams + Postgres + Next.js.",
+    detail: "One docker compose up with zero usage caps and full data ownership.",
   },
 ];
 
 export default function Landing() {
   return (
-    <main className="relative min-h-screen overflow-hidden">
-      {/* bar entrance: drawn left-to-right; globals.css zeroes it for reduced motion */}
+    <div className="min-h-screen overflow-x-clip bg-white text-[#0B1015]">
       <style>{`
-        .hero-bar { transform-origin: left center; animation: draw-in 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) backwards; }
+        .hero-bar { transform-origin: left center; animation: draw-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) backwards; }
         @keyframes draw-in { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+        .hero-fade-grid {
+          background-image:
+            linear-gradient(to right, rgba(11, 16, 21, 0.12) 1px, transparent 1px),
+            linear-gradient(to bottom, rgba(11, 16, 21, 0.12) 1px, transparent 1px);
+          background-size: 48px 48px;
+          mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.75) 60%, transparent 100%);
+          -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.75) 60%, transparent 100%);
+        }
       `}</style>
 
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[70vh]"
-        style={{
-          background:
-            "radial-gradient(55% 55% at 50% 0%, rgba(59,118,255,0.07) 0%, rgba(59,118,255,0.02) 55%, transparent 80%)",
-        }}
-      />
-
-      <div className="relative mx-auto max-w-5xl px-5">
-        <nav className="flex h-16 items-center justify-between gap-2" aria-label="Main">
+      {/* Mobile Topbar (< 1024px) */}
+      <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between border-b border-[#E5E7EB] bg-white/95 px-4 backdrop-blur-sm lg:hidden">
+        <Link href="/" className="shrink-0">
           <Wordmark />
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <a
-              href="https://github.com/nishanroy561/Anvil"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="View source on GitHub"
-              className="btn-ghost flex items-center gap-1.5 rounded-full px-2.5 sm:px-3"
-            >
-              <svg
-                viewBox="0 0 16 16"
-                fill="currentColor"
-                className="h-4 w-4"
-                aria-hidden="true"
-              >
-                <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-              </svg>
-              <span className="hidden sm:inline">GitHub</span>
-            </a>
-            <Link href="/login" className="btn-ghost rounded-full px-3 sm:px-4">
-              Sign in
-            </Link>
-            <Link href="/signup" className="btn-ember rounded-full px-3 sm:px-4">
-              Get started
-            </Link>
-          </div>
-        </nav>
-
-        <div className="flex items-center gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 px-3.5 py-2 text-[13px] text-ink-muted">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-blue-400" aria-hidden="true">
-            <circle cx="8" cy="8" r="6.5" /><path d="M8 7v4M8 5.5v.5" />
-          </svg>
-          <span>
-            <span className="font-medium text-ink">Hosted demo</span> — data is shared and may be reset.{" "}
-            Want your own?{" "}
-            <a href="https://github.com/nishanroy561/Anvil" target="_blank" rel="noopener noreferrer" className="font-medium text-blue-400 underline-offset-2 hover:underline">
-              Clone the repo
-            </a>
-            {" "}and run <code className="rounded bg-blue-500/10 px-1 font-mono text-2xs">docker compose up</code>.
-          </span>
+        </Link>
+        <div className="flex shrink-0 items-center gap-2">
+          <a
+            href="https://github.com/nishanroy561/Anvil"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="View source on GitHub"
+            className="grid h-[30px] w-[30px] place-items-center border border-[#E5E7EB] bg-white text-[#595D60] hover:text-[#0B1015]"
+          >
+            <svg viewBox="0 0 16 16" fill="currentColor" className="h-3.5 w-3.5" aria-hidden="true">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+            </svg>
+          </a>
+          <Link
+            href="/login"
+            className="border border-[#E5E7EB] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#0B1015]"
+          >
+            Sign in
+          </Link>
+          <Link
+            href="/signup"
+            className="bg-[#3B76FF] px-2.5 py-1.5 font-mono text-[11px] font-medium text-white"
+          >
+            Get started
+          </Link>
         </div>
+      </header>
 
-
-        <section className="flex flex-col items-center pb-16 pt-16 text-center lg:pt-24">
-          <p className="rise inline-flex items-center gap-2 rounded-full border border-line bg-iron-900 px-3 py-1 text-2xs font-medium text-ink-muted">
-            <span className="h-1.5 w-1.5 rounded-full bg-ember" aria-hidden="true" />
-            Open-source LLM observability
-          </p>
-          <h1
-            className="rise mt-5 max-w-3xl font-display text-4xl font-semibold leading-[1.05] tracking-[-0.03em] text-ink sm:text-5xl lg:text-6xl"
-            style={{ animationDelay: "80ms" }}
-          >
-            Know exactly what your AI feature just did.
-          </h1>
-          <p
-            className="rise mt-5 max-w-xl text-[15px] leading-relaxed text-ink-muted"
-            style={{ animationDelay: "160ms" }}
-          >
-            Anvil traces every AI request span by span — each retrieval, prompt,
-            and model call with the tokens and dollars it burned. Ten lines of
-            SDK. Self-hosted. MIT.
-          </p>
-          <div
-            className="rise mt-8 flex flex-wrap items-center justify-center gap-3"
-            style={{ animationDelay: "240ms" }}
-          >
-            <Link href="/signup" className="btn-ember h-11 rounded-full px-7 text-sm">
-              Start tracing
+      {/* Two-Column Editorial Shell: Fixed Solid #FFFFFF 232px Left Rail + Pure-White Right Canvas */}
+      <div className="min-h-screen">
+        {/* Left Fixed Editorial Rail (solid #FFFFFF, never scrolls with page, never bleeds hero grid) */}
+        <aside
+          aria-label="Primary navigation"
+          className="fixed inset-y-0 left-0 z-20 hidden w-[232px] flex-col justify-between overflow-y-auto border-r border-[#E5E7EB] bg-white px-[22px] pb-6 pt-7 lg:flex"
+        >
+          <div>
+            <Link href="/" className="inline-flex items-center">
+              <Wordmark />
             </Link>
-            <Link href="/login" className="btn-ghost h-11 rounded-full px-7 text-sm">
-              Sign in
-            </Link>
-          </div>
-          <p
-            className="rise mt-4 font-mono text-2xs text-ink-faint"
-            style={{ animationDelay: "320ms" }}
-          >
-            docker compose up · no caps, no nags, no data leaving your network
-          </p>
-
-          <div className="rise mt-14 w-full max-w-4xl text-left" style={{ animationDelay: "400ms" }}>
-            <HeroWaterfall />
-          </div>
-        </section>
-
-        <section className="border-t border-line py-16" aria-label="What Anvil does">
-          <Reveal>
-            <h2 className="max-w-xl font-display text-2xl font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
-              Everything a production AI feature needs to explain itself.
-            </h2>
-          </Reveal>
-          <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {FEATURES.map((f, i) => (
-              <Reveal key={f.title} delay={i * 70}>
-                <div className="h-full rounded-xl border border-line bg-iron-900 p-5 transition-shadow duration-150 hover:shadow-panel">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ background: f.dot }}
-                        aria-hidden="true"
-                      />
-                      <h3 className="font-display text-[15px] font-semibold text-ink">{f.title}</h3>
-                    </div>
-                    {f.status && (
-                      <span className="rounded-full border border-line bg-iron-950 px-2 py-0.5 font-mono text-2xs text-ink-faint">
-                        {f.status}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-2.5 text-[13px] leading-relaxed text-ink-muted">{f.body}</p>
-                </div>
-              </Reveal>
-            ))}
-          </div>
-        </section>
-
-        <section className="grid items-center gap-10 border-t border-line py-16 lg:grid-cols-2">
-          <Reveal>
-            <h2 className="font-display text-2xl font-semibold tracking-[-0.02em] text-ink sm:text-3xl">
-              Instrumentation is a decorator, not a migration.
-            </h2>
-            <p className="mt-4 max-w-md text-[14px] leading-relaxed text-ink-muted">
-              Wrap the function that serves your AI feature. Nested calls — the
-              retriever, the prompt build, the model — become spans on their
-              own. LangChain apps get a callback handler instead.
-            </p>
-          </Reveal>
-          <Reveal delay={120}>
-            <div className="overflow-hidden rounded-2xl border border-[#26262c] bg-[#131316] shadow-panel">
-              <div className="flex items-center justify-between border-b border-[#26262c] px-4 py-2 font-mono text-2xs text-[#8f8f9c]">
-                <span>app.py</span>
-                <span>python</span>
-              </div>
-              <pre className="overflow-x-auto p-4 font-mono text-2xs leading-relaxed text-[#e7e7ea]">
-                {SNIPPET}
-              </pre>
+            <div className="mt-2 font-mono text-[10px] uppercase tracking-[0.08em] text-[#6B7280]">
+              MIT · Self-hosted
             </div>
-          </Reveal>
-        </section>
+            <LandingRailNav />
+          </div>
 
-        <section className="border-t border-line py-20 text-center" aria-label="Get started">
-          <Reveal>
-            <h2 className="mx-auto max-w-2xl font-display text-3xl font-semibold tracking-[-0.03em] text-ink sm:text-4xl">
-              Your next incident is already traced.
-            </h2>
-            <p className="mx-auto mt-4 max-w-md text-[14px] leading-relaxed text-ink-muted">
-              Spin up Anvil beside your app tonight and read tomorrow&apos;s
-              weird answer span by span.
-            </p>
-            <div className="mt-7 flex items-center justify-center">
-              <Link href="/signup" className="btn-ember h-11 rounded-full px-7 text-sm">
-                Get started free
+          <div className="flex flex-col gap-4 border-t border-[#E5E7EB] pt-4">
+            <div className="flex flex-col gap-1.5 text-[12.5px] text-[#595D60]">
+              <Link
+                href="/home"
+                prefetch={false}
+                className="flex items-center justify-between py-0.5 hover:text-[#0B1015]"
+              >
+                <span>Dashboard</span>
+                <span className="font-mono text-[11px] text-[#6B7280]">↗</span>
+              </Link>
+              <a
+                href="https://github.com/nishanroy561/Anvil"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between py-0.5 hover:text-[#0B1015]"
+              >
+                <span>GitHub</span>
+                <span className="font-mono text-[11px] text-[#6B7280]">↗</span>
+              </a>
+              <a
+                href="https://github.com/nishanroy561/Anvil/blob/main/CONTRIBUTING.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between py-0.5 hover:text-[#0B1015]"
+              >
+                <span>Contributing</span>
+                <span className="font-mono text-[11px] text-[#6B7280]">↗</span>
+              </a>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Link
+                href="/signup"
+                className="inline-flex h-9 w-full items-center justify-center bg-[#3B76FF] font-mono text-[11px] font-medium uppercase tracking-wider text-white transition-colors hover:bg-[#2563EB]"
+              >
+                Get started
+              </Link>
+              <Link
+                href="/login"
+                className="inline-flex h-9 w-full items-center justify-center border border-[#E5E7EB] bg-[#F4F4F6] font-mono text-[11px] uppercase tracking-wider text-[#0B1015] transition-colors hover:bg-[#E9EAEE]"
+              >
+                Sign in
               </Link>
             </div>
-          </Reveal>
-        </section>
+          </div>
+        </aside>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-8">
-          <Wordmark />
-          <p className="font-mono text-2xs text-ink-faint">
-            MIT licensed · self-hosted by default · FastAPI + Postgres + Redis + Next.js
-          </p>
-        </footer>
+        {/* Right Reading Canvas */}
+        <main className="min-w-0 bg-white lg:pl-[232px]">
+          {/* Quiet Hosted Demo Whisper Line */}
+          <div className="border-b border-[#E5E7EB] bg-white">
+            <div className="mx-auto max-w-[980px] px-4 py-2.5 text-[12px] text-[#595D60] sm:px-6 lg:px-14">
+              <span className="font-medium text-[#0B1015]">Hosted demo</span> — shared data resets periodically.{" "}
+              <a
+                href="https://github.com/nishanroy561/Anvil"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[#3B76FF] underline underline-offset-4 hover:text-[#2563EB]"
+              >
+                Clone on GitHub
+              </a>{" "}
+              and run <code className="bg-[#F4F4F6] px-1.5 py-0.5 font-mono text-[11px] text-[#0B1015]">docker compose up</code>.
+            </div>
+          </div>
+
+          {/* 00 · Overview Hero with Author-Requested 48px Vertical Fade-Out Square Grid */}
+          <section
+            id="overview"
+            className="relative overflow-hidden bg-white pb-16 pt-10 sm:pb-20 sm:pt-16"
+          >
+            <div aria-hidden="true" className="hero-fade-grid pointer-events-none absolute inset-0" />
+
+            <div className="relative z-10 mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
+              <h1 className="rise max-w-[22ch] text-[34px] font-medium leading-[1.09] tracking-[-0.035em] text-[#0B1015] sm:text-[46px] lg:text-[52px]">
+                Debug AI in production
+                <br />
+                <span className="font-normal text-[#595D60]">without guessing which span broke.</span>
+              </h1>
+
+              <p
+                className="rise mt-5 max-w-[56ch] text-[15.5px] leading-[1.65] text-[#595D60] sm:text-[16px]"
+                style={{ animationDelay: "60ms" }}
+              >
+                Anvil records every retrieval, prompt, and model call with exact token cost, promotes bad outputs into datasets, and blocks regressions in CI.
+              </p>
+
+              <div
+                className="rise mt-7 flex flex-col items-stretch sm:flex-row sm:items-center"
+                style={{ animationDelay: "120ms" }}
+              >
+                <Link
+                  href="/signup"
+                  className="inline-flex h-[42px] items-center justify-center bg-[#3B76FF] px-5 font-mono text-[11.5px] font-medium uppercase tracking-wider text-white transition-colors hover:bg-[#2563EB]"
+                >
+                  Start tracing →
+                </Link>
+                <HeroCopyCommand command="docker compose up" />
+              </div>
+
+              <p
+                className="rise mt-4 text-[12.5px] text-[#6B7280]"
+                style={{ animationDelay: "160ms" }}
+              >
+                Ten lines of SDK · MIT licensed ·{" "}
+                <Link
+                  href="/login"
+                  className="text-[#0B1015] underline underline-offset-4 hover:text-[#3B76FF]"
+                >
+                  Sign in
+                </Link>{" "}
+                or{" "}
+                <Link
+                  href="/home"
+                  prefetch={false}
+                  className="text-[#0B1015] underline underline-offset-4 hover:text-[#3B76FF]"
+                >
+                  open dashboard
+                </Link>
+                .
+              </p>
+            </div>
+          </section>
+
+          {/* 01 · Live Trace Proof (Solid #FFFFFF background — grid dissolved cleanly above) */}
+          <section id="trace" className="bg-white py-14 sm:py-20">
+            <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
+              <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
+                01. Trace
+              </div>
+              <h2 className="mb-8 max-w-[44ch] text-[21px] font-normal leading-[1.32] tracking-[-0.02em] text-[#595D60] sm:text-[26px]">
+                Follow <strong className="font-medium text-[#0B1015]">one live request</strong> across{" "}
+                <strong className="font-medium text-[#0B1015]">retrievals, retries, and model calls</strong>, with inputs, outputs, latency, and cost.
+              </h2>
+
+              <div className="min-w-0 bg-white">
+                <HeroWaterfall />
+              </div>
+            </div>
+          </section>
+
+          {/* 02 · Interactive 3-Beat Narrative: From Failure to CI Gate */}
+          <section id="loop" className="bg-white py-14 sm:py-20">
+            <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
+              <Reveal>
+                <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
+                  02. From failure to CI gate
+                </div>
+                <h2 className="mb-8 max-w-[44ch] text-[21px] font-normal leading-[1.32] tracking-[-0.02em] text-[#595D60] sm:text-[26px]">
+                  Turn <strong className="font-medium text-[#0B1015]">one bad production answer</strong> into a{" "}
+                  <strong className="font-medium text-[#0B1015]">frozen regression test</strong> before the next prompt merges.
+                </h2>
+              </Reveal>
+
+              <Reveal delay={70}>
+                <FailureToGateStory />
+              </Reveal>
+            </div>
+          </section>
+
+          {/* 03 · SDK Instrumentation (Solid #FFFFFF card, 4 equal tabs + Copy in filename bar) */}
+          <section id="sdk" className="bg-white py-14 sm:py-20">
+            <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
+              <Reveal>
+                <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
+                  03. Instrument
+                </div>
+                <h2 className="mb-8 max-w-[44ch] text-[21px] font-normal leading-[1.32] tracking-[-0.02em] text-[#595D60] sm:text-[26px]">
+                  Drop <strong className="font-medium text-[#0B1015]">one decorator</strong>. If Anvil goes down,{" "}
+                  <strong className="font-medium text-[#0B1015]">your app keeps serving</strong>.
+                </h2>
+              </Reveal>
+
+              <Reveal delay={70}>
+                <SdkWorkbench />
+                <div className="mt-3.5 flex flex-wrap gap-x-6 gap-y-2 font-mono text-[11.5px] text-[#6B7280]">
+                  <span>Async ring buffer drains on reconnect</span>
+                  <span>Built-in PII redaction before egress</span>
+                  <span>Zero DB writes on ingest path</span>
+                </div>
+              </Reveal>
+            </div>
+          </section>
+
+          {/* 04 · Horizontal Editorial Architecture Ledger */}
+          <section id="specs" className="bg-white py-14 sm:py-20">
+            <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
+              <Reveal>
+                <div className="mb-3 font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B7280]">
+                  04. Architecture &amp; guarantees
+                </div>
+                <h2 className="mb-8 max-w-[44ch] text-[21px] font-normal leading-[1.32] tracking-[-0.02em] text-[#595D60] sm:text-[26px]">
+                  Built to stay <strong className="font-medium text-[#0B1015]">boring, inspectable, and self-hosted</strong> on your own hardware.
+                </h2>
+              </Reveal>
+
+              <Reveal delay={70}>
+                <dl className="m-0 border-t border-[#E5E7EB]">
+                  {LEDGER_ROWS.map((row) => (
+                    <div
+                      key={row.label}
+                      className="grid grid-cols-1 items-baseline gap-1.5 border-b border-[#E5E7EB] py-4 sm:grid-cols-[200px_minmax(0,1fr)] sm:gap-6 sm:py-5"
+                    >
+                      <dt className="flex items-center gap-2 font-mono text-[11.5px] uppercase tracking-[0.06em] text-[#6B7280]">
+                        <span>{row.label}</span>
+                        {row.tag && (
+                          <span className="border border-[#E5E7EB] bg-[#F4F4F6] px-1.5 py-0.5 text-[9.5px] text-[#595D60]">
+                            {row.tag}
+                          </span>
+                        )}
+                      </dt>
+                      <dd className="m-0 text-[14.5px] leading-[1.6] text-[#595D60]">
+                        <strong className="font-medium text-[#0B1015]">{row.lead}</strong> {row.detail}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </Reveal>
+            </div>
+          </section>
+
+          {/* Calm Closing CTA */}
+          <section className="bg-white py-16 sm:py-20">
+            <div className="mx-auto max-w-[980px] px-4 sm:px-6 lg:px-14">
+              <Reveal>
+                <h2 className="m-0 text-[26px] font-medium tracking-[-0.03em] text-[#0B1015] sm:text-[34px]">
+                  Your next incident is already traced.
+                </h2>
+                <p className="mt-3 max-w-[50ch] text-[15px] text-[#595D60]">
+                  Spin up Anvil beside your app tonight and read tomorrow&apos;s weird answer span by span.
+                </p>
+                <div className="mt-7 flex flex-col items-stretch sm:flex-row sm:items-center">
+                  <Link
+                    href="/signup"
+                    className="inline-flex h-[42px] items-center justify-center bg-[#3B76FF] px-5 font-mono text-[11.5px] font-medium uppercase tracking-wider text-white transition-colors hover:bg-[#2563EB]"
+                  >
+                    Get started free
+                  </Link>
+                  <a
+                    href="https://github.com/nishanroy561/Anvil"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-[42px] items-center justify-center border border-[#E5E7EB] border-t-0 bg-[#F4F4F6] px-5 font-mono text-[11.5px] uppercase tracking-wider text-[#0B1015] transition-colors hover:bg-[#E9EAEE] sm:border-l-0 sm:border-t"
+                  >
+                    View on GitHub ↗
+                  </a>
+                </div>
+              </Reveal>
+            </div>
+          </section>
+
+          {/* Minimal Footer */}
+          <footer className="bg-white py-7 text-[12px] text-[#6B7280]">
+            <div className="mx-auto flex max-w-[980px] flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-14">
+              <span>Anvil · MIT licensed · Self-hosted</span>
+              <div className="flex flex-wrap items-center gap-5">
+                <Link href="/login" className="hover:text-[#0B1015]">
+                  Sign in
+                </Link>
+                <Link href="/signup" className="hover:text-[#0B1015]">
+                  Get started
+                </Link>
+                <Link href="/home" prefetch={false} className="hover:text-[#0B1015]">
+                  Dashboard
+                </Link>
+                <a
+                  href="https://github.com/nishanroy561/Anvil"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-[#0B1015]"
+                >
+                  GitHub
+                </a>
+                <a
+                  href="https://github.com/nishanroy561/Anvil/blob/main/CONTRIBUTING.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-[#0B1015]"
+                >
+                  Contributing
+                </a>
+              </div>
+            </div>
+          </footer>
+        </main>
       </div>
-    </main>
+    </div>
   );
 }

@@ -63,12 +63,34 @@ dataset_items = Table(
     Column("source_trace_id", Uuid),
 )
 
+dataset_snapshots = Table(
+    "dataset_snapshots",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("dataset_id", Uuid, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("created_at", DateTime(timezone=True)),
+)
+
+dataset_snapshot_items = Table(
+    "dataset_snapshot_items",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("snapshot_id", Uuid, nullable=False),
+    Column("source_item_id", Uuid, nullable=False),
+    Column("input", JSONB),
+    Column("expected_output", JSONB),
+    Column("metadata", JSONB),
+    Column("source_trace_id", Uuid),
+)
+
 eval_runs = Table(
     "eval_runs",
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("project_id", Uuid, nullable=False),
     Column("dataset_id", Uuid, nullable=False),
+    Column("snapshot_id", Uuid),
     Column("name", String(256), nullable=False),
     Column("status", String(16), nullable=False),
     Column("target_config", JSONB),
@@ -81,6 +103,25 @@ eval_runs = Table(
     Column("completed_at", DateTime(timezone=True)),
     # Also serves as eval runner heartbeat.
     Column("updated_at", DateTime(timezone=True), server_default=func.now()),
+    Column("created_at", DateTime(timezone=True)),
+)
+
+eval_schedules = Table(
+    "eval_schedules",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("project_id", Uuid, nullable=False),
+    Column("dataset_id", Uuid, nullable=False),
+    Column("name", String(200), nullable=False),
+    Column("target_config", JSONB),
+    Column("grader_config", JSONB),
+    # Exactly one of these two is set (CHECK constraint).
+    Column("schedule_cron", String(64)),
+    Column("interval_hours", Integer),
+    Column("enabled", Boolean, nullable=False),
+    Column("next_run_at", DateTime(timezone=True)),
+    Column("last_run_id", Uuid),
+    Column("last_error", String(64)),
     Column("created_at", DateTime(timezone=True)),
 )
 
@@ -181,6 +222,20 @@ alert_events = Table(
     Column("notified", Boolean, nullable=False),
 )
 
+alert_deliveries = Table(
+    "alert_deliveries",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("event_id", Uuid, nullable=False),
+    Column("channel", String(64), nullable=False),
+    Column("kind", String(16), nullable=False),
+    Column("attempt", Integer, nullable=False),
+    Column("ok", Boolean, nullable=False),
+    Column("status_code", Integer),
+    Column("error", String(256)),
+    Column("attempted_at", DateTime(timezone=True), nullable=False),
+)
+
 projects = Table(
     "projects",
     metadata,
@@ -189,6 +244,7 @@ projects = Table(
     Column("name", String(256), nullable=False),
     Column("slug", String(256)),
     Column("alert_webhook_url", Text),
+    Column("retention_days", Integer),
     Column("created_at", DateTime(timezone=True)),
 )
 

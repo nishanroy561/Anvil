@@ -7,7 +7,7 @@ with jittered backoff, and optionally traces calls via `dogfood.trace_judge`.
 import asyncio
 import logging
 import random
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -17,7 +17,7 @@ from . import GradeContext, GradeResult
 
 log = logging.getLogger(__name__)
 
-__all__ = ["NO_KEY_ERROR", "Verdict", "BUILTINS"]
+__all__ = ["NO_KEY_ERROR", "Verdict", "PairwiseVerdict", "judge_pairwise", "BUILTINS"]
 
 MAX_ATTEMPTS = 4
 BASE_BACKOFF_S = 1.0
@@ -29,6 +29,13 @@ class Verdict(BaseModel):
 
     score: float = Field(ge=0.0, le=1.0, description="0 is worst, 1 is best.")
     reasoning: str = Field(description="One or two sentences justifying the score.")
+
+
+class PairwiseVerdict(BaseModel):
+    """The judge's structured reply when it compares two answers."""
+
+    winner: Literal["A", "B", "tie"] = Field(description="The better answer, or tie.")
+    reasoning: str = Field(description="One or two sentences justifying the choice.")
 
 
 def _text(value: Any) -> str:
@@ -50,17 +57,17 @@ def _is_retryable(exc: Exception) -> bool:
     return any(s in text for s in ("rate limit", "overloaded", "timeout", "too many requests"))
 
 
-def _build_model(config: dict, model_factory: Any):
+def _build_model(config: dict, model_factory: Any, schema: type[BaseModel] = Verdict):
     """Return a structured-output model handle, or raise RuntimeError if no key.
 
-    `include_raw=True` preserves response token usage alongside the parsed Verdict.
+    `include_raw=True` preserves response token usage alongside the parsed reply.
     """
     model_name = config.get("model")
 
     if model_factory is not None:
         return model_factory(model_name)
 
-    return build_chat_model(model_name).with_structured_output(Verdict, include_raw=True)
+    return build_chat_model(model_name).with_structured_output(schema, include_raw=True)
 
 
 def _unpack(reply: Any) -> tuple[Any, int | None, int | None]:
@@ -76,27 +83,32 @@ def _unpack(reply: Any) -> tuple[Any, int | None, int | None]:
     return reply, None, None
 
 
-async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) -> GradeResult:
+def _model_name(config: dict) -> str | None:
+    return config.get("model") or (default_provider() or (None, None))[1]
+
+
+async def _invoke(model: Any, prompt: str) -> Any:
+    """Call the model, retrying retryable provider errors with jittered backoff."""
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            return await model.ainvoke(prompt)
+        except Exception as exc:
+            if not _is_retryable(exc) or attempt == MAX_ATTEMPTS - 1:
+                raise
+            delay = min(BASE_BACKOFF_S * (2**attempt), MAX_BACKOFF_S)
+            await asyncio.sleep(delay * (0.5 + random.random() / 2))
+    raise RuntimeError("judge failed")  # pragma: no cover - loop always returns or raises
+
+
+async def _single_judge(
+    grader: str, prompt: str, config: dict, context: GradeContext
+) -> GradeResult:
     """Run one judged call with retry; raises RuntimeError on unrecoverable failure."""
     model = _build_model(config, context.model_factory)
-    model_name = config.get("model") or (default_provider() or (None, None))[1]
+    model_name = _model_name(config)
 
     with trace_judge(grader, model_name, prompt) as recorder:
-        last_exc: Exception | None = None
-        for attempt in range(MAX_ATTEMPTS):
-            try:
-                verdict = await model.ainvoke(prompt)
-                break
-            except Exception as exc:
-                last_exc = exc
-                if not _is_retryable(exc) or attempt == MAX_ATTEMPTS - 1:
-                    raise
-                delay = min(BASE_BACKOFF_S * (2**attempt), MAX_BACKOFF_S)
-                await asyncio.sleep(delay * (0.5 + random.random() / 2))
-        else:  # pragma: no cover - loop always breaks or raises
-            raise last_exc or RuntimeError("judge failed")
-
-        verdict, tokens_in, tokens_out = _unpack(verdict)
+        verdict, tokens_in, tokens_out = _unpack(await _invoke(model, prompt))
 
         # Structured output may be Verdict or dict depending on LangChain/mock.
         if isinstance(verdict, Verdict):
@@ -118,6 +130,185 @@ async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) 
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         model=model_name,
+    )
+
+
+def _parse_samples(config: dict) -> int:
+    raw = config.get("samples", 1)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise ValueError(f"samples must be a positive integer, got {raw!r}")
+    return raw
+
+
+def _sum_tokens(results: list[GradeResult], attr: str) -> int | None:
+    values = [getattr(r, attr) for r in results if getattr(r, attr) is not None]
+    return sum(values) if values else None
+
+
+async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) -> GradeResult:
+    """Run 1 or more judge calls and aggregate by majority vote when samples > 1."""
+    samples = _parse_samples(config)
+    if samples == 1:
+        return await _single_judge(grader, prompt, config, context)
+
+    outcomes = await asyncio.gather(
+        *(_single_judge(grader, prompt, config, context) for _ in range(samples)),
+        return_exceptions=True,
+    )
+
+    threshold = float(config.get("threshold", 0.7))
+    valid: list[GradeResult] = []
+    vote_details: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for idx, outcome in enumerate(outcomes, start=1):
+        if isinstance(outcome, BaseException):
+            err_msg = f"{type(outcome).__name__}: {outcome}"[:300]
+            errors.append(err_msg)
+            vote_details.append({"vote": idx, "error": err_msg})
+        else:
+            vote_passed = bool(outcome.detail.get("passed", outcome.score >= threshold))
+            valid.append(outcome)
+            vote_details.append(
+                {
+                    "vote": idx,
+                    "score": outcome.score,
+                    "passed": vote_passed,
+                    "reasoning": outcome.reasoning,
+                }
+            )
+
+    if not valid:
+        raise RuntimeError(f"all {samples} judge votes failed: {errors[0]}")
+    if len(errors) > len(valid):
+        raise RuntimeError(
+            f"majority of judge votes failed ({len(errors)}/{samples}): {errors[0]}"
+        )
+
+    pass_votes = sum(1 for r in valid if r.detail.get("passed", r.score >= threshold))
+    fail_votes = len(valid) - pass_votes
+    is_tie = pass_votes == fail_votes
+    passed = pass_votes > fail_votes
+
+    if is_tie:
+        score = sum(r.score for r in valid) / len(valid)
+        rep_reasoning = valid[0].reasoning or ""
+    else:
+        winning = [
+            r for r in valid if bool(r.detail.get("passed", r.score >= threshold)) == passed
+        ]
+        score = sum(r.score for r in winning) / len(winning)
+        rep_reasoning = winning[0].reasoning or ""
+
+    return GradeResult(
+        score=score,
+        detail={
+            "threshold": threshold,
+            "passed": passed,
+            "samples": samples,
+            "valid_votes": len(valid),
+            "errored_votes": len(errors),
+            "pass_votes": pass_votes,
+            "fail_votes": fail_votes,
+            "tie": is_tie,
+            "votes": vote_details,
+        },
+        reasoning=f"Majority vote ({pass_votes}/{len(valid)} passed): {rep_reasoning}",
+        tokens_in=_sum_tokens(valid, "tokens_in"),
+        tokens_out=_sum_tokens(valid, "tokens_out"),
+        model=valid[0].model,
+    )
+
+
+_SCORE_OF_A = {"A": 1.0, "B": 0.0, "tie": 0.5}
+_SWAPPED = {"A": "B", "B": "A", "tie": "tie"}
+
+
+async def _compare_once(
+    prompt_input: Any,
+    first: Any,
+    second: Any,
+    rubric: str,
+    config: dict,
+    context: GradeContext,
+    *,
+    swapped: bool,
+) -> GradeResult:
+    """Compare two answers in the given order, and report the winner in the caller's terms."""
+    prompt = (
+        "You are comparing two AI answers to the same input against a rubric.\n\n"
+        f"Rubric:\n{rubric}\n\n"
+        f"Input:\n{_text(prompt_input)}\n\n"
+        f"Answer A:\n{_text(first)}\n\n"
+        f"Answer B:\n{_text(second)}\n\n"
+        "Choose the answer that satisfies the rubric better: A, B, or tie if "
+        "neither is better. The order of the answers is arbitrary and must not "
+        "affect your choice."
+    )
+    model = _build_model(config, context.model_factory, PairwiseVerdict)
+    model_name = _model_name(config)
+    with trace_judge("pairwise", model_name, prompt) as recorder:
+        reply, tokens_in, tokens_out = _unpack(await _invoke(model, prompt))
+        verdict = PairwiseVerdict.model_validate(reply)
+        winner = _SWAPPED[verdict.winner] if swapped else verdict.winner
+        recorder.record(_SCORE_OF_A[winner], verdict.reasoning, tokens_in, tokens_out)
+    return GradeResult(
+        score=_SCORE_OF_A[winner],
+        detail={"order": "BA" if swapped else "AB", "winner": winner},
+        reasoning=verdict.reasoning,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        model=model_name,
+    )
+
+
+async def judge_pairwise(
+    prompt_input: Any,
+    output_a: Any,
+    output_b: Any,
+    rubric: str,
+    config: dict,
+    context: GradeContext,
+) -> GradeResult:
+    """Compare two outputs in both orders, so that position bias cannot pick a winner.
+
+    The score is 1.0 when A wins both times, 0.0 when B does, and 0.5 otherwise.
+    `position_inconsistent` is set when the judge chose the same position twice, which
+    means a different output each time. If either call fails, the comparison raises.
+    """
+    rubric = (rubric or "").strip()
+    if not rubric:
+        raise ValueError("pairwise judge requires a rubric")
+
+    outcomes = await asyncio.gather(
+        _compare_once(prompt_input, output_a, output_b, rubric, config, context, swapped=False),
+        _compare_once(prompt_input, output_b, output_a, rubric, config, context, swapped=True),
+        return_exceptions=True,
+    )
+    results: list[GradeResult] = []
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            raise outcome
+        results.append(outcome)
+
+    winners = [r.detail["winner"] for r in results]
+    winner = winners[0] if winners[0] == winners[1] else "tie"
+    inconsistent = set(winners) == {"A", "B"}
+    return GradeResult(
+        score=_SCORE_OF_A[winner],
+        detail={
+            "winner": winner,
+            "position_inconsistent": inconsistent,
+            "verdicts": [{**r.detail, "reasoning": r.reasoning} for r in results],
+        },
+        reasoning=(
+            "The judge changed its choice when the order was swapped."
+            if inconsistent
+            else results[winners.index(winner)].reasoning
+        ),
+        tokens_in=_sum_tokens(results, "tokens_in"),
+        tokens_out=_sum_tokens(results, "tokens_out"),
+        model=results[0].model,
     )
 
 

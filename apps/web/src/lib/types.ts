@@ -1,5 +1,14 @@
 export type TraceStatus = "ok" | "error" | "in_progress" | "abandoned";
-export type SpanType = "llm" | "retrieval" | "tool" | "embedding" | "chain" | "custom";
+export type SpanType =
+  | "llm"
+  | "retrieval"
+  | "tool"
+  | "embedding"
+  | "chain"
+  | "custom"
+  | "agent"
+  | "handoff"
+  | "guardrail";
 
 export interface UserOut {
   id: string;
@@ -14,10 +23,14 @@ export interface Project {
   created_at: string;
 }
 
+export type ApiKeyScope = "ingest" | "read" | "full";
+
 export interface ApiKey {
   id: string;
   key_prefix: string;
   name: string;
+  scope: ApiKeyScope;
+  expires_at: string | null;
   created_at: string;
   revoked_at: string | null;
 }
@@ -84,6 +97,27 @@ export interface TraceDetail extends TraceSummary {
   feedback_events: FeedbackEvent[];
 }
 
+interface SessionTurn extends TraceSummary {
+  input: unknown;
+  output: unknown;
+}
+
+export interface SessionReplay {
+  project_id: string;
+  session_id: string;
+  turn_count: number;
+  total_cost_usd: number;
+  total_latency_ms: number;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  error_count: number;
+  feedback_negative: number;
+  feedback_positive: number;
+  started_at: string | null;
+  ended_at: string | null;
+  turns: SessionTurn[];
+}
+
 export interface FailureInboxItem {
   trace: TraceSummary;
   feedback: FeedbackEvent[];
@@ -93,6 +127,14 @@ export interface FailureInboxItem {
 export interface FailureInboxPage {
   items: FailureInboxItem[];
   total: number;
+}
+
+export interface FeedbackTrendDay {
+  date: string;
+  positive: number;
+  negative: number;
+  total: number;
+  approval_rate: number | null;
 }
 
 interface UsageMonth {
@@ -107,6 +149,20 @@ export interface UsageSummary {
   months: UsageMonth[];
   retention_days: number | null;
   current_month: UsageMonth | null;
+}
+
+interface ModelUsage {
+  model: string | null;
+  trace_count: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+}
+
+export interface ModelUsageBreakdown {
+  models: ModelUsage[];
+  since: string;
+  until: string | null;
 }
 
 interface TimeBucket {
@@ -152,6 +208,38 @@ export interface DatasetItem {
   source_trace_id: string | null;
 }
 
+export interface DatasetImportResult {
+  imported: number;
+  duplicates: number;
+  errors: Array<{ row: number; message: string }>;
+}
+
+export interface PromptContent {
+  system_template: string | null;
+  user_template: string;
+  config: { model: string | null; temperature: number | null; max_tokens: number | null };
+}
+
+export interface Prompt {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string | null;
+  latest_version: number;
+  created_at: string;
+  archived_at: string | null;
+}
+
+export interface PromptVersionSummary {
+  id: string;
+  template_id: string;
+  version: number;
+  config: PromptContent["config"];
+  created_at: string;
+}
+
+export type PromptVersion = PromptVersionSummary & PromptContent;
+
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 interface GraderSummary {
@@ -175,9 +263,19 @@ export interface EvalRun {
   id: string;
   project_id: string;
   dataset_id: string;
+  prompt_version_id: string | null;
+  prompt_version: { id: string; template_id: string; name: string; version: number } | null;
   name: string;
   status: EvalRunStatus;
-  target_config: { mode: string; model?: string | null; prompt?: string | null } | null;
+  target_config: {
+    mode: string;
+    model?: string | null;
+    prompt?: string | null;
+    /** Only on runs made from a saved prompt version. */
+    system?: string | null;
+    temperature?: number | null;
+    max_tokens?: number | null;
+  } | null;
   grader_config: { graders: { name: string; config: Record<string, unknown> }[] } | null;
   progress: number;
   total: number;
@@ -325,6 +423,17 @@ export interface AlertRule {
   window_minutes: number;
   enabled: boolean;
   created_at: string;
+}
+
+export interface AlertDelivery {
+  id: string;
+  channel: string;
+  kind: "fired" | "resolved";
+  attempt: number;
+  ok: boolean;
+  status_code: number | null;
+  error: string | null;
+  attempted_at: string;
 }
 
 export interface AlertEvent {

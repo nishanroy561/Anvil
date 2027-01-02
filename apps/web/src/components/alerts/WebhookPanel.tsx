@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getAlertWebhook, setAlertWebhook } from "@/lib/api";
+import {
+  type ChannelTestResult,
+  getAlertWebhook,
+  setAlertWebhook,
+  testAlertChannel,
+} from "@/lib/api";
 import { Spinner } from "@/components/ui";
 
 export function WebhookPanel({ projectId }: { projectId: string }) {
@@ -9,6 +14,21 @@ export function WebhookPanel({ projectId }: { projectId: string }) {
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState<ChannelTestResult | null>(null);
+
+  async function sendTest() {
+    setTesting(true);
+    setError(null);
+    setResult(null);
+    try {
+      setResult(await testAlertChannel(projectId, "webhook"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't test the webhook.");
+    } finally {
+      setTesting(false);
+    }
+  }
 
   useEffect(() => {
     getAlertWebhook(projectId)
@@ -34,6 +54,7 @@ export function WebhookPanel({ projectId }: { projectId: string }) {
           try {
             const next = await setAlertWebhook(projectId, url.trim() || null);
             setSaved(next.alert_webhook_url);
+            setResult(null);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Couldn't save the webhook.");
           } finally {
@@ -45,7 +66,10 @@ export function WebhookPanel({ projectId }: { projectId: string }) {
         <input
           type="url"
           value={url}
-          onChange={(e) => setUrl(e.target.value)}
+          onChange={(e) => {
+            setUrl(e.target.value);
+            setResult(null);
+          }}
           placeholder="https://hooks.example.com/anvil"
           aria-label="Alert webhook URL"
           className="min-w-[280px] flex-1 rounded-md border border-line bg-iron-950 px-2 py-1.5 font-mono text-2xs text-ink placeholder:text-ink-faint focus:border-ember focus:outline-none"
@@ -53,11 +77,40 @@ export function WebhookPanel({ projectId }: { projectId: string }) {
         <button type="submit" disabled={busy} className="btn-ghost">
           {busy ? <Spinner /> : "Save"}
         </button>
+        {saved && (
+          <button
+            type="button"
+            onClick={sendTest}
+            // The test goes to the saved URL, so an unsaved edit would mislead.
+            disabled={testing || busy || url.trim() !== saved}
+            aria-label={testing ? "Testing webhook" : "Test webhook"}
+            className="btn-ghost"
+          >
+            {testing ? <Spinner /> : "Test"}
+          </button>
+        )}
         {saved && url.trim() === saved && (
           <span className="font-mono text-2xs text-status-ok">saved</span>
         )}
       </form>
       {error && <p className="mt-1 text-2xs text-status-error">{error}</p>}
+      <div role="status">
+        {result && (
+          <>
+            <p
+              className={`mt-2 text-2xs ${result.delivered ? "text-status-ok" : "text-status-error"}`}
+            >
+              {result.delivered ? `Delivered (HTTP ${result.status_code}).` : result.error}
+            </p>
+            <details className="mt-1 text-2xs text-ink-muted">
+              <summary className="cursor-pointer">Test payload</summary>
+              <pre className="mt-1 overflow-x-auto rounded-md border border-line bg-iron-950 p-2 font-mono">
+                {JSON.stringify(result.payload, null, 2)}
+              </pre>
+            </details>
+          </>
+        )}
+      </div>
     </section>
   );
 }

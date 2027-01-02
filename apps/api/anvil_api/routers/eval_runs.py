@@ -6,24 +6,38 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redis.exceptions import RedisError
-from sqlalchemy import func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
 from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalResult, EvalRun
+from ..models import (
+    Dataset,
+    DatasetItem,
+    DatasetSnapshot,
+    DatasetSnapshotItem,
+    EvalResult,
+    EvalRun,
+    Project,
+    PromptTemplate,
+    PromptVersion,
+    Trace,
+)
 from ..redis_client import get_redis
 from ..schemas.evaluation import (
     EvalResultOut,
     EvalResultPage,
     EvalRunCreate,
     EvalRunOut,
+    GraderConfig,
     GraderInfo,
+    PromptVersionRef,
     RunComparison,
+    TargetConfig,
 )
-from ..services.analysis import compare_runs
+from ..services.analysis import ClusterBy, compare_runs
 from ..services.graders_catalog import (
     announced_judges_available,
     announced_plugins,
@@ -32,6 +46,7 @@ from ..services.graders_catalog import (
     validate_grader_config,
 )
 from ..streams import EVAL_JOBS_STREAM
+from .prompts import owned_prompt
 
 log = logging.getLogger(__name__)
 
@@ -74,22 +89,107 @@ async def owned_run(run_id: uuid.UUID, caller: Caller, session: AsyncSession) ->
     return run
 
 
-@router.post("/eval-runs", response_model=EvalRunOut, status_code=201)
-async def create_eval_run(
-    body: EvalRunCreate,
-    caller: Caller = Depends(current_caller),
-    session: AsyncSession = Depends(get_session),
-):
-    settings = get_settings()
+async def run_outs(runs: list[EvalRun], session: AsyncSession) -> list[EvalRunOut]:
+    """Serializes runs, naming the prompt version of each in one query."""
+    outs = [EvalRunOut.model_validate(run) for run in runs]
+    ids = {out.prompt_version_id for out in outs if out.prompt_version_id is not None}
+    if ids:
+        rows = await session.execute(
+            select(
+                PromptVersion.id,
+                PromptVersion.template_id,
+                PromptVersion.version,
+                PromptTemplate.name,
+            )
+            .join(PromptTemplate, PromptTemplate.id == PromptVersion.template_id)
+            .where(PromptVersion.id.in_(ids))
+        )
+        refs = {row.id: PromptVersionRef.model_validate(row) for row in rows}
+        for out in outs:
+            out.prompt_version = refs.get(out.prompt_version_id)
+    return outs
 
-    dataset = await session.get(Dataset, body.dataset_id)
-    if dataset is None:
+
+async def run_out(run: EvalRun, session: AsyncSession) -> EvalRunOut:
+    return (await run_outs([run], session))[0]
+
+
+async def usable_prompt_version(
+    version_id: uuid.UUID, project: Project, caller: Caller, session: AsyncSession
+) -> PromptVersion:
+    """The version, if a new run in `project` may use it."""
+    version = await session.get(PromptVersion, version_id)
+    if version is None:
         raise NOT_FOUND
-    project = await owned_project(dataset.project_id, caller, session)
+    template = await owned_prompt(version.template_id, caller, session)
+    if template.project_id != project.id:
+        raise HTTPException(
+            400,
+            detail={
+                "code": "prompt_project_mismatch",
+                "message": "The prompt version does not belong to the dataset's project.",
+            },
+        )
+    if template.archived_at is not None:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "prompt_archived",
+                "message": "This prompt is archived, so it can't be used for a new run.",
+            },
+        )
+    return version
 
-    item_count = await session.scalar(
-        select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
+
+def merge_prompt_version(target: TargetConfig, version: PromptVersion) -> TargetConfig:
+    """The saved text and config, with any config value the request sets taking priority."""
+    overrides = target.model_dump(exclude_none=True)
+    return TargetConfig(**{**version.config, "prompt": version.user_template, **overrides})
+
+
+async def require_free_run_slot(project_id: uuid.UUID, session: AsyncSession) -> None:
+    limit = get_settings().max_concurrent_runs
+    active = await session.scalar(
+        select(func.count())
+        .select_from(EvalRun)
+        .where(EvalRun.project_id == project_id, EvalRun.status.in_(ACTIVE_STATUSES))
     ) or 0
+    if active >= limit:
+        raise HTTPException(
+            429,
+            detail={
+                "code": "too_many_runs",
+                "message": (
+                    f"{active} runs are already queued or running (limit "
+                    f"{limit}). Wait for one to finish."
+                ),
+            },
+        )
+
+
+async def enqueue(run_id: uuid.UUID) -> None:
+    try:
+        await get_redis().xadd(EVAL_JOBS_STREAM, {"run_id": str(run_id)})
+    except RedisError:
+        # The row exists and is queued; a runner sweep will pick it up even if
+        # the enqueue was lost, so this is degraded-but-correct, not a failure.
+        log.exception("failed to enqueue eval run %s; leaving it queued for sweep", run_id)
+
+
+async def runnable_item_count(
+    dataset: Dataset, session: AsyncSession, snapshot: DatasetSnapshot | None = None
+) -> int:
+    """Item count of a dataset a run may cover; 400 when it is empty or over the limit."""
+    settings = get_settings()
+    if snapshot is None:
+        item_count_query = select(func.count()).select_from(DatasetItem).where(
+            DatasetItem.dataset_id == dataset.id
+        )
+    else:
+        item_count_query = select(func.count()).select_from(DatasetSnapshotItem).where(
+            DatasetSnapshotItem.snapshot_id == snapshot.id
+        )
+    item_count = await session.scalar(item_count_query) or 0
     if item_count == 0:
         raise HTTPException(
             400,
@@ -106,31 +206,18 @@ async def create_eval_run(
                 ),
             },
         )
+    return item_count
 
-    active = await session.scalar(
-        select(func.count())
-        .select_from(EvalRun)
-        .where(EvalRun.project_id == project.id, EvalRun.status.in_(ACTIVE_STATUSES))
-    ) or 0
-    if active >= settings.max_concurrent_runs:
-        raise HTTPException(
-            429,
-            detail={
-                "code": "too_many_runs",
-                "message": (
-                    f"{active} runs are already queued or running (limit "
-                    f"{settings.max_concurrent_runs}). Wait for one to finish."
-                ),
-            },
-        )
 
-    unknown = [g.name for g in body.graders if g.name not in builtin_names()]
+def validate_run_config(target: TargetConfig, graders: list[GraderConfig]) -> None:
+    """Checks shared by manual runs and schedules, so a bad config fails at save time."""
+    unknown = [g.name for g in graders if g.name not in builtin_names()]
     if unknown:
         # Not an error: the worker may have plugins the API can't see.
         log.info("eval run requests non-builtin graders %s (plugin?)", unknown)
 
     # Validate built-in grader configs upfront so missing keys (e.g. empty contains) don't silently pass.
-    for grader in body.graders:
+    for grader in graders:
         problem = validate_grader_config(grader.name, grader.config)
         if problem:
             raise HTTPException(
@@ -141,7 +228,7 @@ async def create_eval_run(
                 },
             )
 
-    if body.target.mode == "generate" and not body.target.model:
+    if target.mode == "generate" and not target.model:
         raise HTTPException(
             400,
             detail={
@@ -150,12 +237,61 @@ async def create_eval_run(
             },
         )
 
+
+@router.post("/eval-runs", response_model=EvalRunOut, status_code=201)
+async def create_eval_run(
+    body: EvalRunCreate,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    dataset = await session.get(Dataset, body.dataset_id)
+    if dataset is None:
+        raise NOT_FOUND
+    project = await owned_project(dataset.project_id, caller, session)
+
+    snapshot = None
+    if body.snapshot_id is not None:
+        snapshot = await session.get(DatasetSnapshot, body.snapshot_id)
+        if snapshot is None:
+            raise NOT_FOUND
+        snapshot_dataset = await session.get(Dataset, snapshot.dataset_id)
+        if snapshot_dataset is None:
+            raise NOT_FOUND
+        await owned_project(snapshot_dataset.project_id, caller, session)
+        if snapshot.dataset_id != dataset.id:
+            raise HTTPException(
+                400,
+                detail={
+                    "code": "snapshot_dataset_mismatch",
+                    "message": "The snapshot does not belong to the requested dataset.",
+                },
+            )
+
+    target = body.target
+    version = None
+    if body.prompt_version_id is not None:
+        version = await usable_prompt_version(body.prompt_version_id, project, caller, session)
+        target = merge_prompt_version(target, version)
+
+    item_count = await runnable_item_count(dataset, session, snapshot)
+
+    await require_free_run_slot(project.id, session)
+
+    validate_run_config(target, body.graders)
+
+    target_config = target.model_dump()
+    if version is not None:
+        # Not a `TargetConfig` field: that would add it to schedules and unlinked runs too.
+        target_config["system"] = version.system_template
+
     run = EvalRun(
         project_id=project.id,
         dataset_id=dataset.id,
+        snapshot_id=body.snapshot_id,
+        prompt_version_id=body.prompt_version_id,
         name=body.name,
         status="queued",
-        target_config=body.target.model_dump(),
+        target_config=target_config,
         grader_config={"graders": [g.model_dump() for g in body.graders]},
         progress=0,
         total=item_count,
@@ -163,15 +299,9 @@ async def create_eval_run(
     session.add(run)
     await session.commit()
     await session.refresh(run)
+    await enqueue(run.id)
 
-    try:
-        await get_redis().xadd(EVAL_JOBS_STREAM, {"run_id": str(run.id)})
-    except RedisError:
-        # The row exists and is queued; a runner sweep will pick it up even if
-        # the enqueue was lost, so this is degraded-but-correct, not a failure.
-        log.exception("failed to enqueue eval run %s; leaving it queued for sweep", run.id)
-
-    return EvalRunOut.model_validate(run)
+    return await run_out(run, session)
 
 
 @router.get("/projects/{project_id}/eval-runs", response_model=list[EvalRunOut])
@@ -189,17 +319,54 @@ async def list_eval_runs(
     rows = await session.execute(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
-    return [EvalRunOut.model_validate(r) for r in rows.scalars()]
+    return await run_outs(list(rows.scalars()), session)
 
 
-@router.get("/eval-runs/compare", response_model=RunComparison)
+@router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)
+async def delete_eval_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await owned_project(project_id, caller, session)
+    run = await session.scalar(
+        select(EvalRun)
+        .where(EvalRun.id == run_id, EvalRun.project_id == project.id)
+        .with_for_update()
+    )
+    if run is None:
+        raise NOT_FOUND
+    if run.status in ACTIVE_STATUSES:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_active",
+                "message": "Cancel the queued or running eval run before deleting it.",
+            },
+        )
+
+    await session.execute(delete(EvalResult).where(EvalResult.run_id == run.id))
+    await session.delete(run)
+    await session.commit()
+
+
+@router.get("/eval-runs/compare", response_model=RunComparison, response_model_exclude_unset=True)
 async def compare_eval_runs(
     a: uuid.UUID = Query(..., description="Baseline run"),
     b: uuid.UUID = Query(..., description="Run being judged against the baseline"),
+    cluster_by: ClusterBy | None = Query(
+        None, description="Resample source sessions or dataset metadata.cluster_id as blocks."
+    ),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
     """Paired comparison of two runs over the same dataset (ADR-0008).
+
+    Use cluster_by=session_id for source trace sessions or cluster_by=cluster_id
+    for dataset item metadata. Missing keys form single-item groups. The baseline
+    key takes precedence when both snapshots provide a key. Each grader reports
+    its usable group count and requires at least 30 groups for a verdict.
 
     Declared before `/eval-runs/{run_id}` so FastAPI does not match "compare" as a run_id.
     """
@@ -219,16 +386,27 @@ async def compare_eval_runs(
         )
 
     async def _rows(run: EvalRun) -> list[dict]:
-        result = await session.execute(select(EvalResult).where(EvalResult.run_id == run.id))
-        return [
-            {
-                "item_id": r.item_id,
-                "scores": r.scores,
-                "latency_ms": r.latency_ms,
-                "cost_usd": r.cost_usd,
-            }
-            for r in result.scalars()
-        ]
+        stmt = select(
+            EvalResult.item_id, EvalResult.scores, EvalResult.latency_ms, EvalResult.cost_usd
+        ).where(EvalResult.run_id == run.id)
+        if cluster_by:
+            # Snapshot results retain the source item ID, even after the live item is gone.
+            if run.snapshot_id is not None:
+                item = DatasetSnapshotItem
+                match = and_(
+                    item.snapshot_id == run.snapshot_id, item.source_item_id == EvalResult.item_id
+                )
+            else:
+                item = DatasetItem
+                match = and_(item.dataset_id == run.dataset_id, item.id == EvalResult.item_id)
+            stmt = stmt.outerjoin(item, match)
+            if cluster_by == "session_id":
+                stmt = stmt.outerjoin(
+                    Trace, and_(Trace.id == item.source_trace_id, Trace.project_id == run.project_id)
+                ).add_columns(Trace.session_id)
+            else:
+                stmt = stmt.add_columns(item.meta.label("metadata"))
+        return [dict(row) for row in (await session.execute(stmt)).mappings()]
 
     rows_a, rows_b = await _rows(run_a), await _rows(run_b)
 
@@ -247,6 +425,7 @@ async def compare_eval_runs(
         },
         rows_a,
         rows_b,
+        cluster_by=cluster_by,
     )
     return RunComparison(**comparison)
 
@@ -257,7 +436,7 @@ async def get_eval_run(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    return EvalRunOut.model_validate(await owned_run(run_id, caller, session))
+    return await run_out(await owned_run(run_id, caller, session), session)
 
 
 @router.get("/eval-runs/{run_id}/results", response_model=EvalResultPage)
@@ -285,15 +464,10 @@ async def get_eval_results(
     )
 
 
-@router.post("/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
-async def cancel_eval_run(
-    run_id: uuid.UUID,
-    caller: Caller = Depends(current_caller),
-    session: AsyncSession = Depends(get_session),
-):
-    """Cooperative cancellation: the runner checks status between items, so a
-    cancel lands within one item rather than mid-call."""
-    run = await owned_run(run_id, caller, session)
+async def cancel_run(run: EvalRun, session: AsyncSession) -> EvalRunOut:
+    # Re-read under a row lock: without it, a cancel racing the worker's
+    # completion could overwrite a finished run with "cancelled".
+    await session.refresh(run, with_for_update=True)
     if run.status in TERMINAL_STATUSES:
         raise HTTPException(
             409,
@@ -306,4 +480,88 @@ async def cancel_eval_run(
     run.completed_at = datetime.now(UTC)
     await session.commit()
     await session.refresh(run)
-    return EvalRunOut.model_validate(run)
+    return await run_out(run, session)
+
+
+@router.post("/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
+async def cancel_eval_run(
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Cooperative cancellation: the runner checks status between item batches,
+    so calls already in flight finish and their results are kept."""
+    return await cancel_run(await owned_run(run_id, caller, session), session)
+
+
+@router.post("/projects/{project_id}/eval-runs/{run_id}/cancel", response_model=EvalRunOut)
+async def cancel_project_eval_run(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Project-scoped form of `POST /eval-runs/{run_id}/cancel`."""
+    project = await owned_project(project_id, caller, session)
+    run = await session.get(EvalRun, run_id)
+    if run is None or run.project_id != project.id:
+        raise NOT_FOUND
+    return await cancel_run(run, session)
+
+
+@router.post("/projects/{project_id}/eval-runs/{run_id}/retry-errors", response_model=EvalRunOut)
+async def retry_eval_errors(
+    project_id: uuid.UUID,
+    run_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Queues a finished run again for only what failed.
+
+    An item whose target call failed loses its row and is run again. An item with
+    a failed grader keeps its output and loses just that grader's entry. The
+    worker fills in whatever is missing, so successful results are not touched.
+    """
+    project = await owned_project(project_id, caller, session)
+    # Locked so that two retries at once cannot both queue the run.
+    run = await session.get(EvalRun, run_id, with_for_update=True)
+    if run is None or run.project_id != project.id:
+        raise NOT_FOUND
+    if run.status not in ("completed", "failed"):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "run_not_retryable",
+                "message": f"Only a finished run can be retried; this one is {run.status}.",
+            },
+        )
+
+    rows = (
+        await session.execute(select(EvalResult).where(EvalResult.run_id == run.id))
+    ).scalars().all()
+    failed_items = [r for r in rows if r.error is not None]
+    failed_grades = [
+        r
+        for r in rows
+        if r.error is None and any("error" in entry for entry in (r.scores or {}).values())
+    ]
+    if not failed_items and not failed_grades:
+        raise HTTPException(
+            409,
+            detail={"code": "nothing_to_retry", "message": "This run has no errors to retry."},
+        )
+    await require_free_run_slot(project.id, session)
+
+    for row in failed_items:
+        await session.delete(row)
+    for row in failed_grades:
+        row.scores = {name: e for name, e in row.scores.items() if "error" not in e}
+
+    run.status = "queued"
+    run.progress = len(rows) - len(failed_items)
+    run.summary = None
+    run.completed_at = None
+    await session.commit()
+    await session.refresh(run)
+    await enqueue(run.id)
+    return await run_out(run, session)

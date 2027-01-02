@@ -104,7 +104,7 @@ async def test_headers_survive_the_envelope(client, tenant, monkeypatch):
 # ---- unhandled errors --------------------------------------------------------
 
 
-async def test_an_unhandled_error_becomes_a_clean_500():
+async def test_an_unhandled_error_becomes_a_clean_500(caplog):
     """No traceback on the wire, and a code the client can branch on.
 
     Needs its own transport: `ASGITransport` re-raises app exceptions by default,
@@ -134,6 +134,10 @@ async def test_an_unhandled_error_becomes_a_clean_500():
         # unhandled exception is raised straight through the request-id
         # middleware, so the middleware never ran its tail and the header was
         # missing on exactly the responses whose body says to quote it.
+        assert any(
+            getattr(r, "request_id", None) == res.headers[REQUEST_ID_HEADER]
+            for r in caplog.records
+        )
         assert res.headers.get(REQUEST_ID_HEADER), (
             "the 500 body tells the caller to quote a header that isn't there"
         )
@@ -174,10 +178,10 @@ async def test_an_inbound_request_id_is_honoured(client):
     assert res.headers[REQUEST_ID_HEADER] == "trace-me-123"
 
 
-async def test_an_absurd_inbound_request_id_is_truncated(client):
+async def test_an_absurd_inbound_request_id_is_replaced(client):
     """This value reaches log lines, so its length is bounded."""
     res = await client.get("/v1/projects", headers={REQUEST_ID_HEADER: "x" * 500})
-    assert len(res.headers[REQUEST_ID_HEADER]) <= 64
+    uuid.UUID(res.headers[REQUEST_ID_HEADER])
 
 
 async def test_the_request_id_is_not_in_the_body(client):
@@ -244,3 +248,8 @@ async def test_the_backstop_can_be_switched_off(tenant, monkeypatch):
     monkeypatch.setattr(get_settings(), "session_read_limit_pm", 0, raising=False)
     codes = [(await tenant.client.get("/v1/projects")).status_code for _ in range(6)]
     assert set(codes) == {200}
+
+
+async def test_invalid_request_id_is_replaced_with_uuid4(client):
+    res = await client.get("/v1/projects", headers={REQUEST_ID_HEADER: "bad id!"})
+    uuid.UUID(res.headers[REQUEST_ID_HEADER])

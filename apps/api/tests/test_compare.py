@@ -33,6 +33,7 @@ async def seed_run(
     latency_ms: int = 100,
     cost_usd: float = 0.001,
     tautological: bool = False,
+    snapshot_id: str | None = None,
 ) -> str:
     """A completed run with one result per item.
 
@@ -44,15 +45,16 @@ async def seed_run(
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO eval_runs (id, project_id, dataset_id, name, status, "
+                "INSERT INTO eval_runs (id, project_id, dataset_id, snapshot_id, name, status, "
                 "target_config, grader_config, item_ids, progress, total, created_at) "
-                "VALUES (:id, :pid, :did, :name, 'completed', CAST(:target AS jsonb), "
+                "VALUES (:id, :pid, :did, :sid, :name, 'completed', CAST(:target AS jsonb), "
                 "CAST(:graders AS jsonb), CAST(:items AS jsonb), :n, :n, now())"
             ),
             {
                 "id": run_id,
                 "pid": project_id,
                 "did": dataset_id,
+                "sid": snapshot_id,
                 "name": name,
                 "target": json.dumps({"mode": "rescore"}),
                 "graders": json.dumps({"graders": [{"name": grader, "config": {}}]}),
@@ -154,6 +156,64 @@ async def test_compare_pairs_on_the_snapshot_intersection(tenant):
     assert body["run_a"]["total_items"] == 8
     assert body["run_b"]["total_items"] == 12
     assert body["graders"][0]["n"] == 8
+
+
+async def test_compare_can_group_by_source_trace_session(tenant):
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 3)
+    async with engine.begin() as conn:
+        for item_id in items[:2]:
+            trace_id = uuid.uuid4()
+            await conn.execute(
+                text(
+                    "INSERT INTO traces (id, project_id, name, status, session_id, started_at) "
+                    "VALUES (:id, :pid, 'chat', 'ok', 'shared', now())"
+                ),
+                {"id": trace_id, "pid": tenant.project_id},
+            )
+            await conn.execute(
+                text("UPDATE dataset_items SET source_trace_id = :tid WHERE id = :id"),
+                {"tid": trace_id, "id": item_id},
+            )
+    a = await seed_run(tenant.project_id, dataset["id"], items, [0.0] * 3)
+    b = await seed_run(tenant.project_id, dataset["id"], items, [1.0] * 3)
+    url = f"/v1/eval-runs/compare?a={a}&b={b}"
+    assert "cluster_count" not in (await tenant.client.get(url)).json()["graders"][0]
+    assert (await tenant.client.get(url + "&cluster_by=invalid")).status_code == 422
+    grader = (await tenant.client.get(url + "&cluster_by=session_id")).json()["graders"][0]
+    assert grader["n"] == 3
+    assert grader["cluster_count"] == 2  # One shared session and an item without a trace.
+    assert grader["p_value"] is None
+
+
+async def test_snapshot_run_comparison_survives_source_item_deletion(tenant):
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 5)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE dataset_items SET metadata = :meta WHERE dataset_id = :id"),
+            {"meta": json.dumps({"cluster_id": "chapter"}), "id": dataset["id"]},
+        )
+    snapshot_res = await tenant.client.post(f"/v1/datasets/{dataset['id']}/snapshots")
+    assert snapshot_res.status_code == 201, snapshot_res.text
+    snapshot_id = snapshot_res.json()["id"]
+    a = await seed_run(
+        tenant.project_id, dataset["id"], items, [0.0] * 5, snapshot_id=snapshot_id
+    )
+    b = await seed_run(
+        tenant.project_id, dataset["id"], items, [1.0] * 5, snapshot_id=snapshot_id
+    )
+
+    for item_id in items:
+        deleted = await tenant.client.delete(f"/v1/dataset-items/{item_id}")
+        assert deleted.status_code == 204, deleted.text
+
+    res = await tenant.client.get(f"/v1/eval-runs/compare?a={a}&b={b}")
+    assert res.status_code == 200, res.text
+    assert res.json()["compared_items"] == 5
+    assert res.json()["graders"][0]["delta"] == 1.0
+    grouped = await tenant.client.get(f"/v1/eval-runs/compare?a={a}&b={b}&cluster_by=cluster_id")
+    assert grouped.json()["graders"][0]["cluster_count"] == 1
 
 
 async def test_compare_drops_pairs_where_a_grader_errored(tenant):

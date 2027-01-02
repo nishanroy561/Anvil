@@ -15,8 +15,12 @@ Issues = "https://github.com/nishanroy561/Anvil/issues"
 [project.scripts]
 anvil = "anvil_sdk.cli:main"
 
+[project.entry-points.pytest11]
+anvil = "anvil_sdk.testing"
+
 [project.optional-dependencies]
 langchain = ["langchain-core>=0.2"]
+gemini = ["google-genai>=1.0"]
 # The CLI works without PyYAML by reading JSON-in-.yaml; this makes real YAML
 # (comments, block strings for prompts) available for the CI gate.
 cli = ["pyyaml>=6"]

@@ -9,18 +9,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import Caller, current_caller
+from ..auth import Caller, current_caller, current_full_access_caller
 from ..config import get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import AlertEvent, AlertRule
+from ..models import AlertDelivery, AlertEvent, AlertRule
 from ..schemas.monitoring import (
+    AlertDeliveryOut,
     AlertEventOut,
     AlertRuleCreate,
     AlertRuleOut,
     AlertRuleUpdate,
+    ChannelTestResult,
     WebhookUpdate,
 )
+from ..services.alert_test import sample_payload, send_test
 
 router = APIRouter(prefix="/v1", tags=["alerts"])
 
@@ -124,6 +127,33 @@ async def list_alert_events(
     ]
 
 
+@router.get(
+    "/projects/{project_id}/alert-events/{event_id}/deliveries",
+    response_model=list[AlertDeliveryOut],
+)
+async def list_alert_deliveries(
+    project_id: uuid.UUID,
+    event_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Delivery attempts for one alert, oldest first."""
+    project = await owned_project(project_id, caller, session)
+    found = await session.scalar(
+        select(AlertEvent.id)
+        .join(AlertRule, AlertRule.id == AlertEvent.rule_id)
+        .where(AlertEvent.id == event_id, AlertRule.project_id == project.id)
+    )
+    if found is None:
+        raise NOT_FOUND
+    rows = await session.execute(
+        select(AlertDelivery)
+        .where(AlertDelivery.event_id == event_id)
+        .order_by(AlertDelivery.attempted_at, AlertDelivery.attempt)
+    )
+    return [AlertDeliveryOut.model_validate(r) for r in rows.scalars()]
+
+
 @router.get("/projects/{project_id}/alert-events/count")
 async def active_alert_count(
     project_id: uuid.UUID,
@@ -193,8 +223,40 @@ async def set_alert_webhook(
 @router.get("/projects/{project_id}/alert-webhook", response_model=WebhookUpdate)
 async def get_alert_webhook(
     project_id: uuid.UUID,
-    caller: Caller = Depends(current_caller),
+    # The URL can hold a secret (Slack and Discord put a token in it), so `read` keys can't see it.
+    caller: Caller = Depends(current_full_access_caller),
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
     return WebhookUpdate(alert_webhook_url=project.alert_webhook_url)
+
+
+@router.post(
+    "/projects/{project_id}/alert-channels/{channel_id}/test", response_model=ChannelTestResult
+)
+async def test_alert_channel(
+    project_id: uuid.UUID,
+    channel_id: str,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Sends a synthetic alert to a configured channel. A failed delivery is a
+    normal 200 answer with `delivered: false`; errors never include the URL."""
+    project = await owned_project(project_id, caller, session)
+    # The webhook is the only channel a project can configure today.
+    if channel_id != "webhook":
+        raise NOT_FOUND
+    if not project.alert_webhook_url:
+        raise HTTPException(
+            400,
+            detail={"code": "no_webhook", "message": "Save a webhook URL before testing it."},
+        )
+    payload = sample_payload(project.id)
+    status, error = await send_test(
+        project.alert_webhook_url,
+        payload,
+        allow_private=get_settings().allow_private_webhooks,
+    )
+    return ChannelTestResult(
+        delivered=error is None, status_code=status, error=error, payload=payload
+    )

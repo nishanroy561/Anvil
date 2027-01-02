@@ -180,7 +180,7 @@ async def test_a_trace_exactly_on_the_boundary_survives(project_factory):
     on_boundary = await insert_traces(project_id, 1, at=boundary)
     await insert_traces(project_id, 1, at=boundary - timedelta(seconds=1))
 
-    # cutoff(7, now=boundary + 7d) == boundary exactly.
+    # A 7-day window at boundary + 7d has this exact boundary.
     assert await ret.sweep(days=7, now=boundary + timedelta(days=7)) == 1
     assert await scalar(
         "SELECT count(*) FROM traces WHERE id = ANY(:ids)", ids=list(on_boundary)
@@ -210,8 +210,8 @@ async def test_batching_holds_over_more_than_one_batch(project_factory, monkeypa
     calls: list[int] = []
     original = ret.delete_batch
 
-    async def counting(before, limit):
-        deleted = await original(before, limit)
+    async def counting(days, sweep_now, limit):
+        deleted = await original(days, sweep_now, limit)
         calls.append(deleted)
         return deleted
 
@@ -231,9 +231,46 @@ async def test_sweep_is_idempotent(project_factory):
     assert await ret.sweep(days=30) == 0
 
 
+async def test_project_override_precedes_global_retention(project_factory, monkeypatch):
+    overridden = await project_factory(retention_days=7)
+    defaulted = await project_factory("Global Default")
+    old_override = await insert_traces(overridden, 1, days_ago=10)
+    fresh_override = await insert_traces(overridden, 1, days_ago=5)
+    old_default = await insert_traces(defaulted, 1, days_ago=40)
+    fresh_default = await insert_traces(defaulted, 1, days_ago=10)
+    monkeypatch.setattr(ret.get_settings(), "retention_days", 30, raising=False)
+
+    assert await ret.sweep() == 2
+    assert await trace_count() == 2
+    assert await scalar("SELECT count(*) FROM traces WHERE id = ANY(:ids)", ids=old_override) == 0
+    assert await scalar("SELECT count(*) FROM traces WHERE id = ANY(:ids)", ids=old_default) == 0
+    assert await scalar("SELECT count(*) FROM traces WHERE id = ANY(:ids)", ids=fresh_override) == 1
+    assert await scalar("SELECT count(*) FROM traces WHERE id = ANY(:ids)", ids=fresh_default) == 1
+
+
+async def test_project_without_override_uses_global_default(project_factory, monkeypatch):
+    project_id = await project_factory(retention_days=None)
+    await insert_traces(project_id, 1, days_ago=10)
+    await insert_traces(project_id, 1, days_ago=5)
+    monkeypatch.setattr(ret.get_settings(), "retention_days", 7, raising=False)
+
+    assert await ret.sweep() == 1
+    assert await trace_count() == 1
+
+
+async def test_project_override_still_applies_without_global_default(project_factory, monkeypatch):
+    overridden = await project_factory(retention_days=7)
+    defaulted = await project_factory("No Override")
+    await insert_traces(overridden, 1, days_ago=10)
+    await insert_traces(defaulted, 1, days_ago=400)
+    monkeypatch.setattr(ret.get_settings(), "retention_days", None, raising=False)
+
+    assert await ret.sweep() == 1
+    assert await trace_count() == 1
+
+
 async def test_sweep_spans_every_org(project_factory):
-    """A single global window (ADR-0019 left no per-org plans), so the sweep is
-    not org-scoped. Pinned because the pre-ADR-0019 spec said otherwise."""
+    """The worker sweeps eligible projects across organizations, not by org."""
     a = await project_factory("Org A")
     b = await project_factory("Org B")
     await insert_traces(a, 2, days_ago=60)

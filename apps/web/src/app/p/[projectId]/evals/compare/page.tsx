@@ -8,6 +8,7 @@ import { formatCost, formatDuration } from "@/lib/format";
 import type { EvalRun, RunComparison } from "@/lib/types";
 import { GraderTable, verdictSentence } from "@/components/evals/CompareTable";
 import { ItemDiff, buildDiff, type DiffRow } from "@/components/evals/ItemDiff";
+import { TargetConfigComparison } from "@/components/evals/TargetConfigComparison";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 function CompareView({ projectId }: { projectId: string }) {
@@ -117,6 +118,13 @@ function CompareView({ projectId }: { projectId: string }) {
           )}
         </div>
       </div>
+
+      <TargetConfigComparison
+        a={runs.a}
+        b={runs.b}
+        nameA={nameA}
+        nameB={nameB}
+      />
 
       <section className="border-b border-line">
         <h2 className="px-4 pt-3 font-mono text-2xs uppercase tracking-wider text-ink-faint">

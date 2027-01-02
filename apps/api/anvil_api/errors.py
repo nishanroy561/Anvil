@@ -5,7 +5,9 @@ auth failures stay byte-identical.
 """
 
 import logging
+import re
 import uuid
+from contextvars import ContextVar
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -16,6 +18,18 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 log = logging.getLogger(__name__)
 
 REQUEST_ID_HEADER = "X-Request-ID"
+_REQUEST_ID: ContextVar[str] = ContextVar("request_id", default="-")
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def install_request_id_log_factory():
+    factory = logging.getLogRecordFactory()
+    def record_factory(*args, **kwargs):
+        record = factory(*args, **kwargs)
+        record.request_id = _REQUEST_ID.get()
+        return record
+    logging.setLogRecordFactory(record_factory)
+
 
 # Codes for the statuses FastAPI and Starlette raise on their own, where no
 # router chose one. A bare status number is not something a client can branch on.
@@ -72,9 +86,13 @@ def install(app: FastAPI) -> None:
     async def attach_request_id(request: Request, call_next):
         """Honour an inbound id so a trace through a proxy keeps one identifier,
         but bound its length — this value ends up in log lines."""
-        incoming = (request.headers.get(REQUEST_ID_HEADER) or "").strip()[:64]
-        request.state.request_id = incoming or uuid.uuid4().hex[:16]
-        response = await call_next(request)
+        incoming = (request.headers.get(REQUEST_ID_HEADER) or "").strip()
+        request.state.request_id = incoming if _SAFE_REQUEST_ID.match(incoming) else str(uuid.uuid4())
+        token = _REQUEST_ID.set(request.state.request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            _REQUEST_ID.reset(token)
         response.headers[REQUEST_ID_HEADER] = request.state.request_id
         return response
 
@@ -113,10 +131,14 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):
-        log.exception(
-            "unhandled error on %s %s (request_id=%s)",
-            request.method, request.url.path, request_id(request),
-        )
+        token = _REQUEST_ID.set(request_id(request))
+        try:
+            log.exception(
+                "unhandled error on %s %s (request_id=%s)",
+                request.method, request.url.path, request_id(request),
+            )
+        finally:
+            _REQUEST_ID.reset(token)
         return _error_response(
             request,
             500,

@@ -6,17 +6,20 @@ Exit codes:
     2  run did not finish (failed, cancelled, or timed out)
     3  invocation/config/credential/API error (`EXIT_USAGE`)
 
-Auth uses `ANVIL_API_KEY` (project-scoped key, ADR-0021).
+Eval uses `ANVIL_API_KEY` (ADR-0021). Trace reads require an Anvil session.
 """
 
 from __future__ import annotations
 
 import argparse
+import html
 import json
+import math
 import os
 import sys
 import time
 from typing import Any
+from urllib.parse import quote
 
 DEFAULT_BASE_URL = "http://localhost:8000"
 POLL_INTERVAL_S = 3.0
@@ -113,12 +116,20 @@ def parse_thresholds(pairs: list[str]) -> dict[str, float]:
 
 
 class Api:
-    def __init__(self, base_url: str, api_key: str, timeout: float = 30.0):
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str | None,
+        timeout: float = 30.0,
+        *,
+        session: str | None = None,
+    ):
         import httpx
 
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+            cookies={"anvil_session": session} if session else {},
             timeout=timeout,
         )
 
@@ -139,6 +150,9 @@ class Api:
             )
         return res.json()
 
+    def list_traces(self, project: str, params: dict) -> dict:
+        return self._check(self._client.get(f"/v1/projects/{project}/traces", params=params))
+
     def create_run(self, body: dict) -> dict:
         return self._check(self._client.post("/v1/eval-runs", json=body))
 
@@ -148,26 +162,86 @@ class Api:
     def compare(self, a: str, b: str) -> dict:
         return self._check(self._client.get("/v1/eval-runs/compare", params={"a": a, "b": b}))
 
+    def list_datasets(self, project_id: str) -> list[dict]:
+        return self._check(self._client.get(f"/v1/projects/{project_id}/datasets"))
+
+    def list_eval_runs(
+        self,
+        project_id: str,
+        *,
+        dataset_id: str | None = None,
+        limit: int | None = None,
+    ) -> list[dict]:
+        params: dict[str, Any] = {}
+        if dataset_id is not None:
+            params["dataset_id"] = dataset_id
+        if limit is not None:
+            params["limit"] = limit
+        return self._check(
+            self._client.get(f"/v1/projects/{project_id}/eval-runs", params=params or None)
+        )
+
     def close(self) -> None:
         self._client.close()
 
 
-def wait_for(api: Api, run_id: str, timeout_s: float, out) -> dict:
+def wait_for(api: Api, run_id: str, timeout_s: float, out, *, quiet: bool = False) -> dict:
     deadline = time.time() + timeout_s
     last = -1
     while time.time() < deadline:
         run = api.get_run(run_id)
         if run["progress"] != last:
             last = run["progress"]
-            print(f"  {run['status']}: {run['progress']}/{run['total']}", file=out, flush=True)
+            if not quiet:
+                print(
+                    f"  {run['status']}: {run['progress']}/{run['total']}",
+                    file=out,
+                    flush=True,
+                )
         if run["status"] in TERMINAL:
             return run
         time.sleep(POLL_INTERVAL_S)
     raise TimeoutError(f"run {run_id} did not finish within {timeout_s:.0f}s")
 
 
+def _emit_json(data: Any, out, *, compact: bool = False, flush: bool = False) -> None:
+    indent = None if compact else 2
+    print(json.dumps(data, indent=indent), file=out, flush=flush)
+
+
 def _fmt(value: float | None, digits: int = 3) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
+
+
+def _fmt_ts(value: str | None) -> str:
+    if not value:
+        return "-"
+    return value[:19].replace("T", " ")
+
+
+def _print_table(headers: list[str], rows: list[list[str]], out) -> None:
+    """Render an ASCII table with column widths fitted to headers and rows."""
+    widths = [max(len(h), *(len(r[i]) for r in rows)) for i, h in enumerate(headers)]
+    print("  ".join(h.ljust(widths[i]) for i, h in enumerate(headers)), file=out)
+    print("  ".join("-" * w for w in widths), file=out)
+    for row in rows:
+        print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)), file=out)
+
+
+def _resolve_api_config(args: argparse.Namespace) -> tuple[str, str]:
+    api_key = args.api_key or os.getenv("ANVIL_API_KEY")
+    if not api_key:
+        raise CliError("no API key: set ANVIL_API_KEY or pass --api-key")
+    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    return base_url, api_key
+
+
+def _health_status(value: Any) -> str:
+    if value is True:
+        return "healthy"
+    if value is False:
+        return "unhealthy"
+    return "unknown"
 
 
 def print_results(run: dict, out) -> None:
@@ -213,12 +287,14 @@ def check_thresholds(run: dict, thresholds: dict[str, float], out) -> list[str]:
     return failures
 
 
-def check_regressions(comparison: dict, out) -> list[str]:
+def check_regressions(comparison: dict, out, *, quiet: bool = False) -> list[str]:
     """Fail only on a significant regression; inconclusive verdicts do not block."""
     failures = []
-    print(f"\n  compared on {comparison['compared_items']} items"
-          + (" (partial - the dataset changed between runs)" if comparison.get("partial") else ""),
-          file=out)
+    if not quiet:
+        partial_note = (
+            " (partial - the dataset changed between runs)" if comparison.get("partial") else ""
+        )
+        print(f"\n  compared on {comparison['compared_items']} items{partial_note}", file=out)
     for g in comparison.get("graders", []):
         verdict = g["verdict"]
         ci = g.get("ci")
@@ -228,20 +304,107 @@ def check_regressions(comparison: dict, out) -> list[str]:
                 f"{g['grader']} regressed {detail}"
                 + (f" (95% CI {ci[0]:.3f}..{ci[1]:.3f})" if ci else "")
             )
-            print(f"  {g['grader']}: REGRESSED {detail}", file=out)
+            if not quiet:
+                print(f"  {g['grader']}: REGRESSED {detail}", file=out)
         elif verdict == "improved":
-            print(f"  {g['grader']}: improved {detail}", file=out)
+            if not quiet:
+                print(f"  {g['grader']}: improved {detail}", file=out)
         else:
             reason = g.get("reason") or "inconclusive"
-            print(f"  {g['grader']}: inconclusive ({reason}) {detail}", file=out)
+            if not quiet:
+                print(f"  {g['grader']}: inconclusive ({reason}) {detail}", file=out)
     return failures
 
 
+def _eval_run_payload(
+    run: dict,
+    *,
+    wait: bool,
+    passed: bool | None,
+    exit_code: int,
+    failures: list[str] | None = None,
+    comparison: dict | None = None,
+) -> dict[str, Any]:
+    return {
+        "run": run,
+        "passed": passed,
+        "exit_code": exit_code,
+        "wait": wait,
+        "failures": failures or [],
+        "comparison": comparison,
+    }
+
+
+def _markdown_cell(value: Any) -> str:
+    """Keep grader names and failure messages inside Markdown cells."""
+    text = html.escape(" ".join(str(value).splitlines()))
+    return "".join("\\" + char if char in "\\|[]_*~`" else char for char in text)
+
+
+def print_markdown_results(
+    run: dict,
+    out,
+    *,
+    base_url: str,
+    web_url: str | None,
+    thresholds: dict[str, float],
+    passed: bool | None,
+    exit_code: int,
+    failures: list[str] | None = None,
+    comparison: dict | None = None,
+) -> None:
+    """Print a single GitHub-flavored summary without polling output."""
+    summary = run.get("summary") or {}
+    graders = summary.get("graders") or {}
+    run_id = quote(str(run["id"]), safe="")
+    if web_url and run.get("project_id"):
+        project_id = quote(str(run["project_id"]), safe="")
+        url = f"{web_url.rstrip('/')}/p/{project_id}/evals/{run_id}"
+        label = "View run"
+    else:
+        url = f"{base_url.rstrip('/')}/v1/eval-runs/{run_id}"
+        label = "Run API details"
+    link = f"[{label}]({quote(url, safe=':/%?=&#+@')})"
+    if passed is None:
+        verdict = "NOT GATED"
+    elif exit_code == EXIT_RUN_INCOMPLETE:
+        verdict = "INCOMPLETE"
+    else:
+        verdict = "PASSED" if passed else "FAILED"
+    latency = _fmt(summary.get("p95_latency_ms"), 2)
+    cost = _fmt(summary.get("total_cost_usd"), 6)
+    regressions = {
+        g["grader"]: g["verdict"] for g in (comparison or {}).get("graders", [])
+    }
+    print(f"## Anvil evaluation - {verdict}\n", file=out)
+    print("| Grader | Mean score | Gate | Run p95 (ms) | Run cost (USD) | Run |", file=out)
+    print("| --- | ---: | --- | ---: | ---: | --- |", file=out)
+    for name, grader in sorted(graders.items()):
+        status = "NOT GATED"
+        if passed is not None and exit_code != EXIT_RUN_INCOMPLETE:
+            if regressions.get(name) == "regressed" or (
+                name in thresholds and check_thresholds(run, {name: thresholds[name]}, out)
+            ):
+                status = "FAIL"
+            elif name in thresholds or regressions.get(name) == "improved":
+                status = "PASS"
+            elif regressions.get(name) == "inconclusive":
+                status = "INCONCLUSIVE"
+        mean = _fmt(grader.get("mean"))
+        print(
+            f"| {_markdown_cell(name)} | {mean} | {status} | {latency} | {cost} | {link} |",
+            file=out,
+        )
+    if not graders:
+        print(f"| No grader results | - | {verdict} | {latency} | {cost} | {link} |", file=out)
+    if failures:
+        print("\nGate details:", file=out)
+        for failure in failures:
+            print(f"- {_markdown_cell(failure)}", file=out)
+
+
 def cmd_eval_run(args: argparse.Namespace, out) -> int:
-    api_key = args.api_key or os.getenv("ANVIL_API_KEY")
-    if not api_key:
-        raise CliError("no API key: set ANVIL_API_KEY or pass --api-key")
-    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    base_url, api_key = _resolve_api_config(args)
 
     config = load_config(args.config)
     dataset_id = args.dataset or config.get("dataset")
@@ -250,45 +413,327 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
     body = build_run_body(config, dataset_id, args.name)
     thresholds = parse_thresholds(args.min_score or [])
 
+    markdown = args.format == "markdown"
+    quiet = args.json or markdown
+
     api = Api(base_url, api_key)
     try:
         run = api.create_run(body)
-        print(f"run {run['id']} created ({run['total']} items)", file=out)
+
+        def emit_markdown(passed, exit_code, failures=None, comparison=None):
+            print_markdown_results(
+                run, out, base_url=base_url, web_url=args.web_url or os.getenv("ANVIL_WEB_URL"),
+                thresholds=thresholds, passed=passed, exit_code=exit_code,
+                failures=failures, comparison=comparison,
+            )
+
+        if not quiet:
+            print(f"run {run['id']} created ({run['total']} items)", file=out)
         if not args.wait:
-            print("not waiting (--wait not given); no gate applied", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(run, wait=False, passed=None, exit_code=EXIT_OK),
+                    out,
+                )
+            elif markdown:
+                emit_markdown(None, EXIT_OK)
+            else:
+                print("not waiting (--wait not given); no gate applied", file=out)
             return EXIT_OK
 
         try:
-            run = wait_for(api, run["id"], args.timeout, out)
+            run = wait_for(api, run["id"], args.timeout, out, quiet=quiet)
         except TimeoutError as exc:
-            print(f"\nFAIL: {exc}", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(
+                        run,
+                        wait=True,
+                        passed=False,
+                        exit_code=EXIT_RUN_INCOMPLETE,
+                        failures=[str(exc)],
+                    ),
+                    out,
+                )
+            elif markdown:
+                emit_markdown(False, EXIT_RUN_INCOMPLETE, [str(exc)])
+            else:
+                print(f"\nFAIL: {exc}", file=out)
             return EXIT_RUN_INCOMPLETE
 
         if run["status"] != "completed":
-            print(f"\nFAIL: run {run['status']}", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(
+                        run,
+                        wait=True,
+                        passed=False,
+                        exit_code=EXIT_RUN_INCOMPLETE,
+                        failures=[f"run {run['status']}"],
+                    ),
+                    out,
+                )
+            elif markdown:
+                emit_markdown(False, EXIT_RUN_INCOMPLETE, [f"run {run['status']}"])
+            else:
+                print(f"\nFAIL: run {run['status']}", file=out)
             return EXIT_RUN_INCOMPLETE
 
-        print_results(run, out)
+        if not quiet:
+            print_results(run, out)
 
         failures = check_thresholds(run, thresholds, out)
+        comparison = None
         if args.baseline_run:
-            failures += check_regressions(api.compare(args.baseline_run, run["id"]), out)
+            comparison = api.compare(args.baseline_run, run["id"])
+            failures += check_regressions(comparison, out, quiet=quiet)
 
         if failures:
-            print("\nFAILED:", file=out)
-            for f in failures:
-                print(f"  - {f}", file=out)
+            if args.json:
+                _emit_json(
+                    _eval_run_payload(
+                        run,
+                        wait=True,
+                        passed=False,
+                        exit_code=EXIT_GATE_FAILED,
+                        failures=failures,
+                        comparison=comparison,
+                    ),
+                    out,
+                )
+            elif markdown:
+                emit_markdown(False, EXIT_GATE_FAILED, failures, comparison)
+            else:
+                print("\nFAILED:", file=out)
+                for f in failures:
+                    print(f"  - {f}", file=out)
             return EXIT_GATE_FAILED
 
-        print("\nPASSED", file=out)
+        if args.json:
+            _emit_json(
+                _eval_run_payload(
+                    run,
+                    wait=True,
+                    passed=True,
+                    exit_code=EXIT_OK,
+                    comparison=comparison,
+                ),
+                out,
+            )
+        elif markdown:
+            emit_markdown(True, EXIT_OK, comparison=comparison)
+        else:
+            print("\nPASSED", file=out)
         return EXIT_OK
     finally:
         api.close()
 
 
+def cmd_traces_tail(args: argparse.Namespace, out) -> int:
+    import httpx
+
+    if not math.isfinite(args.interval) or args.interval <= 0:
+        raise CliError("--interval must be a positive number of seconds")
+    session = os.getenv("ANVIL_SESSION")
+    if not session:
+        raise CliError("set ANVIL_SESSION for trace reads (the dashboard session cookie)")
+    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    api = Api(base_url, None, session=session)
+    filters = {k: v for k, v in {"status": args.status, "model": args.model}.items() if v}
+    first_poll = True
+    seen: set[str] = set()
+    try:
+        while True:
+            params = filters.copy()
+            # Start with the latest page. On later polls follow bursts across pages
+            # until we reach the previous window of results.
+            while True:
+                page = api.list_traces(args.project, params)
+                overlap = False
+                for trace in page["items"]:
+                    trace_id = trace["id"]
+                    if trace_id in seen:
+                        overlap = True
+                        continue
+                    seen.add(trace_id)
+                    if args.json:
+                        _emit_json(trace, out, compact=True, flush=True)
+                        continue
+                    ms = trace.get("latency_ms")
+                    latency = "-" if ms is None else f"{ms}ms"
+                    model = trace.get("model") or "-"
+                    print(
+                        trace["started_at"],
+                        trace["status"],
+                        model,
+                        latency,
+                        trace_id,
+                        file=out,
+                        flush=True,
+                    )
+                cursor = page.get("next_cursor")
+                if not cursor or overlap or first_poll:
+                    break
+                params["cursor"] = cursor
+            first_poll = False
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        return EXIT_OK
+    except httpx.RequestError as exc:
+        raise CliError(f"cannot reach Anvil at {base_url}: {exc}") from exc
+    finally:
+        api.close()
+
+
+def cmd_datasets_list(args: argparse.Namespace, out) -> int:
+    base_url, api_key = _resolve_api_config(args)
+    api = Api(base_url, api_key)
+    try:
+        datasets = api.list_datasets(args.project)
+    finally:
+        api.close()
+
+    if args.json:
+        print(json.dumps(datasets, indent=2), file=out)
+        return EXIT_OK
+
+    if not datasets:
+        print("no datasets found", file=out)
+        return EXIT_OK
+
+    rows = [
+        [
+            str(d.get("id", "-")),
+            str(d.get("name", "-")),
+            str(d.get("item_count", 0)),
+            _fmt_ts(d.get("created_at")),
+        ]
+        for d in datasets
+    ]
+    _print_table(["id", "name", "items", "created"], rows, out)
+    return EXIT_OK
+
+
+def cmd_evals_list(args: argparse.Namespace, out) -> int:
+    base_url, api_key = _resolve_api_config(args)
+    api = Api(base_url, api_key)
+    try:
+        runs = api.list_eval_runs(args.project, dataset_id=args.dataset, limit=args.limit)
+    finally:
+        api.close()
+
+    if args.json:
+        print(json.dumps(runs, indent=2), file=out)
+        return EXIT_OK
+
+    if not runs:
+        print("no eval runs found", file=out)
+        return EXIT_OK
+
+    rows = [
+        [
+            str(r.get("id", "-")),
+            str(r.get("name", "-")),
+            str(r.get("status", "-")),
+            f"{r.get('progress', 0)}/{r.get('total', 0)}",
+            str(r.get("dataset_id", "-")),
+            _fmt_ts(r.get("created_at")),
+        ]
+        for r in runs
+    ]
+    _print_table(["id", "name", "status", "progress", "dataset_id", "created"], rows, out)
+    return EXIT_OK
+
+
+def _add_connection_args(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
+    subparser.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+
+
+def cmd_health(args: argparse.Namespace, out) -> int:
+    import httpx
+
+    base_url = args.base_url or os.getenv("ANVIL_BASE_URL") or DEFAULT_BASE_URL
+    try:
+        with httpx.Client(base_url=base_url.rstrip("/"), timeout=5.0) as client:
+            response = client.get("/healthz")
+    except httpx.RequestError as exc:
+        if args.json:
+            _emit_json(
+                {
+                    "api": "unavailable",
+                    "db": "unknown",
+                    "redis": "unknown",
+                    "status_code": None,
+                    "healthy": False,
+                    "error": f"GET /healthz failed: {exc}",
+                },
+                out,
+            )
+            return EXIT_USAGE
+        print("API: unavailable", file=out)
+        print("DB: unknown", file=out)
+        print("Redis: unknown", file=out)
+        print(f"error: GET /healthz failed: {exc}", file=out)
+        return EXIT_USAGE
+
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        body = {}
+
+    if response.status_code == 200:
+        api_status = "healthy"
+    elif response.status_code == 503:
+        api_status = "degraded"
+    else:
+        api_status = f"error (HTTP {response.status_code})"
+
+    db_ok = body.get("db") is True
+    redis_ok = body.get("redis") is True
+    db_status = _health_status(body.get("db"))
+    redis_status = _health_status(body.get("redis"))
+    healthy = response.status_code == 200 and db_ok and redis_ok
+
+    if args.json:
+        payload: dict[str, Any] = {
+            "api": api_status,
+            "db": db_status,
+            "redis": redis_status,
+            "status_code": response.status_code,
+            "healthy": healthy,
+        }
+        if response.status_code not in (200, 503):
+            payload["error"] = f"GET /healthz returned HTTP {response.status_code}"
+            _emit_json(payload, out)
+            return EXIT_USAGE
+        _emit_json(payload, out)
+        return EXIT_OK if healthy else EXIT_GATE_FAILED
+
+    print(f"API: {api_status}", file=out)
+    print(f"DB: {db_status}", file=out)
+    print(f"Redis: {redis_status}", file=out)
+
+    if response.status_code not in (200, 503):
+        print(f"error: GET /healthz returned HTTP {response.status_code}", file=out)
+        return EXIT_USAGE
+    if not healthy:
+        return EXIT_GATE_FAILED
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="anvil", description="Anvil CLI")
     sub = parser.add_subparsers(dest="group", required=True)
+
+    health = sub.add_parser("health", help="check API, database, and Redis health")
+    health.add_argument(
+        "--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000"
+    )
+    health.add_argument("--json", action="store_true", help="output raw JSON")
+    health.set_defaults(func=cmd_health)
 
     ev = sub.add_parser("eval", help="evaluation commands").add_subparsers(
         dest="command", required=True
@@ -309,23 +754,70 @@ def build_parser() -> argparse.ArgumentParser:
         help="fail if any grader significantly regressed against this run",
     )
     run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="seconds to wait")
-    run.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
-    run.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+    output = run.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="output raw JSON")
+    output.add_argument(
+        "--format", choices=("text", "markdown"), default="text",
+        help="result format (default: text)",
+    )
+    run.add_argument("--web-url", help="dashboard URL for Markdown links (or $ANVIL_WEB_URL)")
+    _add_connection_args(run)
     run.set_defaults(func=cmd_eval_run)
+    traces = sub.add_parser("traces", help="trace commands").add_subparsers(
+        dest="command", required=True
+    )
+    tail = traces.add_parser("tail", help="follow recent traces using $ANVIL_SESSION")
+    tail.add_argument("--project", required=True, help="project ID")
+    tail.add_argument("--status", help="filter by trace status")
+    tail.add_argument("--model", help="filter by model")
+    tail.add_argument(
+        "--interval", type=float, default=2, help="seconds between polls (default: 2)"
+    )
+    tail.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
+    tail.add_argument("--json", action="store_true", help="output newline-delimited JSON")
+    tail.set_defaults(func=cmd_traces_tail)
+
+    datasets = sub.add_parser("datasets", help="dataset commands").add_subparsers(
+        dest="command", required=True
+    )
+    datasets_list = datasets.add_parser("list", help="list datasets in a project")
+    datasets_list.add_argument("--project", required=True, help="project id")
+    datasets_list.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(datasets_list)
+    datasets_list.set_defaults(func=cmd_datasets_list)
+
+    evals = sub.add_parser("evals", help="eval run commands").add_subparsers(
+        dest="command", required=True
+    )
+    evals_list = evals.add_parser("list", help="list recent eval runs in a project")
+    evals_list.add_argument("--project", required=True, help="project id")
+    evals_list.add_argument("--dataset", help="filter by dataset id")
+    evals_list.add_argument("--limit", type=int, help="max number of runs to return")
+    evals_list.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(evals_list)
+    evals_list.set_defaults(func=cmd_evals_list)
     return parser
 
 
 def main(argv: list[str] | None = None, out=None) -> int:
     out = out or sys.stdout
     args = build_parser().parse_args(argv)
+    as_json = bool(getattr(args, "json", False))
     try:
         return args.func(args, out)
     except CliError as exc:
-        print(f"error: {exc}", file=out)
+        if as_json:
+            _emit_json({"error": str(exc)}, out)
+        else:
+            print(f"error: {exc}", file=out)
         return EXIT_USAGE
     except Exception as exc:  # noqa: BLE001
         # Unexpected errors are infrastructure failures (exit 3), not gate verdicts (exit 1).
-        print(f"error: {type(exc).__name__}: {exc}", file=out)
+        message = f"{type(exc).__name__}: {exc}"
+        if as_json:
+            _emit_json({"error": message}, out)
+        else:
+            print(f"error: {message}", file=out)
         return EXIT_USAGE
 
 

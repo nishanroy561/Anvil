@@ -103,7 +103,7 @@ Migrations are forward-only and there is no automatic rollback. Always back up P
 
 ## Incident runbooks
 
-Alert rules live in `infra/observability/alerts.yml`. Backlog gauges (`anvil_stream_depth`, `anvil_dlq_depth`) are exported by `api` so a dead worker cannot hide a growing queue.
+Alert rules live in `infra/observability/alerts.yml`. Backlog gauges (`anvil_stream_depth`, `anvil_dlq_depth`) are exported by `api` so a dead worker cannot hide a growing queue. For setup, metrics reference, and Grafana verification, see [docs/observability.md](docs/observability.md).
 
 ### `IngestDLQNotEmpty` (warning)
 

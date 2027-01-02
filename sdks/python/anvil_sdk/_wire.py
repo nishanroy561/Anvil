@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +21,8 @@ PREVIEW_CHARS = 2048
 
 TRUNCATED_FLAG = "anvil_truncated"
 ORIGINAL_BYTES = "original_bytes"
+
+REDACTED = "[REDACTED]"
 
 
 def new_id() -> str:
@@ -76,6 +78,32 @@ def _coerce(value: Any) -> Any:
     return repr(value)
 
 
+def normalize_keys(keys: Iterable[str] | None) -> frozenset[str]:
+    if keys is None:
+        return frozenset()
+    if isinstance(keys, str):
+        # A bare "password" would otherwise be read as the keys p, a, s, ...
+        keys = (keys,)
+    return frozenset(str(k).lower() for k in keys)
+
+
+def mask_keys(value: Any, keys: frozenset[str]) -> Any:
+    """Return a copy of `value` with everything stored under `keys` masked."""
+    if isinstance(value, dict):
+        return {
+            k: REDACTED if str(k).lower() in keys else mask_keys(v, keys)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [mask_keys(v, keys) for v in value]
+    return value
+
+
+def _clean(value: Any, redact_keys: frozenset[str]) -> Any:
+    value = _coerce(value)
+    return mask_keys(value, redact_keys) if redact_keys else value
+
+
 @dataclass
 class Span:
     name: str
@@ -122,16 +150,17 @@ class Span:
             hook(self)
         return self
 
-    def to_wire(self) -> dict:
+    def to_wire(self, redact_keys: frozenset[str] = frozenset()) -> dict:
+        # Mask before truncating: a preview is plain text with no keys to match.
         return {
             "id": self.id,
             "parent_span_id": self.parent_span_id,
             "name": str(self.name)[:512],
             "type": self.type if self.type in SPAN_TYPES else "custom",
             "status": self.status,
-            "input": truncate_field(_coerce(self.input)),
-            "output": truncate_field(_coerce(self.output)),
-            "attributes": _coerce(self.attributes) or {},
+            "input": truncate_field(_clean(self.input, redact_keys)),
+            "output": truncate_field(_clean(self.output, redact_keys)),
+            "attributes": _clean(self.attributes, redact_keys) or {},
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,
             "error": self.error,
@@ -175,21 +204,21 @@ class Trace:
             hook(self)
         return self
 
-    def to_wire(self) -> dict:
+    def to_wire(self, redact_keys: frozenset[str] = frozenset()) -> dict:
         return {
             "id": self.id,
             "name": str(self.name)[:512],
             "status": self.status,
-            "input": truncate_field(_coerce(self.input)),
-            "output": truncate_field(_coerce(self.output)),
-            "metadata": _coerce(self.metadata) or {},
+            "input": truncate_field(_clean(self.input, redact_keys)),
+            "output": truncate_field(_clean(self.output, redact_keys)),
+            "metadata": _clean(self.metadata, redact_keys) or {},
             "model": self.model,
             "session_id": self.session_id,
             "user_ref": self.user_ref,
             "started_at": _iso(self.started_at),
             "ended_at": _iso(self.ended_at),
             # Schema caps spans at 1000; drop overflow to avoid rejecting the whole trace.
-            "spans": [s.to_wire() for s in self.spans[:1000]],
+            "spans": [s.to_wire(redact_keys) for s in self.spans[:1000]],
         }
 
 

@@ -1,27 +1,54 @@
 """Dataset CRUD, items, and trace promotion (plan/evaluation.md §1)."""
 
 import uuid
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import delete, func, insert, literal, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import (
+    Integer,
+    Text,
+    cast,
+    column,
+    delete,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    values,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from ..auth import Caller, current_caller
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import Dataset, DatasetItem, EvalRun, Trace
+from ..models import (
+    Dataset,
+    DatasetItem,
+    DatasetSnapshot,
+    DatasetSnapshotItem,
+    EvalRun,
+    EvalSchedule,
+    Trace,
+)
 from ..schemas.evaluation import (
     DatasetClone,
     DatasetCreate,
+    DatasetImportResult,
+    DatasetItemIn,
     DatasetItemOut,
     DatasetItemPage,
     DatasetItemsCreate,
     DatasetItemUpdate,
     DatasetOut,
+    DatasetSnapshotOut,
     DatasetUpdate,
     PromoteRequest,
     PromoteResult,
 )
+from ..services.dataset_import import ImportFormat, parse_import, read_import
 
 router = APIRouter(prefix="/v1", tags=["datasets"])
 
@@ -45,7 +72,27 @@ async def _item_counts(session: AsyncSession, dataset_ids: list[uuid.UUID]) -> d
     return {dataset_id: count for dataset_id, count in rows}
 
 
-def _out(dataset: Dataset, item_count: int) -> DatasetOut:
+async def _last_run_times(
+    session: AsyncSession, dataset_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, datetime]:
+    if not dataset_ids:
+        return {}
+    rows = await session.execute(
+        select(EvalRun.dataset_id, func.max(EvalRun.started_at))
+        .where(
+            EvalRun.dataset_id.in_(dataset_ids),
+            EvalRun.started_at.is_not(None),
+        )
+        .group_by(EvalRun.dataset_id)
+    )
+    return {dataset_id: last_run_at for dataset_id, last_run_at in rows}
+
+
+def _out(
+    dataset: Dataset,
+    item_count: int,
+    last_run_at: datetime | None = None,
+) -> DatasetOut:
     return DatasetOut(
         id=dataset.id,
         project_id=dataset.project_id,
@@ -53,6 +100,87 @@ def _out(dataset: Dataset, item_count: int) -> DatasetOut:
         description=dataset.description,
         created_at=dataset.created_at,
         item_count=item_count,
+        last_run_at=last_run_at,
+    )
+
+
+async def _refuse_taken_name(
+    name: str, project_id: uuid.UUID, session: AsyncSession, *, renaming: uuid.UUID | None = None
+) -> None:
+    """Raises 409 if a dataset in the project, other than the one being renamed, has this name."""
+    # Names are compared trimmed and case-insensitively: "Golden set" and
+    # "  golden SET  " would otherwise collide in the dashboard and CLI.
+    normalized = name.strip().casefold()
+    query = select(Dataset.name).where(Dataset.project_id == project_id)
+    if renaming is not None:
+        query = query.where(Dataset.id != renaming)
+    existing_names = await session.scalars(query)
+    if any(existing.strip().casefold() == normalized for existing in existing_names):
+        raise HTTPException(
+            409,
+            detail={
+                "code": "conflict",
+                "message": f"A dataset named '{name.strip()}' already exists in this project.",
+            },
+        )
+
+
+@router.post(
+    "/datasets/{dataset_id}/snapshots",
+    response_model=DatasetSnapshotOut,
+    status_code=201,
+)
+async def create_dataset_snapshot(
+    dataset_id: uuid.UUID,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    dataset = await session.scalar(
+        select(Dataset).where(Dataset.id == dataset_id).with_for_update()
+    )
+    if dataset is None:
+        raise NOT_FOUND
+    await owned_project(dataset.project_id, caller, session)
+
+    latest_version = await session.scalar(
+        select(func.max(DatasetSnapshot.version)).where(
+            DatasetSnapshot.dataset_id == dataset.id
+        )
+    )
+    snapshot = DatasetSnapshot(dataset_id=dataset.id, version=(latest_version or 0) + 1)
+    session.add(snapshot)
+    await session.flush()
+
+    items = list(
+        (
+            await session.scalars(
+                select(DatasetItem)
+                .where(DatasetItem.dataset_id == dataset.id)
+                .order_by(DatasetItem.id)
+            )
+        ).all()
+    )
+    session.add_all(
+        [
+            DatasetSnapshotItem(
+                snapshot_id=snapshot.id,
+                source_item_id=item.id,
+                input=item.input,
+                expected_output=item.expected_output,
+                meta=item.meta,
+                source_trace_id=item.source_trace_id,
+            )
+            for item in items
+        ]
+    )
+    await session.commit()
+    await session.refresh(snapshot)
+    return DatasetSnapshotOut(
+        id=snapshot.id,
+        dataset_id=snapshot.dataset_id,
+        version=snapshot.version,
+        created_at=snapshot.created_at,
+        item_count=len(items),
     )
 
 
@@ -69,8 +197,10 @@ async def list_datasets(
         .order_by(Dataset.created_at.desc())
     )
     datasets = list(rows.scalars())
-    counts = await _item_counts(session, [d.id for d in datasets])
-    return [_out(d, counts.get(d.id, 0)) for d in datasets]
+    dataset_ids = [d.id for d in datasets]
+    counts = await _item_counts(session, dataset_ids)
+    last_run_times = await _last_run_times(session, dataset_ids)
+    return [_out(d, counts.get(d.id, 0), last_run_times.get(d.id)) for d in datasets]
 
 
 @router.post("/projects/{project_id}/datasets", response_model=DatasetOut, status_code=201)
@@ -81,6 +211,7 @@ async def create_dataset(
     session: AsyncSession = Depends(get_session),
 ):
     project = await owned_project(project_id, caller, session)
+    await _refuse_taken_name(body.name, project.id, session)
     dataset = Dataset(project_id=project.id, name=body.name, description=body.description)
     session.add(dataset)
     await session.commit()
@@ -140,7 +271,12 @@ async def get_dataset(
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
     counts = await _item_counts(session, [dataset.id])
-    return _out(dataset, counts.get(dataset.id, 0))
+    last_run_times = await _last_run_times(session, [dataset.id])
+    return _out(
+        dataset,
+        counts.get(dataset.id, 0),
+        last_run_times.get(dataset.id),
+    )
 
 
 @router.patch("/datasets/{dataset_id}", response_model=DatasetOut)
@@ -152,13 +288,19 @@ async def update_dataset(
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
     if body.name is not None:
+        await _refuse_taken_name(body.name, dataset.project_id, session, renaming=dataset.id)
         dataset.name = body.name
     if body.description is not None:
         dataset.description = body.description
     await session.commit()
     await session.refresh(dataset)
     counts = await _item_counts(session, [dataset.id])
-    return _out(dataset, counts.get(dataset.id, 0))
+    last_run_times = await _last_run_times(session, [dataset.id])
+    return _out(
+        dataset,
+        counts.get(dataset.id, 0),
+        last_run_times.get(dataset.id),
+    )
 
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
@@ -181,6 +323,17 @@ async def delete_dataset(
                 "message": "This dataset has eval runs. Delete those runs first.",
             },
         )
+    schedule = await session.scalar(
+        select(EvalSchedule.id).where(EvalSchedule.dataset_id == dataset.id).limit(1)
+    )
+    if schedule is not None:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "dataset_in_use",
+                "message": "This dataset has eval schedules. Delete those schedules first.",
+            },
+        )
     await session.execute(delete(DatasetItem).where(DatasetItem.dataset_id == dataset.id))
     await session.delete(dataset)
     await session.commit()
@@ -191,16 +344,36 @@ async def list_items(
     dataset_id: uuid.UUID,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    q: str | None = Query(None, max_length=200),
+    edited: bool | None = Query(None),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
     dataset = await owned_dataset(dataset_id, caller, session)
+    filters = [DatasetItem.dataset_id == dataset.id]
+    term = q.strip() if q else ""
+    if term:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        filters.append(
+            or_(
+                cast(DatasetItem.input, Text).ilike(pattern, escape="\\"),
+                cast(DatasetItem.expected_output, Text).ilike(pattern, escape="\\"),
+            )
+        )
+    if edited is True:
+        filters.append(DatasetItem.meta["expected_output_edited"].astext == "true")
+    elif edited is False:
+        filters.append(
+            func.coalesce(DatasetItem.meta["expected_output_edited"].astext, "false") != "true"
+        )
+
     total = await session.scalar(
-        select(func.count()).select_from(DatasetItem).where(DatasetItem.dataset_id == dataset.id)
+        select(func.count()).select_from(DatasetItem).where(*filters)
     )
     rows = await session.execute(
         select(DatasetItem)
-        .where(DatasetItem.dataset_id == dataset.id)
+        .where(*filters)
         .order_by(DatasetItem.id)
         .limit(limit)
         .offset(offset)
@@ -253,6 +426,91 @@ async def add_items(
         )
         for i in items
     ]
+
+
+async def _duplicates(
+    dataset_id: uuid.UUID, items: list[DatasetItemIn], session: AsyncSession,
+) -> set[int]:
+    uploaded = values(
+        column("position", Integer), column("input", JSONB), column("reference", JSONB),
+        name="uploaded",
+    ).data([(index, item.input, item.expected_output) for index, item in enumerate(items)])
+    ranked = select(
+        uploaded.c.position,
+        uploaded.c.input,
+        uploaded.c.reference,
+        func.row_number().over(
+            partition_by=(uploaded.c.input, uploaded.c.reference),
+            order_by=uploaded.c.position,
+        ).label("occurrence"),
+    ).subquery()
+    json_null = literal(JSONB.NULL, type_=JSONB)
+    existing = select(DatasetItem.id).where(
+        DatasetItem.dataset_id == dataset_id,
+        func.coalesce(DatasetItem.input, json_null) == ranked.c.input,
+        func.coalesce(DatasetItem.expected_output, json_null) == ranked.c.reference,
+    ).exists()
+    result = await session.scalars(
+        select(ranked.c.position).where((ranked.c.occurrence > 1) | existing)
+    )
+    return set(result)
+
+
+@router.post(
+    "/projects/{project_id}/datasets/{dataset_id}/items/import",
+    response_model=DatasetImportResult,
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/x-ndjson": {"schema": {"type": "string"}},
+                "text/csv": {"schema": {"type": "string"}},
+            },
+        },
+    },
+)
+async def import_items(
+    project_id: uuid.UUID,
+    dataset_id: uuid.UUID,
+    request: Request,
+    format: ImportFormat = Query(...),
+    deduplicate: bool = False,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Import UTF-8 JSONL or CSV, with per-row errors and optional deduplication."""
+    project = await owned_project(project_id, caller, session)
+    dataset = await session.get(Dataset, dataset_id)
+    if dataset is None or dataset.project_id != project.id:
+        raise NOT_FOUND
+
+    payload = await read_import(request)
+    items, errors = await run_in_threadpool(parse_import, payload, format)
+    duplicates: set[int] = set()
+    if deduplicate and items:
+        # Serialize two imports into this dataset before checking existing
+        # rows. The lock also prevents deletion between the check and insert.
+        exists = await session.scalar(
+            select(Dataset.id).where(Dataset.id == dataset_id).with_for_update()
+        )
+        if exists is None:
+            raise NOT_FOUND
+        duplicates = await _duplicates(dataset_id, items, session)
+
+    new_items = [
+        DatasetItem(
+            dataset_id=dataset_id,
+            input=item.input,
+            expected_output=item.expected_output,
+            meta=item.metadata,
+        )
+        for index, item in enumerate(items)
+        if index not in duplicates
+    ]
+    session.add_all(new_items)
+    await session.commit()
+    return DatasetImportResult(imported=len(new_items), duplicates=len(duplicates), errors=errors)
 
 
 @router.patch("/dataset-items/{item_id}", response_model=DatasetItemOut)

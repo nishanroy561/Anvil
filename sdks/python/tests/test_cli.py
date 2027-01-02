@@ -427,3 +427,620 @@ def test_a_null_mean_renders_as_ascii(tmp_path):
         out,
     )
     out.flush()
+
+
+def tail(monkeypatch, *options):
+    monkeypatch.setenv("ANVIL_SESSION", "test-session")
+    out = io.StringIO()
+    code = cli.main(["traces", "tail", "--project", RUN_ID, "--base-url", BASE, *options], out)
+    return code, out.getvalue()
+
+
+@respx.mock
+def test_tail_filters_and_deduplicates_across_polls_and_pages(monkeypatch):
+    row = {
+        "started_at": "2026-01-01T00:00:00Z",
+        "status": "error",
+        "model": "tiny",
+        "latency_ms": 0,
+        "id": "a",
+    }
+    route = respx.get(f"{BASE}/v1/projects/{RUN_ID}/traces").mock(
+        side_effect=[
+            httpx.Response(200, json={"items": [row], "next_cursor": "history"}),
+            httpx.Response(200, json={"items": [], "next_cursor": None}),
+            httpx.Response(200, json={"items": [dict(row, id="c")], "next_cursor": "older"}),
+            httpx.Response(200, json={"items": [dict(row, id="b"), row], "next_cursor": "history"}),
+        ]
+    )
+    delays = []
+
+    def sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    code, output = tail(monkeypatch, "--status", "error", "--model", "tiny", "--interval", "0.5")
+    assert code == cli.EXIT_OK
+    assert delays == [0.5] * 3
+    assert output.splitlines() == [f"2026-01-01T00:00:00Z error tiny 0ms {i}" for i in "acb"]
+    for call in route.calls:
+        assert call.request.headers["cookie"] == "anvil_session=test-session"
+        assert call.request.url.params["status"] == "error"
+        assert call.request.url.params["model"] == "tiny"
+    assert route.calls[-1].request.url.params["cursor"] == "older"
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        (httpx.Response(401, json={"error": {"message": "Login required"}}), "Login required"),
+        (httpx.ConnectError("offline"), "cannot reach Anvil"),
+    ],
+)
+def test_tail_reports_errors(monkeypatch, failure, message):
+    respx.get(f"{BASE}/v1/projects/{RUN_ID}/traces").mock(side_effect=[failure])
+    code, output = tail(monkeypatch)
+    assert code == cli.EXIT_USAGE
+    assert message in output
+    assert "Traceback" not in output
+
+
+def test_tail_requires_session_and_positive_interval(monkeypatch):
+    monkeypatch.delenv("ANVIL_SESSION", raising=False)
+    out = io.StringIO()
+    assert cli.main(["traces", "tail", "--project", RUN_ID], out) == cli.EXIT_USAGE
+    assert "ANVIL_SESSION" in out.getvalue()
+    for interval in ("0", "-1", "nan", "inf"):
+        assert tail(monkeypatch, "--interval", interval)[0] == cli.EXIT_USAGE
+
+
+# ---- datasets list & evals list ---------------------------------------------
+
+
+PROJECT_ID = "44444444-4444-4444-4444-444444444444"
+
+
+def dataset_row(dataset_id=DATASET_ID, name="rag-golden", item_count=25):
+    return {
+        "id": dataset_id,
+        "project_id": PROJECT_ID,
+        "name": name,
+        "description": "Golden QA set",
+        "created_at": "2027-01-01T10:00:00+00:00",
+        "item_count": item_count,
+    }
+
+
+def eval_list_row(run_id=RUN_ID, name="ci-main", status="completed", progress=3, total=3):
+    return {
+        "id": run_id,
+        "project_id": PROJECT_ID,
+        "dataset_id": DATASET_ID,
+        "name": name,
+        "status": status,
+        "progress": progress,
+        "total": total,
+        "created_at": "2027-01-01T11:30:00+00:00",
+    }
+
+
+@respx.mock
+def test_datasets_list_table_output():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(200, json=[dataset_row()])
+    )
+    out = cp1252_stream()
+    code = cli.main(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE],
+        out=out,
+    )
+    out.flush()
+    written = out.buffer.getvalue().decode("cp1252")
+    assert code == cli.EXIT_OK
+    assert DATASET_ID in written
+    assert "rag-golden" in written
+    assert "25" in written
+    assert "2027-01-01 10:00:00" in written
+
+
+@respx.mock
+def test_datasets_list_json_output():
+    payload = [dataset_row()]
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(200, json=payload)
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--json", "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_OK
+    assert json.loads(out) == payload
+
+
+@respx.mock
+def test_datasets_list_empty():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_OK
+    assert "no datasets found" in out
+
+
+def test_datasets_list_missing_api_key_exits_usage(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    code, out = invoke(["datasets", "list", "--project", PROJECT_ID, "--base-url", BASE])
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in out
+
+
+@respx.mock
+def test_datasets_list_api_error_exits_usage():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(404, json={"detail": {"message": "Not found"}})
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "404" in out
+    assert "Traceback" not in out
+
+
+# ---- unauthenticated health check -------------------------------------------
+
+
+@respx.mock
+def test_health_reports_all_services_without_credentials(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    monkeypatch.delenv("ANVIL_SESSION", raising=False)
+    route = respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(200, json={"db": True, "redis": True})
+    )
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_OK, out
+    assert "API: healthy" in out
+    assert "DB: healthy" in out
+    assert "Redis: healthy" in out
+    assert "authorization" not in route.calls[0].request.headers
+
+
+@pytest.mark.parametrize(
+    ("body", "unhealthy"),
+    [
+        ({"db": False, "redis": True}, "DB: unhealthy"),
+        ({"db": True, "redis": False}, "Redis: unhealthy"),
+    ],
+)
+@respx.mock
+def test_health_reports_degraded_services(body, unhealthy):
+    respx.get(f"{BASE}/healthz").mock(return_value=httpx.Response(503, json=body))
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "API: degraded" in out
+    assert unhealthy in out
+
+
+@respx.mock
+def test_health_http_error_is_reported_without_traceback():
+    respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(500, json={"detail": "internal error"})
+    )
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert "API: error (HTTP 500)" in out
+    assert "GET /healthz returned HTTP 500" in out
+    assert "Traceback" not in out
+
+
+@respx.mock
+def test_datasets_list_network_error_exits_usage():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "ConnectError" in out
+    assert "Traceback" not in out
+
+
+@respx.mock
+def test_evals_list_table_output():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(200, json=[eval_list_row()])
+    )
+    out = cp1252_stream()
+    code = cli.main(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE],
+        out=out,
+    )
+    out.flush()
+    written = out.buffer.getvalue().decode("cp1252")
+    assert code == cli.EXIT_OK
+    assert RUN_ID in written
+    assert "ci-main" in written
+    assert "completed" in written
+    assert "3/3" in written
+    assert DATASET_ID in written
+
+
+@respx.mock
+def test_evals_list_json_output_with_filters():
+    payload = [eval_list_row()]
+    route = respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(200, json=payload)
+    )
+    code, out = invoke(
+        [
+            "evals", "list",
+            "--project", PROJECT_ID,
+            "--dataset", DATASET_ID,
+            "--limit", "10",
+            "--json",
+            "--api-key", KEY,
+            "--base-url", BASE,
+        ]
+    )
+    assert code == cli.EXIT_OK
+    assert json.loads(out) == payload
+    assert route.calls[0].request.url.params["dataset_id"] == DATASET_ID
+    assert route.calls[0].request.url.params["limit"] == "10"
+
+
+@respx.mock
+def test_evals_list_empty():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(200, json=[])
+    )
+    code, out = invoke(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_OK
+    assert "no eval runs found" in out
+
+
+def test_evals_list_missing_api_key_exits_usage(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    code, out = invoke(["evals", "list", "--project", PROJECT_ID, "--base-url", BASE])
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in out
+
+
+@respx.mock
+def test_evals_list_api_and_network_errors_exit_usage():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        return_value=httpx.Response(401, json={"error": {"message": "Invalid API key"}})
+    )
+    code, out = invoke(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "Invalid API key" in out
+    assert "Traceback" not in out
+
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/eval-runs").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
+    code, out = invoke(
+        ["evals", "list", "--project", PROJECT_ID, "--api-key", KEY, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "ConnectError" in out
+    assert "Traceback" not in out
+
+
+@respx.mock
+def test_health_connection_failure_is_reported_without_traceback():
+    respx.get(f"{BASE}/healthz").mock(side_effect=httpx.ConnectError("connection refused"))
+
+    code, out = invoke(["health", "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert "API: unavailable" in out
+    assert "DB: unknown" in out
+    assert "Redis: unknown" in out
+    assert "connection refused" in out
+    assert "Traceback" not in out
+
+
+# ---- --json output across remaining commands --------------------------------
+
+
+@respx.mock
+def test_health_json_healthy_and_cp1252_safe():
+    respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(200, json={"db": True, "redis": True})
+    )
+    out = cp1252_stream()
+    code = cli.main(["health", "--base-url", BASE, "--json"], out=out)
+    out.flush()
+    payload = json.loads(out.buffer.getvalue().decode("cp1252"))
+    assert code == cli.EXIT_OK
+    assert payload == {
+        "api": "healthy",
+        "db": "healthy",
+        "redis": "healthy",
+        "status_code": 200,
+        "healthy": True,
+    }
+
+
+@respx.mock
+def test_health_json_degraded_exits_one():
+    respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(503, json={"db": True, "redis": False})
+    )
+    code, out = invoke(["health", "--base-url", BASE, "--json"])
+    assert code == cli.EXIT_GATE_FAILED
+    assert json.loads(out) == {
+        "api": "degraded",
+        "db": "healthy",
+        "redis": "unhealthy",
+        "status_code": 503,
+        "healthy": False,
+    }
+
+
+@respx.mock
+def test_health_json_http_and_connection_errors_exit_usage():
+    respx.get(f"{BASE}/healthz").mock(
+        return_value=httpx.Response(500, json={"detail": "internal error"})
+    )
+    code, out = invoke(["health", "--base-url", BASE, "--json"])
+    payload = json.loads(out)
+    assert code == cli.EXIT_USAGE
+    assert payload["api"] == "error (HTTP 500)"
+    assert payload["status_code"] == 500
+    assert payload["healthy"] is False
+    assert "HTTP 500" in payload["error"]
+
+    respx.get(f"{BASE}/healthz").mock(side_effect=httpx.ConnectError("connection refused"))
+    code, out = invoke(["health", "--base-url", BASE, "--json"])
+    payload = json.loads(out)
+    assert code == cli.EXIT_USAGE
+    assert payload["api"] == "unavailable"
+    assert payload["status_code"] is None
+    assert payload["healthy"] is False
+    assert "connection refused" in payload["error"]
+
+
+@respx.mock
+def test_eval_run_json_without_wait(tmp_path):
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+
+    code, out = invoke(base_args(write_config(tmp_path), "--json"))
+
+    assert code == cli.EXIT_OK
+    assert json.loads(out) == {
+        "run": row,
+        "passed": None,
+        "exit_code": cli.EXIT_OK,
+        "wait": False,
+        "failures": [],
+        "comparison": None,
+    }
+
+
+@respx.mock
+def test_eval_run_json_wait_pass(tmp_path):
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(
+        base_args(write_config(tmp_path), "--wait", "--min-score", "accuracy=0.8", "--json")
+    )
+
+    assert code == cli.EXIT_OK
+    assert json.loads(out) == {
+        "run": row,
+        "passed": True,
+        "exit_code": cli.EXIT_OK,
+        "wait": True,
+        "failures": [],
+        "comparison": None,
+    }
+
+
+@respx.mock
+def test_eval_run_json_threshold_failure_exits_one(tmp_path):
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(
+        base_args(write_config(tmp_path), "--wait", "--min-score", "accuracy=0.95", "--json")
+    )
+
+    payload = json.loads(out)
+    assert code == cli.EXIT_GATE_FAILED
+    assert payload["passed"] is False
+    assert payload["exit_code"] == cli.EXIT_GATE_FAILED
+    assert payload["wait"] is True
+    assert payload["comparison"] is None
+    assert any("0.900 < 0.950" in f for f in payload["failures"])
+
+
+@respx.mock
+def test_eval_run_json_regression_includes_comparison(tmp_path):
+    row = run_row()
+    comp = comparison("regressed")
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(return_value=httpx.Response(200, json=comp))
+
+    code, out = invoke(
+        base_args(write_config(tmp_path), "--wait", "--baseline-run", BASELINE_ID, "--json")
+    )
+
+    payload = json.loads(out)
+    assert code == cli.EXIT_GATE_FAILED
+    assert payload["passed"] is False
+    assert payload["exit_code"] == cli.EXIT_GATE_FAILED
+    assert payload["comparison"] == comp
+    assert any("regressed" in f.lower() for f in payload["failures"])
+
+
+@respx.mock
+def test_eval_run_json_incomplete_and_timeout_exit_two(tmp_path):
+    failed = run_row(status="failed")
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=failed))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=failed))
+
+    code, out = invoke(base_args(write_config(tmp_path), "--wait", "--json"))
+    payload = json.loads(out)
+    assert code == cli.EXIT_RUN_INCOMPLETE
+    assert payload["passed"] is False
+    assert payload["exit_code"] == cli.EXIT_RUN_INCOMPLETE
+    assert payload["failures"] == ["run failed"]
+
+    running = run_row(status="running", progress=1)
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=running))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=running))
+
+    code, out = invoke(base_args(write_config(tmp_path), "--wait", "--timeout", "0", "--json"))
+    payload = json.loads(out)
+    assert code == cli.EXIT_RUN_INCOMPLETE
+    assert payload["passed"] is False
+    assert payload["exit_code"] == cli.EXIT_RUN_INCOMPLETE
+    assert any("did not finish" in f for f in payload["failures"])
+
+
+@respx.mock
+def test_traces_tail_json_emits_ndjson_with_dedup(monkeypatch):
+    row_a = {
+        "started_at": "2027-01-01T00:00:00Z",
+        "status": "ok",
+        "model": "tiny",
+        "latency_ms": 12,
+        "id": "a",
+    }
+    row_b = dict(row_a, id="b", status="error")
+    route = respx.get(f"{BASE}/v1/projects/{RUN_ID}/traces").mock(
+        side_effect=[
+            httpx.Response(200, json={"items": [row_a], "next_cursor": None}),
+            httpx.Response(200, json={"items": [row_b, row_a], "next_cursor": None}),
+        ]
+    )
+    polls = []
+
+    def sleep(_seconds):
+        polls.append(1)
+        if len(polls) == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    code, output = tail(monkeypatch, "--status", "error", "--json")
+    assert code == cli.EXIT_OK
+    lines = output.splitlines()
+    assert [json.loads(line) for line in lines] == [row_a, row_b]
+    assert all(call.request.url.params["status"] == "error" for call in route.calls)
+
+
+def test_json_flag_formats_cli_errors_as_json(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    code, out = invoke(["datasets", "list", "--project", PROJECT_ID, "--json"])
+    payload = json.loads(out)
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in payload["error"]
+
+
+@respx.mock
+def test_json_flag_formats_api_errors_as_json():
+    respx.get(f"{BASE}/v1/projects/{PROJECT_ID}/datasets").mock(
+        return_value=httpx.Response(401, json={"error": {"message": "Invalid API key"}})
+    )
+    code, out = invoke(
+        ["datasets", "list", "--project", PROJECT_ID, "--json", "--api-key", KEY, "--base-url", BASE]
+    )
+    payload = json.loads(out)
+    assert code == cli.EXIT_USAGE
+    assert "Invalid API key" in payload["error"]
+    assert "Traceback" not in out
+
+
+@pytest.mark.parametrize(
+    "threshold, expected_code, verdict, grader_gate",
+    [("0.8", cli.EXIT_OK, "PASSED", "PASS"),
+     ("0.95", cli.EXIT_GATE_FAILED, "FAILED", "FAIL")],
+)
+@respx.mock
+def test_eval_run_markdown_gate(tmp_path, threshold, expected_code, verdict, grader_gate):
+    row = dict(run_row(), project_id=PROJECT_ID)
+    row["summary"]["p95_latency_ms"] = 120
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    code, out = invoke(base_args(
+        write_config(tmp_path), "--wait", "--min-score", f"accuracy={threshold}",
+        "--format", "markdown", "--web-url", "https://web.test",
+    ))
+
+    assert code == expected_code
+    assert out.startswith(f"## Anvil evaluation - {verdict}\n")
+    assert f"| accuracy | 0.900 | {grader_gate} | 120.00 | 0.001200 |" in out
+    assert f"[View run](https://web.test/p/{PROJECT_ID}/evals/{RUN_ID})" in out
+    assert "created (" not in out
+    assert "completed: 3/3" not in out
+    if expected_code == cli.EXIT_GATE_FAILED:
+        assert "0.900 &lt; 0.950" in out
+
+
+@respx.mock
+def test_eval_run_markdown_baseline_regression(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANVIL_WEB_URL", raising=False)
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(200, json=comparison("regressed"))
+    )
+
+    code, out = invoke(base_args(
+        write_config(tmp_path), "--wait", "--baseline-run", BASELINE_ID, "--format", "markdown",
+    ))
+
+    assert code == cli.EXIT_GATE_FAILED
+    assert "| accuracy | 0.900 | FAIL | - | 0.001200 |" in out
+    assert f"[Run API details]({BASE}/v1/eval-runs/{RUN_ID})" in out
+    assert "accuracy regressed" in out
+    assert "compared on" not in out
+
+
+@respx.mock
+def test_eval_run_markdown_no_wait_and_timeout(tmp_path):
+    row = run_row(status="running")
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+
+    config = write_config(tmp_path)
+    code, out = invoke(base_args(config, "--format", "markdown"))
+    assert code == cli.EXIT_OK
+    assert out.startswith("## Anvil evaluation - NOT GATED\n")
+
+    code, out = invoke(base_args(config, "--format", "markdown", "--wait", "--timeout", "0"))
+    assert code == cli.EXIT_RUN_INCOMPLETE
+    assert out.startswith("## Anvil evaluation - INCOMPLETE\n")
+    assert "did not finish" in out
+
+
+@respx.mock
+def test_eval_run_explicit_text_matches_default(tmp_path):
+    row = run_row()
+    respx.post(f"{BASE}/v1/eval-runs").mock(return_value=httpx.Response(201, json=row))
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(return_value=httpx.Response(200, json=row))
+
+    args = base_args(write_config(tmp_path), "--wait", "--min-score", "accuracy=0.8")
+    assert invoke(args + ["--format", "text"]) == invoke(args)

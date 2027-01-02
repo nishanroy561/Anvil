@@ -32,6 +32,7 @@ Every load-bearing decision gets an ADR: short, immutable once accepted, superse
 | [0022](0022-usage-rollups-are-monotonic.md) | `org_usage` counters only move up, so retention can't rewrite ingest history | Accepted |
 | [0023](0023-worker-announces-its-grader-registry-over-redis.md) | Worker announces installed plugin graders over Redis so they reach the picker | Accepted |
 | [0024](0024-versioning-and-deprecation-policy.md) | Independent SemVer and deprecation policy | Accepted |
+| [0025](0025-traces-can-be-deleted-by-id-or-user.md) | Traces can be deleted by id or `user_ref`; dataset copies stay | Accepted |
 
 ## Template
 

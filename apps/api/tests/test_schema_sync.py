@@ -35,3 +35,93 @@ def test_regex_match_config_validation():
     assert validate_grader_config("regex_match", {"pattern": ""}) is not None
     assert "invalid regex" in (validate_grader_config("regex_match", {"pattern": "[unclosed"}) or "")
     assert validate_grader_config("regex_match", {"pattern": "ok", "flags": ["bogus"]}) is not None
+
+
+def test_json_schema_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    assert "json_schema" in builtin_names()
+    assert validate_grader_config("json_schema", {"schema": {"type": "object"}}) is None
+    for config in ({}, {"schema": False}, {"schema": {"type": "bogus"}}):
+        assert "schema" in validate_grader_config("json_schema", config)
+
+
+def test_no_pii_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    assert "no_pii" in builtin_names()
+    assert validate_grader_config("no_pii", {}) is None
+    assert validate_grader_config("no_pii", {"categories": ["email"]}) is None
+    assert validate_grader_config("no_pii", {"categories": []}) is not None
+    assert validate_grader_config("no_pii", {"categories": ["bogus"]}) is not None
+
+
+def test_cost_under_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    assert "cost_under" in builtin_names()
+    assert validate_grader_config("cost_under", {"max_usd": 0.05}) is None
+    assert validate_grader_config("cost_under", {"max_usd": 1}) is None
+    assert validate_grader_config("cost_under", {}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": 0}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": -0.01}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": "0.05"}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": True}) is not None
+    assert validate_grader_config("cost_under", {"max_usd": 0.05, "extra": 1}) is not None
+
+
+def test_not_contains_config_validation():
+    from anvil_api.services.graders_catalog import validate_grader_config
+
+    for config in (
+        {"value": "I'm sorry"},
+        {"value": r"sk-\d+", "regex": True, "case_sensitive": True},
+        {"substrings": ["I'm sorry", "as an AI"]},
+        {"value": "error", "substrings": ["secret"]},
+    ):
+        assert validate_grader_config("not_contains", config) is None, config
+
+    assert validate_grader_config("not_contains", {}) == "'value' or 'substrings' is required"
+    for config in ({"substrings": []}, {"substrings": [""]}, {"substrings": "secret"}):
+        assert validate_grader_config("not_contains", config) is not None, config
+
+
+def test_json_path_equals_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "json_path_equals"
+    assert name in builtin_names()
+    for expected in ("approved", None, False, 0, 0.1, {"ok": True}, [1, 2]):
+        assert validate_grader_config(name, {"path": "items.0.status", "expected": expected}) is None
+
+    for invalid_config in (
+        {"expected": None},
+        {"path": "status"},
+        {"path": "", "expected": None},
+        {"path": "items..status", "expected": None},
+        {"path": ".status", "expected": None},
+        {"path": "status.", "expected": None},
+        {"path": 0, "expected": None},
+        {"path": "status", "expected": None, "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_allowed_tools_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "allowed_tools"
+    assert name in builtin_names()
+    assert validate_grader_config(name, {"allowed": ["search"]}) is None
+    assert validate_grader_config(name, {"allowed": ["search", "get_weather"]}) is None
+
+    for invalid_config in (
+        {},
+        {"allowed": []},
+        {"allowed": "search"},
+        {"allowed": [""]},
+        {"allowed": ["search", "search"]},
+        {"allowed": ["search", 1]},
+        {"allowed": ["search"], "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
