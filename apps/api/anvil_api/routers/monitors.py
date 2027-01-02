@@ -23,11 +23,17 @@ from ..schemas.monitoring import (
     MonitorScoreSeries,
     MonitorUpdate,
     ScoreBucket,
+    ThresholdCalibrationOut,
+    ThresholdCalibrationRequest,
 )
+from ..services.analysis import calibrate_risk_threshold
 from ..services.graders_catalog import builtin_names, validate_grader_config
 
 router = APIRouter(prefix="/v1", tags=["monitors"])
 log = logging.getLogger(__name__)
+
+# Graded traces read for one calibration, newest first.
+MAX_CALIBRATION_ROWS = 10_000
 
 
 def validate_cron(expression: str) -> None:
@@ -314,6 +320,53 @@ async def monitor_score_series(
         .order_by(MonitorScore.created_at)
     )
     return _build_score_series(rows, bucket)
+
+
+@router.post("/monitors/{monitor_id}/calibrate-threshold", response_model=ThresholdCalibrationOut)
+async def calibrate_monitor_threshold(
+    monitor_id: uuid.UUID,
+    body: ThresholdCalibrationRequest | None = None,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Recommend an alarm threshold from the monitor's recent scores. Saves nothing.
+
+    Alarm when a score is strictly below the threshold. The false alarm limit only holds if
+    the scores in the window came from healthy traffic, which Anvil cannot check.
+    """
+    monitor = await owned_monitor(monitor_id, caller, session)
+    body = body or ThresholdCalibrationRequest()
+
+    rows = await session.execute(
+        select(MonitorScore.scores)
+        .where(
+            MonitorScore.monitor_id == monitor.id,
+            MonitorScore.created_at >= datetime.now(UTC) - timedelta(days=body.days),
+            ~IS_ANCHOR,
+        )
+        .order_by(MonitorScore.created_at.desc())
+        .limit(MAX_CALIBRATION_ROWS)
+    )
+    healthy = [
+        float(entry["score"])
+        for scores in rows.scalars()
+        for name, entry in (scores or {}).items()
+        if (body.grader is None or name == body.grader)
+        and isinstance(entry, dict)
+        and "error" not in entry
+        and entry.get("score") is not None
+    ]
+    try:
+        threshold = calibrate_risk_threshold(healthy, body.target_fpr)
+    except ValueError as exc:
+        raise HTTPException(
+            422, detail={"code": "not_enough_scores", "message": str(exc)}
+        ) from exc
+    return ThresholdCalibrationOut(
+        recommended_threshold=threshold,
+        sample_count=len(healthy),
+        target_fpr=body.target_fpr,
+    )
 
 
 @router.get("/monitors/{monitor_id}/samples", response_model=list[MonitorScoreOut])

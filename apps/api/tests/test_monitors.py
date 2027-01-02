@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from anvil_api.db import engine
+from anvil_api.routers import monitors
 from sqlalchemy import text
 
 from .conftest import requires_services
@@ -931,6 +932,104 @@ async def test_monitor_scope_defaults_updates_and_validates(tenant):
         assert res_patch.status_code == 422, (bad, res_patch.text)
 
 
+# ---- threshold calibration --------------------------------------------------
+
+
+async def calibrate(tenant, monitor_id, **body):
+    return await tenant.client.post(f"/v1/monitors/{monitor_id}/calibrate-threshold", json=body)
+
+
+async def monitor_with_scores(tenant, values, **kwargs):
+    monitor = await make_monitor(tenant)
+    for value in values:
+        await insert_score(
+            monitor["id"],
+            await insert_trace(tenant.project_id),
+            {"valid_json": {"score": value, "detail": {}}},
+            **kwargs,
+        )
+    return monitor
+
+
+async def test_calibration_recommends_a_threshold_from_recent_scores(tenant):
+    # 39 scores, so 0.05 * 40 picks the 2nd lowest and 0.1 * 40 the 4th.
+    monitor = await monitor_with_scores(tenant, [i / 100 for i in range(1, 40)])
+
+    res = await tenant.client.post(f"/v1/monitors/{monitor['id']}/calibrate-threshold")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"recommended_threshold": 0.02, "sample_count": 39, "target_fpr": 0.05}
+
+    res = await calibrate(tenant, monitor["id"], target_fpr=0.1)
+    assert res.json() == {"recommended_threshold": 0.04, "sample_count": 39, "target_fpr": 0.1}
+
+
+async def test_calibration_leaves_out_grader_errors(tenant):
+    monitor = await monitor_with_scores(tenant, [0.9] * 19)
+    trace = await insert_trace(tenant.project_id)
+    await insert_score(monitor["id"], trace, {"valid_json": {"error": "boom"}, "b": {"score": None}})
+
+    res = await calibrate(tenant, monitor["id"])
+    assert res.json()["sample_count"] == 19
+    assert res.json()["recommended_threshold"] == 0.9
+
+
+async def test_calibration_can_use_one_grader(tenant):
+    monitor = await make_monitor(tenant)
+    for _ in range(19):
+        trace = await insert_trace(tenant.project_id)
+        await insert_score(monitor["id"], trace, {"a": {"score": 0.8}, "b": {"score": 0.1}})
+
+    res = await calibrate(tenant, monitor["id"])
+    assert res.json()["sample_count"] == 38
+    assert res.json()["recommended_threshold"] == 0.1
+    res = await calibrate(tenant, monitor["id"], grader="a")
+    assert res.json()["sample_count"] == 19
+    assert res.json()["recommended_threshold"] == 0.8
+
+
+async def test_calibration_only_looks_back_as_far_as_asked(tenant):
+    monitor = await monitor_with_scores(tenant, [0.7] * 19, days_ago=20)
+
+    res = await calibrate(tenant, monitor["id"])
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "not_enough_scores"
+    assert "at least 19 healthy scores, found 0" in res.json()["error"]["message"]
+    res = await calibrate(tenant, monitor["id"], days=30)
+    assert res.json()["recommended_threshold"] == 0.7
+
+
+async def test_calibration_needs_enough_scores_for_the_target(tenant):
+    monitor = await monitor_with_scores(tenant, [0.7] * 18)
+
+    assert (await calibrate(tenant, monitor["id"])).status_code == 422
+    assert (await calibrate(tenant, monitor["id"], target_fpr=0.1)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "body", [
+        {"target_fpr": 0},
+        {"target_fpr": 5e-324},
+        {"target_fpr": 1},
+        {"days": 0},
+        {"days": 91},
+        {"grader": ""},
+    ]
+)
+async def test_calibration_refuses_invalid_settings(tenant, body):
+    monitor = await make_monitor(tenant)
+    res = await calibrate(tenant, monitor["id"], **body)
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] != "not_enough_scores"
+
+
+async def test_calibration_is_tenant_isolated(tenant_factory):
+    owner, other = await tenant_factory(), await tenant_factory()
+    monitor = await monitor_with_scores(owner, [0.7] * 19)
+
+    assert (await calibrate(other, monitor["id"])).status_code == 404
+    assert (await calibrate(owner, uuid.uuid4())).status_code == 404
+
+
 async def test_anchor_scores_are_no_part_of_the_live_scores(tenant):
     monitor = await make_monitor(tenant)
     trace_id = await insert_trace(tenant.project_id)
@@ -945,3 +1044,16 @@ async def test_anchor_scores_are_no_part_of_the_live_scores(tenant):
 
     samples = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/samples")).json()
     assert [s["scores"] for s in samples] == [{"tone": {"score": 1.0}}]
+
+
+async def test_anchor_scores_take_no_room_in_a_calibration(tenant, monkeypatch):
+    monkeypatch.setattr(monitors, "MAX_CALIBRATION_ROWS", 20)
+    monitor = await monitor_with_scores(tenant, [0.9] * 20)
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"$anchor": {"item_id": "i", "scores": {"valid_json": {"score": 0.0}}}},
+    )
+
+    res = await calibrate(tenant, monitor["id"])
+    assert res.json() == {"recommended_threshold": 0.9, "sample_count": 20, "target_fpr": 0.05}
