@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from anvil_api.db import engine
+from anvil_api.routers import monitors
 from sqlalchemy import text
 
 from .conftest import requires_services
@@ -1027,3 +1028,32 @@ async def test_calibration_is_tenant_isolated(tenant_factory):
 
     assert (await calibrate(other, monitor["id"])).status_code == 404
     assert (await calibrate(owner, uuid.uuid4())).status_code == 404
+
+
+async def test_anchor_scores_are_no_part_of_the_live_scores(tenant):
+    monitor = await make_monitor(tenant)
+    trace_id = await insert_trace(tenant.project_id)
+    await insert_score(monitor["id"], trace_id, {"tone": {"score": 1.0}})
+    await insert_score(
+        monitor["id"], trace_id, {"$anchor": {"item_id": "i", "scores": {"tone": {"score": 0.0}}}}
+    )
+
+    series = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/scores")).json()
+    assert series["graders"] == ["tone"]
+    assert [(b["mean_score"], b["sample_count"]) for b in series["buckets"]] == [(1.0, 1)]
+
+    samples = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/samples")).json()
+    assert [s["scores"] for s in samples] == [{"tone": {"score": 1.0}}]
+
+
+async def test_anchor_scores_take_no_room_in_a_calibration(tenant, monkeypatch):
+    monkeypatch.setattr(monitors, "MAX_CALIBRATION_ROWS", 20)
+    monitor = await monitor_with_scores(tenant, [0.9] * 20)
+    await insert_score(
+        monitor["id"],
+        await insert_trace(tenant.project_id),
+        {"$anchor": {"item_id": "i", "scores": {"valid_json": {"score": 0.0}}}},
+    )
+
+    res = await calibrate(tenant, monitor["id"])
+    assert res.json() == {"recommended_threshold": 0.9, "sample_count": 20, "target_fpr": 0.05}

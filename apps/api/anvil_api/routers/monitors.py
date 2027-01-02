@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth import Caller, current_caller
@@ -268,6 +268,12 @@ def _build_score_series(rows, grain: str = "day") -> MonitorScoreSeries:
     return MonitorScoreSeries(buckets=series, graders=sorted(graders))
 
 
+# The worker stores the scores of anchor items under this one key (issue #286,
+# `anvil_worker/tables.py`). They test the judge, so they are no part of the live scores.
+ANCHOR_KEY = "$anchor"
+IS_ANCHOR = func.coalesce(MonitorScore.scores.has_key(ANCHOR_KEY), False)
+
+
 @router.get("/monitors/{monitor_id}/scores", response_model=MonitorScoreSeries)
 async def monitor_score_series(
     monitor_id: uuid.UUID,
@@ -300,7 +306,11 @@ async def monitor_score_series(
         anchor = until_utc or datetime.now(UTC)
         since_utc = anchor - timedelta(days=days)
 
-    filters = [MonitorScore.monitor_id == monitor.id, MonitorScore.created_at >= since_utc]
+    filters = [
+        MonitorScore.monitor_id == monitor.id,
+        MonitorScore.created_at >= since_utc,
+        ~IS_ANCHOR,
+    ]
     if until_utc is not None:
         filters.append(MonitorScore.created_at <= until_utc)
 
@@ -332,6 +342,7 @@ async def calibrate_monitor_threshold(
         .where(
             MonitorScore.monitor_id == monitor.id,
             MonitorScore.created_at >= datetime.now(UTC) - timedelta(days=body.days),
+            ~IS_ANCHOR,
         )
         .order_by(MonitorScore.created_at.desc())
         .limit(MAX_CALIBRATION_ROWS)
@@ -368,7 +379,7 @@ async def monitor_samples(
     monitor = await owned_monitor(monitor_id, caller, session)
     rows = await session.execute(
         select(MonitorScore)
-        .where(MonitorScore.monitor_id == monitor.id)
+        .where(MonitorScore.monitor_id == monitor.id, ~IS_ANCHOR)
         .order_by(MonitorScore.created_at.desc())
         .limit(limit)
     )

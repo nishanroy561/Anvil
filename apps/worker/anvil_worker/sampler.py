@@ -3,6 +3,9 @@
 Polls every 30s for due monitors (UTC cron), claims `last_run_at`
 conditionally, anti-joins `monitor_scores` so traces are graded at most once per
 monitor, and writes results to `monitor_scores`.
+
+A monitor with an anchor dataset also grades the same few recorded answers again and
+again. Those answers never change, so when their scores move, the judge has moved.
 """
 
 import asyncio
@@ -10,13 +13,22 @@ import logging
 import random
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, func, select, update
 
 from .db import transaction
 from .graders import GradeContext, run_grader
 from .metrics import MONITOR_SAMPLES
-from .tables import monitor_configs, monitor_scores, traces
+from .tables import (
+    ANCHOR_KEY,
+    dataset_items,
+    datasets,
+    is_anchor_score,
+    monitor_configs,
+    monitor_scores,
+    traces,
+)
 from .trace_spans import load_spans
 
 log = logging.getLogger(__name__)
@@ -25,6 +37,9 @@ TICK_S = 30
 
 # Per-monitor cap per cycle to bound judge spend on traffic spikes.
 MAX_PER_RUN = 50
+
+# Anchor items graded per cycle, on top of the cap for live traffic.
+MAX_ANCHORS_PER_RUN = 20
 
 # Traces whose spans are loaded per query, to bound memory.
 SPAN_BATCH = 5
@@ -89,7 +104,7 @@ async def candidates(monitor: dict, limit: int = MAX_PER_RUN * 4) -> list[dict]:
     """Recent traces in this project that this monitor has not already scored."""
     since = _now() - timedelta(minutes=LOOKBACK_MINUTES)
     already = select(monitor_scores.c.trace_id).where(
-        monitor_scores.c.monitor_id == monitor["id"]
+        monitor_scores.c.monitor_id == monitor["id"], ~is_anchor_score()
     )
     async with transaction() as conn:
         rows = await conn.execute(
@@ -114,7 +129,11 @@ def sample(rows: list[dict], rate: float, cap: int = MAX_PER_RUN) -> list[dict]:
 
 
 async def score_trace(
-    monitor: dict, trace: dict, model_factory=None, spans: list[dict] | None = None
+    monitor: dict,
+    trace: dict,
+    model_factory=None,
+    spans: list[dict] | None = None,
+    expected_output: Any = None,
 ) -> dict:
     """Grades one trace's root input/output and spans. Never raises."""
     graders = (monitor.get("grader_config") or {}).get("graders", [])
@@ -122,7 +141,7 @@ async def score_trace(
     context = GradeContext(
         input=trace.get("input"),
         # Live traffic has no expected_output; reference-comparing graders error.
-        expected_output=None,
+        expected_output=expected_output,
         metadata=trace.get("metadata"),
         model_factory=model_factory,
         cost_usd=float(raw_cost) if raw_cost is not None else None,
@@ -170,6 +189,102 @@ async def run_monitor(monitor: dict, model_factory=None) -> int:
     return len(scored)
 
 
+async def anchors_due(monitor: dict, now: datetime | None = None) -> bool:
+    """Whether the monitor has anchors and its cadence has passed since they were last graded."""
+    cadence = monitor.get("anchor_cadence_minutes")
+    if monitor.get("anchor_dataset_id") is None or cadence is None:
+        return False
+    async with transaction() as conn:
+        last = await conn.scalar(
+            select(func.max(monitor_scores.c.created_at)).where(
+                monitor_scores.c.monitor_id == monitor["id"], is_anchor_score()
+            )
+        )
+    if last is None:
+        return True
+    # A cycle starts up to a tick late. Without some slack, an hourly cadence on a
+    # ten-minute monitor would often wait for the seventh cycle.
+    slack = timedelta(seconds=2 * TICK_S)
+    return (now or _now()) - last >= timedelta(minutes=cadence) - slack
+
+
+async def anchor_items(monitor: dict, limit: int) -> list[dict]:
+    """The traces behind the monitor's anchor items, with each item's input and reference.
+
+    `monitor_scores` needs a trace, so an item without one can't be an anchor. Ordering by
+    id picks the same items every time, which lets their scores be compared one by one.
+    """
+    async with transaction() as conn:
+        rows = await conn.execute(
+            select(
+                traces,
+                dataset_items.c.id.label("item_id"),
+                dataset_items.c.input.label("item_input"),
+                dataset_items.c.expected_output.label("expected_output"),
+                dataset_items.c.metadata.label("item_metadata"),
+            )
+            .select_from(
+                dataset_items.join(datasets, datasets.c.id == dataset_items.c.dataset_id).join(
+                    traces, traces.c.id == dataset_items.c.source_trace_id
+                )
+            )
+            .where(
+                dataset_items.c.dataset_id == monitor["anchor_dataset_id"],
+                datasets.c.project_id == monitor["project_id"],
+                traces.c.project_id == monitor["project_id"],
+            )
+            .order_by(dataset_items.c.id)
+            .limit(limit)
+        )
+        return [dict(r) for r in rows.mappings()]
+
+
+async def run_anchors(monitor: dict, model_factory=None) -> int:
+    """Grade the monitor's anchor items if they are due. Returns how many were graded.
+
+    Called once per claimed cycle, so two workers don't both pay for it.
+    """
+    graders = (monitor.get("grader_config") or {}).get("graders", [])
+    started = _now()
+    if not graders or not await anchors_due(monitor, started):
+        return 0
+    items = await anchor_items(monitor, MAX_ANCHORS_PER_RUN)
+    if not items:
+        log.warning("monitor %s: no item of its anchor dataset has a trace", monitor["name"])
+        return 0
+
+    scored = []
+    for start in range(0, len(items), SPAN_BATCH):
+        batch = items[start : start + SPAN_BATCH]
+        spans = await load_spans(monitor["project_id"], [i["id"] for i in batch])
+        for item in batch:
+            metadata = item["item_metadata"] or {}
+            answer = {
+                **item,
+                "input": item["item_input"],
+                # As when an eval run re-scores the item (ADR-0018).
+                "output": metadata.get("recorded_output", item["output"]),
+                "metadata": metadata,
+            }
+            row = await score_trace(
+                monitor, answer, model_factory, spans.get(item["id"]), item["expected_output"]
+            )
+            row["scores"] = {
+                ANCHOR_KEY: {
+                    "item_id": str(item["item_id"]),
+                    "dataset_id": str(monitor["anchor_dataset_id"]),
+                    "scores": row["scores"],
+                }
+            }
+            # One time for the whole pass. It groups the rows, and the cadence counts from it.
+            row["created_at"] = started
+            scored.append(row)
+    async with transaction() as conn:
+        await conn.execute(monitor_scores.insert(), scored)
+    log.info("monitor %s graded %d anchor items", monitor["name"], len(scored))
+    return len(scored)
+
+
 class Sampler:
     """The 30-second loop. Owns no state beyond a stop flag."""
 
@@ -189,6 +304,10 @@ class Sampler:
                 total += await run_monitor(monitor, self.model_factory)
             except Exception:
                 log.exception("monitor %s failed", monitor.get("name"))
+            try:
+                await run_anchors(monitor, self.model_factory)
+            except Exception:
+                log.exception("anchors of monitor %s failed", monitor.get("name"))
         return total
 
     async def run(self) -> None:
