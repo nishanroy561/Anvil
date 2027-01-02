@@ -3,7 +3,9 @@ version: 1
 
 reviews:
   enabled: true
-  sensitivity: low
+  sensitivity: medium
+  senior_reviewers:
+    - nishanroy561
   incremental_commits: true
   check_drafts: false
   architecture_diagrams: false
@@ -48,3 +50,8 @@ reviews:
 
 pr_descriptions:
   generate: false
+
+issues:
+  fix_with_cubic_buttons: false
+  pr_comment_fixes: false
+  auto_fix: off
