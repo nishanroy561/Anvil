@@ -56,11 +56,8 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
         <div className="flex items-baseline gap-3">
           <h1 className="font-display text-base font-semibold tracking-tight">Datasets</h1>
-          {datasets && (
-            <span className="font-mono text-2xs text-ink-faint">{datasets.length}</span>
-          )}
+          {datasets && <span className="font-mono text-2xs text-ink-faint">{datasets.length}</span>}
         </div>
-
         <form onSubmit={onCreate} className="flex items-center gap-2">
           <label htmlFor="new-dataset" className="sr-only">
             New dataset name
@@ -96,8 +93,8 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
             </h2>
 
             <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-              Datasets store examples of your AI application's inputs and outputs.
-              Use them to evaluate your application's quality with different graders.
+              Datasets store examples of your AI application&apos;s inputs and outputs.
+              Use them to evaluate your application&apos;s quality with different graders.
               Create your first dataset to get started.
             </p>
 
@@ -118,7 +115,6 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
             <span className="text-right">Created</span>
             <span />
           </div>
-
           {datasets.map((d) => (
             <div
               key={d.id}
@@ -130,15 +126,10 @@ export default function DatasetsPage({ params }: { params: { projectId: string }
               >
                 {d.name}
               </Link>
-
-              <span className="text-right font-mono text-2xs text-ink">
-                {d.item_count}
-              </span>
-
+              <span className="text-right font-mono text-2xs text-ink">{d.item_count}</span>
               <span className="text-right font-mono text-2xs text-ink-muted">
                 {formatDateTime(d.created_at)}
               </span>
-
               <button
                 type="button"
                 onClick={() => onDelete(d)}

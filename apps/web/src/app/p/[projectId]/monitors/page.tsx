@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { listMonitors } from "@/lib/api";
@@ -28,17 +28,10 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
         <div className="flex items-baseline gap-3">
           <h1 className="font-display text-base font-semibold tracking-tight">Monitors</h1>
           {monitors && (
-            <span className="font-mono text-2xs text-ink-faint">
-              {monitors.length} configured
-            </span>
+            <span className="font-mono text-2xs text-ink-faint">{monitors.length} configured</span>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={() => setCreating((v) => !v)}
-          className="btn-ember"
-        >
+        <button type="button" onClick={() => setCreating((v) => !v)} className="btn-ember">
           {creating ? "Close" : "New monitor"}
         </button>
       </header>
@@ -88,9 +81,7 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
             </div>
           </div>
         ) : (
-          monitors.map((m) => (
-            <MonitorCard key={m.id} monitor={m} onChanged={load} />
-          ))
+          monitors.map((m) => <MonitorCard key={m.id} monitor={m} onChanged={load} />)
         )}
       </div>
     </div>
