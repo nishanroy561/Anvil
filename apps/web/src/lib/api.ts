@@ -18,6 +18,8 @@ import type {
   Monitor,
   MonitorSample,
   MonitorScoreSeries,
+  PowerEstimate,
+  PowerEstimateParams,
   Project,
   Prompt,
   PromptContent,
@@ -160,6 +162,19 @@ export async function exportTraces(
   query.set("format", format);
   const res = await requestResponse(`/v1/projects/${encodeURIComponent(projectId)}/traces/export?${query}`);
   return res.blob();
+}
+
+/** How many dataset items a comparison needs to detect `mde` at the given power. */
+export function getPowerEstimate(projectId: string, params: PowerEstimateParams): Promise<PowerEstimate> {
+  const query = new URLSearchParams({ mde: String(params.mde) });
+  if (params.baselineStd !== undefined) query.set("baseline_std", String(params.baselineStd));
+  if (params.baselineRate !== undefined) query.set("baseline_rate", String(params.baselineRate));
+  if (params.alpha !== undefined) query.set("alpha", String(params.alpha));
+  if (params.power !== undefined) query.set("power", String(params.power));
+  if (params.correlation !== undefined) query.set("correlation", String(params.correlation));
+  return request<PowerEstimate>(
+    `/v1/projects/${encodeURIComponent(projectId)}/evals/power-estimate?${query}`,
+  );
 }
 
 export const getTrace = (traceId: string) => request<TraceDetail>(`/v1/traces/${traceId}`);

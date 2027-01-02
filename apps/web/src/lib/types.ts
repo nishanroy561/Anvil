@@ -199,6 +199,27 @@ export interface Dataset {
   item_count: number;
 }
 
+export interface PowerEstimate {
+  required_n: number;
+  mode: "paired" | "unpaired";
+  mde: number;
+  baseline_std: number;
+  alpha: number;
+  power: number;
+  correlation: number | null;
+  note: string;
+}
+
+export interface PowerEstimateParams {
+  /** Target shift to detect, as a fraction of the score scale (0 < mde <= 1). */
+  mde: number;
+  baselineStd?: number;
+  baselineRate?: number;
+  alpha?: number;
+  power?: number;
+  correlation?: number;
+}
+
 export interface DatasetItem {
   id: string;
   dataset_id: string;
