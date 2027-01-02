@@ -1,14 +1,16 @@
 """The eval cache in a run: which calls it saves, and which it must not (issue #292)."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from anvil_worker import eval_cache as cache_module
+from anvil_worker import retention
 from anvil_worker.db import engine
 from anvil_worker.eval_cache import EvalCache, generation_key, judge_key
 from anvil_worker.eval_runner import EvalRunner
 from anvil_worker.graders import GradeContext, load_graders
-from anvil_worker.tables import eval_cache, eval_results, eval_runs
+from anvil_worker.tables import eval_cache, eval_results, eval_runs, projects
 from sqlalchemy import delete, select, update
 
 from .conftest import requires_services
@@ -212,6 +214,36 @@ async def test_writing_the_same_key_twice_keeps_one_row(project_factory):
         await conn.execute(delete(eval_cache))
     assert await cache.get("k" * 64) is None
     assert (cache.hits, cache.misses) == (1, 1)
+
+
+@requires_services
+@pytest.mark.parametrize(
+    ("project_days", "global_days", "kept"),
+    [(None, None, [1, 8, 29]), (7, None, [1]), (None, 7, [1]), (365, 7, [1, 8, 29]), (None, 0, [1, 8, 29])],
+)
+async def test_old_rows_are_deleted(project_factory, monkeypatch, project_days, global_days, kept):
+    settings = retention.get_settings()
+    monkeypatch.setattr(settings, "retention_days", global_days)
+    monkeypatch.setattr(settings, "retention_batch_size", 1)
+    project_id = await project_factory()
+    now = datetime.now(UTC)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(projects).where(projects.c.id == project_id).values(retention_days=project_days)
+        )
+    cache = EvalCache(project_id)
+    for age in (1, 8, 29, 31, 40):
+        await cache.put("generate", str(age), {"age": age}, None, None)
+        async with engine.begin() as conn:
+            await conn.execute(
+                update(eval_cache)
+                .where(eval_cache.c.cache_key == str(age))
+                .values(created_at=now - timedelta(days=age))
+            )
+    assert await retention.sweep_eval_cache(now) == 5 - len(kept)
+    async with engine.begin() as conn:
+        payloads = (await conn.execute(select(eval_cache.c.payload))).scalars().all()
+    assert sorted(p["age"] for p in payloads) == kept
 
 
 def test_generation_key_depends_on_everything_the_model_is_sent():
