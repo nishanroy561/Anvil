@@ -77,7 +77,7 @@ If you want to contribute without writing application code, pick a bounded task 
 > unassigned issue to auto-assign yourself before writing code or opening a PR
 > (limit: **2** open assigned issues at a time; comment **`/unclaim`** or
 > **`/unassign`** anytime to release, and idle claims with no open PR
-> auto-release after **7 days**).
+> auto-release after **5 days**).
 
 - Look for issues labeled **`SWoC27`**, **`woc-2027`**, **`good first issue`**,
   or **`help wanted`** on
