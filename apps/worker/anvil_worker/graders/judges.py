@@ -24,6 +24,10 @@ MAX_ATTEMPTS = 4
 BASE_BACKOFF_S = 1.0
 MAX_BACKOFF_S = 60.0
 
+# Bounds on the span summary that trace judges put in their prompt.
+MAX_FIELD_CHARS = 500
+MAX_SUMMARY_CHARS = 24_000
+
 
 class Verdict(BaseModel):
     """The judge's structured reply — the only shape a judge may return."""
@@ -47,6 +51,56 @@ def _text(value: Any) -> str:
     import json
 
     return json.dumps(value, ensure_ascii=False)[:8000]
+
+
+def _clip(value: Any) -> str:
+    text = _text(value)
+    if len(text) <= MAX_FIELD_CHARS:
+        return text
+    return text[:MAX_FIELD_CHARS] + "...[truncated]"
+
+
+def _span_block(step: int, span: dict) -> str:
+    lines = [
+        f"Step {step}: id={span.get('id')} parent={span.get('parent_span_id')} "
+        f"type={span.get('type')} name={_clip(span.get('name'))} status={span.get('status')}"
+    ]
+    for key in ("input", "output", "error"):
+        if span.get(key) is not None:
+            lines.append(f"  {key}: {_clip(span[key])}")
+    return "\n".join(lines)
+
+
+def _summarize_spans(spans: list[dict]) -> tuple[str, int]:
+    """Render spans for a prompt. Returns (summary, number of spans left out).
+
+    Over the size limit, failed steps are kept first, then steps from both ends.
+    Every gap is marked, so the judge knows it is not seeing the whole run.
+    """
+    blocks = [_span_block(step, span) for step, span in enumerate(spans, start=1)]
+    ends = [i for pair in zip(range(len(spans)), reversed(range(len(spans))), strict=True) for i in pair]
+    failed = [i for i, span in enumerate(spans) if span.get("error") is not None]
+
+    kept: set[int] = set()
+    used = 0
+    for i in [*failed, *ends]:
+        if i not in kept and used + len(blocks[i]) <= MAX_SUMMARY_CHARS:
+            kept.add(i)
+            used += len(blocks[i])
+
+    parts: list[str] = []
+    gap = 0
+    for i, block in enumerate(blocks):
+        if i not in kept:
+            gap += 1
+            continue
+        if gap:
+            parts.append(f"[{gap} steps omitted]")
+            gap = 0
+        parts.append(block)
+    if gap:
+        parts.append(f"[{gap} steps omitted]")
+    return "\n".join(parts), len(spans) - len(kept)
 
 
 def _is_retryable(exc: Exception) -> bool:

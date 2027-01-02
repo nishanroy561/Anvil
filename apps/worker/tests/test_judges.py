@@ -154,3 +154,30 @@ def test_both_calls_are_traced_with_the_winner_in_the_callers_terms(monkeypatch)
     assert [t.name for t in traces] == ["judge:pairwise"] * 2
     assert [t.output["score"] for t in traces] == [0.0, 0.0]
     assert traces[0].input != traces[1].input
+
+
+def span(step, **extra):
+    return {"id": f"span-{step}", "name": f"step {step}", "type": "tool", **extra}
+
+
+def test_span_summary_lists_every_step_in_order():
+    summary, omitted = judges._summarize_spans([span(1, input="query"), span(2, error="boom")])
+    assert omitted == 0
+    assert summary.index("id=span-1") < summary.index("id=span-2")
+    assert "input: query" in summary
+    assert "error: boom" in summary
+
+
+def test_span_summary_truncates_long_fields():
+    summary, _ = judges._summarize_spans([span(1, output="x" * 5000)])
+    assert "...[truncated]" in summary
+    assert len(summary) < 1000
+
+
+def test_span_summary_keeps_failed_steps_and_both_ends(monkeypatch):
+    monkeypatch.setattr(judges, "MAX_SUMMARY_CHARS", 300)
+    spans = [span(n, error="boom" if n == 10 else None) for n in range(1, 21)]
+    summary, omitted = judges._summarize_spans(spans)
+    assert omitted > 0
+    assert all(f"id=span-{n} " in summary for n in (1, 10, 20))
+    assert "steps omitted]" in summary
