@@ -18,11 +18,12 @@ from anvil_worker.sampler import Sampler, is_due, run_monitor, sample
 from anvil_worker.tables import (
     alert_events,
     alert_rules,
+    datasets,
     monitor_configs,
     monitor_scores,
     traces,
 )
-from sqlalchemy import insert, select, text
+from sqlalchemy import insert, select, text, update
 
 from .conftest import requires_services
 
@@ -154,6 +155,42 @@ def test_sampling_is_capped_per_run():
     """A traffic spike must not become a judge bill."""
     rows = [{"id": i} for i in range(10_000)]
     assert len(sample(rows, 1.0)) == sampler_mod.MAX_PER_RUN
+
+
+async def test_monitor_config_exposes_anchor_and_drift_fields(project_factory):
+    project_id = await project_factory()
+    monitor = await make_monitor(project_id)
+    assert monitor["anchor_dataset_id"] is None
+    assert monitor["anchor_cadence_minutes"] is None
+    assert monitor["drift_mode"] == "threshold"
+
+    dataset_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            insert(datasets).values(
+                id=dataset_id,
+                project_id=project_id,
+                name="anchors",
+                created_at=now(),
+            )
+        )
+        await conn.execute(
+            update(monitor_configs)
+            .where(monitor_configs.c.id == monitor["id"])
+            .values(
+                anchor_dataset_id=dataset_id,
+                anchor_cadence_minutes=15,
+                drift_mode="e_process",
+            )
+        )
+        row = (
+            await conn.execute(
+                select(monitor_configs).where(monitor_configs.c.id == monitor["id"])
+            )
+        ).mappings().one()
+    assert row["anchor_dataset_id"] == dataset_id
+    assert row["anchor_cadence_minutes"] == 15
+    assert row["drift_mode"] == "e_process"
 
 
 async def test_a_monitor_scores_recent_traces(project_factory):
