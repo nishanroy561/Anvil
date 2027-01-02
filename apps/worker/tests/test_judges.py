@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from anvil_worker import dogfood
-from anvil_worker.graders import GradeContext, judges
+from anvil_worker.graders import GradeContext, get_grader, judges
 from anvil_worker.graders.judges import PairwiseVerdict, judge_pairwise
 
 
@@ -154,3 +154,91 @@ def test_both_calls_are_traced_with_the_winner_in_the_callers_terms(monkeypatch)
     assert [t.name for t in traces] == ["judge:pairwise"] * 2
     assert [t.output["score"] for t in traces] == [0.0, 0.0]
     assert traces[0].input != traces[1].input
+
+
+def span(step, **extra):
+    return {"id": f"span-{step}", "name": f"step {step}", "type": "tool", **extra}
+
+
+def test_span_summary_lists_every_step_in_order():
+    summary, omitted = judges._summarize_spans([span(1, input="query"), span(2, error="boom")])
+    assert omitted == 0
+    assert summary.index("id=span-1") < summary.index("id=span-2")
+    assert "input: query" in summary
+    assert "error: boom" in summary
+
+
+def test_span_summary_truncates_long_fields():
+    summary, _ = judges._summarize_spans([span(1, output="x" * 5000)])
+    assert "...[truncated]" in summary
+    assert len(summary) < 1000
+
+
+def test_span_summary_keeps_failed_steps_and_both_ends(monkeypatch):
+    monkeypatch.setattr(judges, "MAX_SUMMARY_CHARS", 300)
+    spans = [span(n, error="boom" if n == 10 else None) for n in range(1, 21)]
+    summary, omitted = judges._summarize_spans(spans)
+    assert omitted > 0
+    assert all(f"id=span-{n} " in summary for n in (1, 10, 20))
+    assert "steps omitted]" in summary
+
+
+class FakeStructured:
+    """Returns one fixed structured reply and remembers the prompt."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.prompts = []
+
+    async def ainvoke(self, prompt):
+        self.prompts.append(prompt)
+        return self.reply
+
+
+def grade_trace(grader, reply, spans):
+    model = FakeStructured(reply)
+    context = GradeContext(input="book a flight", spans=spans, model_factory=lambda _name: model)
+    result = asyncio.run(grader.grade("done", context, {"model": "claude-sonnet-5"}))
+    return result, model
+
+
+def mast_reply(category="none", failure_mode="none", score=1.0):
+    return {"score": score, "category": category, "failure_mode": failure_mode, "reasoning": "r"}
+
+
+@pytest.mark.parametrize(
+    ("reply", "passed"),
+    [
+        (mast_reply(), True),
+        (mast_reply("task_verification", "premature_termination", 0.0), False),
+    ],
+)
+def test_mast_reports_the_category_and_mode(reply, passed):
+    result, model = grade_trace(judges.MastFailureClassifier(), reply, [span(1)])
+    assert result.score == reply["score"]
+    assert result.detail["category"] == reply["category"]
+    assert result.detail["failure_mode"] == reply["failure_mode"]
+    assert result.detail["passed"] is passed
+    assert "id=span-1" in model.prompts[0]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        mast_reply("system_design", "step_repetition", 1.0),
+        mast_reply("system_design", "premature_termination", 0.0),
+    ],
+)
+def test_mast_rejects_a_contradictory_verdict(reply):
+    with pytest.raises(ValueError):
+        grade_trace(judges.MastFailureClassifier(), reply, [span(1)])
+
+
+@pytest.mark.parametrize("spans", [None, []])
+def test_mast_needs_spans(spans):
+    with pytest.raises(ValueError, match="spans"):
+        grade_trace(judges.MastFailureClassifier(), mast_reply(), spans)
+
+
+def test_mast_failure_classifier_is_registered_as_a_judge():
+    assert get_grader("mast_failure_classifier").kind == "judge"
