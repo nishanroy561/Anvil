@@ -77,6 +77,8 @@ def trace(
         session_id=session_id,
         user_ref=user_ref,
     )
+    # A stream finishing after this block re-sends the trace to the same client.
+    obj._client = client
     token = _current_trace.set(obj)
     span_token = _current_span.set(None)
     try:

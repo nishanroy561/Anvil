@@ -413,29 +413,6 @@ def test_one_shot_iterator_messages_are_not_consumed(client, validate_batch):
     assert trace["spans"][0]["input"] is None
 
 
-@pytest.mark.parametrize("exploding_messages", [False, True])
-def test_streaming_passthrough(client, exploding_messages):
-    inspected = False
-
-    class ExplodingMessages(list):
-        def __iter__(self):
-            nonlocal inspected
-            inspected = True
-            raise RuntimeError("messages must not be inspected")
-
-    messages = ExplodingMessages() if exploding_messages else [{"role": "user", "content": "s"}]
-    chunks = ["a", "b", "c"]
-    stream = iter(chunks)
-    fake = wrap_openai(FakeOpenAI(lambda **_: stream))
-
-    result = fake.chat.completions.create(model="m", messages=messages, stream=True)
-    assert result is stream
-    assert not inspected
-    assert len(fake.chat.completions.calls) == 1
-    assert queued(client) == []
-    assert list(result) == chunks
-
-
 def test_optional_dependency_imports_without_openai_installed():
     sdk_root = Path(__file__).resolve().parents[1]
     script = (
@@ -487,7 +464,7 @@ def test_redaction_and_caller_mutation_isolation(validate_batch):
 
 
 @pytest.mark.parametrize("decorated", [False, True])
-def test_async_create_is_left_unwrapped(client, decorated):
+def test_async_non_streaming_calls_are_not_traced(client, decorated):
     calls = 0
     raw_response = make_response("async response")
 
@@ -510,8 +487,6 @@ def test_async_create_is_left_unwrapped(client, decorated):
     async_client = SimpleNamespace(chat=SimpleNamespace(completions=AsyncCompletions()))
     wrapped = wrap_openai(async_client)
     assert wrapped is async_client
-    assert "create" not in wrapped.chat.completions.__dict__
-    assert wrapped.chat.completions.create.__func__ is AsyncCompletions.create
 
     coro = wrapped.chat.completions.create(model="m", messages=[])
     assert queued(client) == [], "must not emit a trace before awaiting"

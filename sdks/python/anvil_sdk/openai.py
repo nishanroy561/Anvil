@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, TypeVar
 
+from ._stream import Delta, StreamSpan, TracedAsyncStream, TracedStream
 from ._tracer import _current_span, _current_trace, current_span, current_trace, span
 
 __all__ = ["wrap_openai"]
@@ -233,32 +234,104 @@ def _llm_span(raw_model: Any, raw_messages: Any) -> Iterator[Callable[[Any], Non
             _restore_context(prev_trace, prev_span)
 
 
-def wrap_openai(client: ClientT) -> ClientT:
-    """Instrument a synchronous OpenAI-compatible client instance in place.
+def _stream_delta(chunk: Any) -> Delta:
+    text, started = None, False
+    for choice in getattr(chunk, "choices", None) or []:
+        if getattr(choice, "index", 0) != 0:
+            continue
+        delta = getattr(choice, "delta", None)
+        content = getattr(delta, "content", None)
+        text = content if isinstance(content, str) else None
+        started = bool(
+            text or getattr(delta, "tool_calls", None) or getattr(delta, "refusal", None)
+        )
+    # Usage arrives in a last chunk, only with stream_options={"include_usage": True}.
+    usage = getattr(chunk, "usage", None)
+    return Delta(
+        text=text,
+        started=started,
+        model=_clean_model(getattr(chunk, "model", None)),
+        tokens_in=_clean_tokens(getattr(usage, "prompt_tokens", None)),
+        tokens_out=_clean_tokens(getattr(usage, "completion_tokens", None)),
+    )
 
-    Wraps `client.chat.completions.create` for non-streaming calls and returns
-    the same client instance. Repeated calls are idempotent. Streaming
-    (`stream=True`), standard async clients, and unsupported shapes pass through.
+
+def _start_stream(kwargs: dict) -> StreamSpan | None:
+    try:
+        return StreamSpan(
+            SPAN_NAME,
+            _stream_delta,
+            _snapshot_messages(kwargs.get("messages")),
+            _clean_model(kwargs.get("model")),
+        )
+    except Exception:  # noqa: BLE001
+        log.debug("anvil: failed to start OpenAI stream span", exc_info=True)
+        return None
+
+
+def _traced(result: Any, recorder: StreamSpan | None) -> Any:
+    if recorder is None:
+        return result
+    # `with_raw_response` also passes stream=True but returns a response object.
+    if hasattr(type(result), "__aiter__"):
+        return TracedAsyncStream(result, recorder)
+    if hasattr(type(result), "__iter__"):
+        return TracedStream(result, recorder)
+    recorder.discard()
+    return result
+
+
+def wrap_openai(client: ClientT) -> ClientT:
+    """Instrument an OpenAI-compatible client instance in place.
+
+    Wraps `client.chat.completions.create` and returns the same client instance.
+    Repeated calls are idempotent. Synchronous calls are traced, streaming or
+    not. On async clients only `stream=True` is traced; other calls and
+    unsupported shapes pass through.
     """
     try:
         completions = getattr(getattr(client, "chat", None), "completions", None)
         if completions is None:
             return client
         original_create = getattr(completions, "create", None)
-        if not callable(original_create) or _is_async_callable(original_create):
+        if not callable(original_create):
             return client
         if getattr(original_create, _WRAPPED_ATTR, None) is _WRAPPED_MARKER:
             return client
 
-        @functools.wraps(original_create)
-        def wrapped(*args: Any, **kwargs: Any) -> Any:
-            if kwargs.get("stream") is True:
-                return original_create(*args, **kwargs)
+        if _is_async_callable(original_create):
 
-            with _llm_span(kwargs.get("model"), kwargs.get("messages")) as record_response:
-                response = original_create(*args, **kwargs)
-                record_response(response)
-            return response
+            @functools.wraps(original_create)
+            async def wrapped(*args: Any, **kwargs: Any) -> Any:
+                if kwargs.get("stream") is not True:
+                    return await original_create(*args, **kwargs)
+                recorder = _start_stream(kwargs)
+                try:
+                    result = await original_create(*args, **kwargs)
+                except BaseException as exc:
+                    if recorder is not None:
+                        recorder.finish(exc)
+                    raise
+                return _traced(result, recorder)
+
+        else:
+
+            @functools.wraps(original_create)
+            def wrapped(*args: Any, **kwargs: Any) -> Any:
+                if kwargs.get("stream") is True:
+                    recorder = _start_stream(kwargs)
+                    try:
+                        result = original_create(*args, **kwargs)
+                    except BaseException as exc:
+                        if recorder is not None:
+                            recorder.finish(exc)
+                        raise
+                    return _traced(result, recorder)
+
+                with _llm_span(kwargs.get("model"), kwargs.get("messages")) as record_response:
+                    response = original_create(*args, **kwargs)
+                    record_response(response)
+                return response
 
         setattr(wrapped, _WRAPPED_ATTR, _WRAPPED_MARKER)
         completions.create = wrapped
