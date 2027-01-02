@@ -7,6 +7,7 @@ with jittered backoff, and optionally traces calls via `dogfood.trace_judge`.
 import asyncio
 import logging
 import random
+import statistics
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -211,6 +212,9 @@ async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) 
             "pass_votes": pass_votes,
             "fail_votes": fail_votes,
             "tie": is_tie,
+            "sample_scores": [r.score for r in valid],
+            "sample_std": statistics.pstdev(r.score for r in valid),
+            "agreement_rate": max(pass_votes, fail_votes) / len(valid),
             "votes": vote_details,
         },
         reasoning=f"Majority vote ({pass_votes}/{len(valid)} passed): {rep_reasoning}",
