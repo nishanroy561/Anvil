@@ -302,6 +302,7 @@ export interface EvalRun {
   total: number;
   summary: EvalRunSummary | null;
   readiness?: EvalReadiness | null;
+  grader_mean?: number | null;
   created_at: string;
   started_at: string | null;
   completed_at: string | null;

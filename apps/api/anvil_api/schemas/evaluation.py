@@ -173,6 +173,7 @@ class EvalRunOut(BaseModel):
     total: int
     summary: dict | None
     readiness: ReadinessOut | None = None  # computed on detail or opted-in list reads
+    grader_mean: float | None = None  # opted-in mean excluding tautological item scores
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None

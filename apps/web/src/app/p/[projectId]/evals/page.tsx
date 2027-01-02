@@ -73,6 +73,11 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
     return (
       <div className="flex h-screen min-w-0 flex-col">
         {header}
+        {error && (
+          <div className="px-4 pt-3">
+            <ErrorNote message={error} onRetry={load} />
+          </div>
+        )}
         <EvalMatrix key={projectId} projectId={projectId} datasets={datasets} runs={runs} />
       </div>
     );

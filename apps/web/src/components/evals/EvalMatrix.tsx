@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { listEvalMatrixRuns } from "@/lib/api";
-import { formatCost, formatDuration } from "@/lib/format";
+import { formatPerItemCost, formatDuration } from "@/lib/format";
 import { buildRunMatrix, matrixMetrics, modelLabel } from "@/lib/eval-matrix";
 import type { Dataset, EvalRun } from "@/lib/types";
 import { ErrorNote, Spinner } from "@/components/ui";
@@ -21,7 +21,7 @@ function RunCell({ run, projectId }: { run: EvalRun; projectId: string }) {
         <dt className="text-ink-muted">Grader mean</dt><dd className="text-right font-mono">{score(metrics.graderMean)}</dd>
         <dt className="text-ink-muted">Readiness</dt><dd className="text-right font-mono">{score(metrics.readiness)}</dd>
         <dt className="text-ink-muted">p95 latency</dt><dd className="text-right font-mono">{formatDuration(metrics.latency)}</dd>
-        <dt className="text-ink-muted">Cost/item</dt><dd className="text-right font-mono">{formatCost(metrics.cost)}</dd>
+        <dt className="text-ink-muted">Cost/item</dt><dd className="text-right font-mono">{formatPerItemCost(metrics.cost)}</dd>
       </dl>
     </div>
   );

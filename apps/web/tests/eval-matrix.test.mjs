@@ -12,6 +12,7 @@ async function load(path) {
 }
 const { buildRunMatrix, matrixMetrics, modelLabel } = await load("../src/lib/eval-matrix.ts");
 const { listEvalMatrixRuns } = await load("../src/lib/api.ts");
+const { formatPerItemCost } = await load("../src/lib/format.ts");
 function run(id, version, model, extra = {}) {
   return {
     id, name: id, dataset_id: "dataset", status: "completed",
@@ -50,6 +51,7 @@ test("distinct version identities never collapse even with identical labels", ()
 test("metrics use usable grader means, preserve real zeros and exclude unknown price", () => {
   const example = run("a", "v1", "m", {
     readiness: { score: 0 },
+    grader_mean: 0.4,
     summary: { graders: {
       accuracy: { mean: 0, scored_items: 2 }, helpfulness: { mean: 0.8, scored_items: 2 },
       invalid: { mean: 1, scored_items: 2, tautological_items: 2 }, missing: { mean: null, scored_items: 0 },
@@ -57,13 +59,22 @@ test("metrics use usable grader means, preserve real zeros and exclude unknown p
   });
   assert.deepEqual(matrixMetrics(example), { graderMean: 0.4, readiness: 0, latency: 0, cost: null });
   assert.equal(matrixMetrics({ ...example, summary: { ...example.summary, total_cost_usd: 0.2 } }).cost, 0.02);
+  assert.equal(matrixMetrics({ ...example, grader_mean: null }).graderMean, null);
+  assert.equal(matrixMetrics({ ...example, grader_mean: 0 }).graderMean, 0);
   assert.deepEqual(matrixMetrics(run("x", null, null)), { graderMean: null, readiness: null, latency: null, cost: null });
+});
+test("per-item costs preserve tiny nonzero amounts and missing values", () => {
+  assert.equal(formatPerItemCost(0.00000123), "$0.00000123");
+  assert.equal(formatPerItemCost(0.0000037), "$0.00000370");
+  assert.equal(formatPerItemCost(0), "$0");
+  assert.equal(formatPerItemCost(null), "—");
+  assert.equal(formatPerItemCost(0.02), "$0.020");
 });
 test("matrix request scopes completed runs, opts into readiness and can be aborted", async () => {
   const saved = globalThis.fetch;
   try {
     globalThis.fetch = async (url, init) => {
-      assert.equal(url, "/api/v1/projects/project/eval-runs?dataset_id=data+set&completed_only=true&include_readiness=true&limit=200");
+      assert.equal(url, "/api/v1/projects/project/eval-runs?dataset_id=data+set&completed_only=true&include_readiness=true&include_grader_mean=true&limit=200");
       assert.equal(init.signal, controller.signal);
       assert.equal(init.credentials, "same-origin");
       return new Response("[]");

@@ -47,12 +47,10 @@ export function buildRunMatrix(runs: EvalRun[], datasetId: string): RunMatrix {
 export function matrixMetrics(run: EvalRun) {
   const finite = (n: number | null | undefined) => typeof n === "number" && Number.isFinite(n) ? n : null;
   const s = run.summary;
-  const means = Object.values(s?.graders ?? {}).flatMap((g) =>
-    g.mean !== null && Number.isFinite(g.mean) && (g.tautological_items ?? 0) < g.scored_items ? [g.mean] : []);
   // The worker stores zero when price is unknown; do not present it as free.
   const cost = s && s.total_items > 0 && s.total_cost_usd > 0 ? finite(s.total_cost_usd / s.total_items) : null;
   return {
-    graderMean: means.length ? means.reduce((sum, mean) => sum + mean, 0) / means.length : null,
+    graderMean: finite(run.grader_mean),
     readiness: finite(run.readiness?.score),
     latency: finite(s?.p95_latency_ms),
     cost,

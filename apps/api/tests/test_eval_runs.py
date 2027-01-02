@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import date
 
 import pytest
 from anvil_api.db import engine
@@ -472,3 +473,64 @@ async def test_matrix_list_readiness_is_opt_in_and_matches_detail(tenant_factory
     all_runs = (await mine.client.get(url, params={"include_readiness": True})).json()
     assert next(row for row in all_runs if row["id"] == cancelled)["readiness"] is None
     assert (await theirs.client.get(url, params={"include_readiness": True})).status_code == 404
+
+
+@requires_services
+async def test_matrix_mean_excludes_individual_tautological_and_unusable_scores(tenant):
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 3)
+    run_id = await seed_run(tenant.project_id, dataset["id"], items, [0.2, 1.0, None])
+    async with engine.begin() as conn:
+        for item_id, scores in zip(
+            items,
+            [
+                {"accuracy": {"score": 0.2}, "helpfulness": {"score": 0.6}},
+                {"accuracy": {"score": 1.0, "tautological": True}, "biased": {"score": 1, "tautological": True}},
+                {"accuracy": {"score": 1, "error": "timeout"}, "helpfulness": {"score": None}},
+            ],
+            strict=True,
+        ):
+            await conn.execute(
+                text("UPDATE eval_results SET scores = CAST(:s AS jsonb) WHERE run_id = :rid AND item_id = :iid"),
+                {"s": json.dumps(scores), "rid": run_id, "iid": item_id},
+            )
+    url = f"/v1/projects/{tenant.project_id}/eval-runs"
+    default = (await tenant.client.get(url)).json()
+    assert default[0]["grader_mean"] is None
+    result = await tenant.client.get(url, params={"include_grader_mean": True, "completed_only": True})
+    assert result.status_code == 200, result.text
+    assert result.json()[0]["grader_mean"] == pytest.approx(0.4)
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_results SET scores = NULL WHERE run_id = :rid"), {"rid": run_id}
+        )
+    empty = await tenant.client.get(url, params={"include_grader_mean": True})
+    assert empty.json()[0]["grader_mean"] is None
+
+
+@requires_services
+async def test_matrix_limit_orders_by_completion_before_creation(tenant):
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 1)
+    older = await seed_run(tenant.project_id, dataset["id"], items, [0.2])
+    newer = await seed_run(tenant.project_id, dataset["id"], items, [0.8])
+    cancelled = await seed_run(tenant.project_id, dataset["id"], items, [0.9])
+    async with engine.begin() as conn:
+        for run_id, created, completed, status in [
+            (older, "2026-01-01", "2026-01-04", "completed"),
+            (newer, "2026-01-02", "2026-01-03", "completed"),
+            (cancelled, "2026-01-05", "2026-01-05", "cancelled"),
+        ]:
+            await conn.execute(
+                text(
+                    "UPDATE eval_runs SET created_at = CAST(:created AS date), "
+                    "completed_at = CAST(:completed AS date), status = :status WHERE id = :id"
+                ),
+                {"id": run_id, "created": date.fromisoformat(created), "completed": date.fromisoformat(completed), "status": status},
+            )
+    url = f"/v1/projects/{tenant.project_id}/eval-runs"
+    result = await tenant.client.get(url, params={"completed_only": True, "limit": 1})
+    assert result.status_code == 200, result.text
+    assert [row["id"] for row in result.json()] == [older]
+    assert (await tenant.client.get(url, params={"limit": 1})).json()[0]["id"] == cancelled
