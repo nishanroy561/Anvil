@@ -303,7 +303,7 @@ async def test_a_result_may_override_compares_expected_for_one_item(result, flag
 
     register_grader(ComparesExpected())
     item = {"input": "q", "expected_output": "same", "metadata": None}
-    scores, _, _ = await _grade(item, "same", [{"name": "compares"}], False, None)
+    scores, *_ = await _grade(item, "same", [{"name": "compares"}], False, None)
     assert scores["compares"]["score"] == 1.0
     assert ("tautological" in scores["compares"]) is flagged
 
