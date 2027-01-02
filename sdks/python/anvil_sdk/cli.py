@@ -35,9 +35,18 @@ EXIT_USAGE = 3
 
 TERMINAL = ("completed", "failed", "cancelled")
 
+GATE_CONFIG = "anvil.yml"
+LEGACY_CONFIG = "eval.yaml"
+LIMIT_KEYS = ("max_p95_latency_ms", "max_cost_usd", "max_error_rate")
+
 
 class CliError(Exception):
     """A problem with the invocation or environment — exits `EXIT_USAGE`."""
+
+
+def find_config(path: str | None) -> str:
+    """The given path, else `./anvil.yml` if there is one, else `./eval.yaml`."""
+    return path or (GATE_CONFIG if os.path.isfile(GATE_CONFIG) else LEGACY_CONFIG)
 
 
 def load_config(path: str) -> dict:
@@ -68,8 +77,45 @@ def load_config(path: str) -> dict:
     return parsed
 
 
+def _is_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    )
+
+
+def validate_config(config: dict, path: str) -> None:
+    """Refuse a malformed config, naming the key, before anything is sent."""
+    for key, kind, expected in (
+        ("dataset", str, "a dataset id"),
+        ("name", str, "text"),
+        ("target", dict, "a mapping"),
+        ("graders", list, "a list"),
+        ("min_score", dict, "a mapping of grader to minimum, such as 'accuracy: 0.8'"),
+    ):
+        if config.get(key) is not None and not isinstance(config[key], kind):
+            raise CliError(f"{path}: '{key}' must be {expected}, got {config[key]!r}")
+
+    for grader, minimum in (config.get("min_score") or {}).items():
+        if not isinstance(grader, str) or not _is_number(minimum):
+            raise CliError(f"{path}: min_score for {grader!r} must be a number, got {minimum!r}")
+    for key in LIMIT_KEYS:
+        value = config.get(key)
+        if value is None:
+            continue
+        if not _is_number(value) or value < 0:
+            raise CliError(f"{path}: '{key}' must be a number of at least 0, got {value!r}")
+        if key == "max_error_rate" and value > 1:
+            raise CliError(f"{path}: '{key}' must be between 0 and 1, got {value!r}")
+
+    # A misspelled limit would switch off that part of the gate while CI stays green.
+    for key in config:
+        if str(key).lower().startswith(("min", "max")) and key not in ("min_score", *LIMIT_KEYS):
+            known = ", ".join(("min_score", *LIMIT_KEYS))
+            raise CliError(f"{path}: unknown limit {key!r}; use one of {known}")
+
+
 def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
-    """Turn `eval.yaml` into a `POST /v1/eval-runs` body."""
+    """Turn the config file into a `POST /v1/eval-runs` body."""
     target = dict(config.get("target") or {})
     prompt_file = target.pop("prompt_file", None)
     if prompt_file:
@@ -513,12 +559,19 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
     _validate_composite_limits(args)
     base_url, api_key = _resolve_api_config(args)
 
-    config = load_config(args.config)
+    config_path = find_config(args.config)
+    config = load_config(config_path)
+    validate_config(config, config_path)
     dataset_id = args.dataset or config.get("dataset")
     if not dataset_id:
         raise CliError("no dataset: pass --dataset or set 'dataset' in the config")
     body = build_run_body(config, dataset_id, args.name)
-    thresholds = parse_thresholds(args.min_score or [])
+    # Flags win one by one, so overriding one limit keeps the others from the file.
+    thresholds = {**(config.get("min_score") or {}), **parse_thresholds(args.min_score or [])}
+    limits = {
+        key: config.get(key) if getattr(args, key) is None else getattr(args, key)
+        for key in LIMIT_KEYS
+    }
 
     markdown = args.format == "markdown"
     quiet = args.json or markdown
@@ -590,12 +643,7 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
             print_results(run, out)
 
         failures = check_thresholds(run, thresholds, out)
-        failures += check_composite_gates(
-            run,
-            max_p95_latency_ms=args.max_p95_latency_ms,
-            max_cost_usd=args.max_cost_usd,
-            max_error_rate=args.max_error_rate,
-        )
+        failures += check_composite_gates(run, **limits)
         comparison = None
         if args.baseline_run:
             comparison = api.compare(args.baseline_run, run["id"])
@@ -942,7 +990,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run = ev.add_parser("run", help="run an eval and gate on the result")
     run.add_argument("--dataset", help="dataset id (or set 'dataset' in the config)")
-    run.add_argument("--config", default="eval.yaml", help="eval config file (default: eval.yaml)")
+    run.add_argument(
+        "--config",
+        help="eval config file (default: ./anvil.yml if it exists, else ./eval.yaml)",
+    )
     run.add_argument("--name", help="run name (default: from config, else ci-<timestamp>)")
     run.add_argument("--wait", action="store_true", help="poll to completion and apply the gate")
     run.add_argument(

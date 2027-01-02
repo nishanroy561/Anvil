@@ -222,6 +222,39 @@ anvil evals list --project <project-id> --dataset <dataset-id> --limit 10 --json
 anvil eval run --dataset <dataset-id> --config eval.yaml --wait --min-score accuracy=0.8
 ```
 
+### Keep the gate in `anvil.yml`
+
+Put the thresholds next to the run they belong to, and CI only needs
+`anvil eval run --wait`:
+
+```yaml
+dataset: <dataset-id>
+target:
+  mode: generate
+  model: groq/llama-3.3-70b-versatile
+  prompt_file: prompts/answer.txt
+graders:
+  - valid_json
+  - name: accuracy
+    config:
+      threshold: 0.7
+
+# The run fails if any of these is missed.
+min_score:
+  accuracy: 0.8
+  valid_json: 1
+max_p95_latency_ms: 2500
+max_cost_usd: 0.50      # for the whole run
+max_error_rate: 0.05    # 0 to 1
+```
+
+- `./anvil.yml` is used when you don't pass `--config`. Without that file, the CLI
+  reads `./eval.yaml` as before. The limits work in both.
+- A flag overrides the same value in the file and leaves the rest alone:
+  `--min-score accuracy=0.9` changes `accuracy` and keeps `valid_json`.
+- A malformed file, or a misspelled limit such as `max_cost`, exits with `3` before a
+  run is created.
+
 ## Tests
 
 ```bash

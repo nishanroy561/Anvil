@@ -46,6 +46,25 @@ PASSED
 | `eval.yaml` | The eval config — target model, prompt, graders. Commented. |
 | `workflow.yml` | GitHub Actions workflow. Copy to `.github/workflows/eval-gate.yml`. |
 
+## Keep the thresholds in the repo
+
+Thresholds can live in the config file instead of the workflow, so a change to
+the gate shows up in the same diff as the prompt. Name the file `anvil.yml`, put
+it where the CLI runs, and add the limits to what `eval.yaml` already has:
+
+```yaml
+min_score:
+  accuracy: 0.8
+  citation_present: 0.9
+max_p95_latency_ms: 2500
+max_cost_usd: 0.50      # for the whole run
+max_error_rate: 0.05    # 0 to 1
+```
+
+The command is then `anvil eval run --wait`. `./anvil.yml` is used when `--config`
+is missing, with `./eval.yaml` as the fallback. A flag overrides the same value in
+the file and leaves the other limits alone. A misspelled limit exits with `3`.
+
 ## Troubleshooting
 
 | Result | Meaning | What to check |
@@ -53,7 +72,7 @@ PASSED
 | `0` (`EXIT_OK`) | Thresholds met, no significant regression | The eval gate passed. |
 | `1` (`EXIT_GATE_FAILED`) | A `--min-score` threshold failed, or a grader significantly regressed | Review the prompt change and the per-grader output. |
 | `2` (`EXIT_RUN_INCOMPLETE`) | The run failed, was cancelled, or `--timeout` elapsed before it finished | Check the run and worker; this is not a quality verdict. |
-| `3` (`EXIT_USAGE`) | Invocation, config, credential, or API error | Read the CLI error output; check `eval.yaml`, credentials, and API availability. A `403` means the key does not have `full` scope; a `401` means it is wrong, revoked or expired. |
+| `3` (`EXIT_USAGE`) | Invocation, config, credential, or API error | Read the CLI error output; check `anvil.yml` or `eval.yaml`, credentials, and API availability. A `403` means the key does not have `full` scope; a `401` means it is wrong, revoked or expired. |
 | `inconclusive` verdict | Fewer than 30 paired items (`n < 30`), or a confidence interval still includes zero | This verdict alone does not fail the regression gate. Add more paired data for a more conclusive comparison. |
 | Missing `ANVIL_API_KEY` secret | The CLI has no API key and exits with `3` (`EXIT_USAGE`) | Add the project-scoped, `full` scope `ANVIL_API_KEY` repository secret used by `workflow.yml`. Do not put provider keys here. |
 | Baseline run ID mismatch | `--baseline-run` refers to a run the API cannot compare; an API error exits with `3` (`EXIT_USAGE`) | Verify `vars.ANVIL_BASELINE_RUN` is set to the intended run ID and that the run is available to this project and dataset. |
