@@ -22,6 +22,11 @@ CI_PERCENTILES = (2.5, 97.5)
 # Fixed seed for reproducible CIs across requests.
 BOOTSTRAP_SEED = 0
 
+# For the minimum detectable effect: a two-sided test at alpha=0.05 with 80% power.
+_MDE_Z = NormalDist().inv_cdf(1 - 0.05 / 2) + NormalDist().inv_cdf(0.80)
+# The true difference that `required_n` is sized for, in score points.
+DEFAULT_TARGET_DELTA = 0.05
+
 # Bounds per-chunk index/value arrays during cluster bootstrap (~8 MB per int64/float64 array).
 _BOOTSTRAP_CHUNK_ELEMENTS = 1_000_000
 
@@ -163,6 +168,44 @@ def _bootstrap_cluster_ci(
     return float(lo), float(hi)
 
 
+def _resolution(
+    deltas: np.ndarray,
+    target_delta: float,
+    clusters: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, float | int | None]:
+    """How small a true difference this comparison could have detected.
+
+    Separates "the runs are about the same" from "there is too little data to tell"
+    (Kotawala, arXiv:2605.30315). `mde_80` is the smallest true mean delta found 80% of
+    the time at alpha=0.05. `required_n` is the number of paired items that detects
+    `target_delta`, and `resolution_ratio` is `n / required_n`, so below 1 means
+    under-resolved. They are a normal approximation, and never change the verdict.
+
+    `clusters` holds per-cluster sums and counts. Items in a cluster are not independent,
+    so the spread is then taken between clusters. With one item per cluster this is the
+    ordinary sample standard deviation.
+
+    All None when the spread is unknown: fewer than two independent units, or no spread at
+    all. Identical deltas do not show that the true spread is zero.
+    """
+    unknown = {"mde_80": None, "required_n": None, "resolution_ratio": None}
+    n = deltas.size
+    sums, counts = clusters if clusters is not None else (deltas, np.ones(n))
+    units = sums.size
+    if units < 2:
+        return unknown
+    residuals = sums - counts * deltas.mean()
+    s_d = math.sqrt(float((residuals**2).sum()) * units / ((units - 1) * n))
+    if s_d < 1e-9:  # Equal deltas such as 0.3 - 0.2 still differ by float rounding.
+        return unknown
+    required_n = math.ceil((_MDE_Z * s_d / target_delta) ** 2)
+    return {
+        "mde_80": _MDE_Z * s_d / math.sqrt(n),
+        "required_n": required_n,
+        "resolution_ratio": n / required_n,
+    }
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
@@ -203,6 +246,7 @@ def compare_grader(
     grader: str,
     pairs: list[tuple[float, float, bool]],
     cluster_ids: Sequence[Hashable] | None = None,
+    target_delta: float = DEFAULT_TARGET_DELTA,
 ) -> dict:
     """Statistics for one grader over its paired scores.
 
@@ -211,7 +255,12 @@ def compare_grader(
     provided, whole clusters are bootstrapped while preserving the item-weighted
     mean, `cluster_count` is included, ADR-0008's minimum-n check applies to
     independent clusters, and exact McNemar is omitted when units repeat.
+
+    `mde_80`, `required_n` and `resolution_ratio` say how small a difference the data can
+    resolve, with `required_n` sized for a true delta of `target_delta`.
     """
+    if not target_delta > 0:
+        raise ValueError(f"target_delta must be above 0, got {target_delta!r}")
     n = len(pairs)
     tautological = sum(1 for *_, taut in pairs if taut)
     scores_a = [a for a, _, _ in pairs]
@@ -229,6 +278,9 @@ def compare_grader(
         "verdict": "inconclusive",
         "reason": None,
         "tautological_pairs": tautological,
+        "mde_80": None,
+        "required_n": None,
+        "resolution_ratio": None,
     }
 
     cluster_count: int | None = None
@@ -253,8 +305,10 @@ def compare_grader(
     if cluster_ids is not None:
         cluster_sums, cluster_counts = _aggregate_clusters(deltas, cluster_ids)
         lo, hi = _bootstrap_cluster_ci(cluster_sums, cluster_counts)
+        result |= _resolution(deltas, target_delta, (cluster_sums, cluster_counts))
     else:
         lo, hi = _bootstrap_ci(deltas)
+        result |= _resolution(deltas, target_delta)
     result["ci"] = [lo, hi]
 
     has_repeated_units = cluster_count is not None and cluster_count < n

@@ -255,6 +255,9 @@ class GraderComparison(BaseModel):
     verdict: Literal["improved", "regressed", "inconclusive"]
     reason: str | None
     tautological_pairs: int
+    mde_80: float | None = None
+    required_n: int | None = None
+    resolution_ratio: float | None = None
 
 
 class RunRef(BaseModel):
