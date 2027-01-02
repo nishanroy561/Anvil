@@ -14,7 +14,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth import current_user
+from ..auth import Caller, current_caller, current_user
 from ..config import Settings, get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
@@ -469,13 +469,14 @@ def summary_with_feedback(trace: Trace, negative: int, positive: int) -> TraceSu
 @router.get("/traces/{trace_id}", response_model=TraceDetail)
 async def get_trace(
     trace_id: uuid.UUID,
-    user: User = Depends(current_user),
+    # Session or API key so `anvil traces get` works from a terminal (ADR-0026).
+    caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
     trace = await session.get(Trace, trace_id)
     if trace is None:
         raise NOT_FOUND
-    await owned_project(trace.project_id, user, session)
+    await owned_project(trace.project_id, caller, session)
 
     rows = await session.execute(
         select(Span).where(Span.trace_id == trace.id).order_by(Span.started_at, Span.id)

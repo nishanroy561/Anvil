@@ -1044,3 +1044,138 @@ def test_eval_run_explicit_text_matches_default(tmp_path):
 
     args = base_args(write_config(tmp_path), "--wait", "--min-score", "accuracy=0.8")
     assert invoke(args + ["--format", "text"]) == invoke(args)
+
+
+# --------------------------------------------------------------- traces get
+
+TRACE_ID = "44444444-4444-4444-4444-444444444444"
+
+
+def span_row(sid, name, parent=None, **overrides):
+    row = {
+        "id": sid,
+        "parent_span_id": parent,
+        "name": name,
+        "type": "llm",
+        "status": "ok",
+        "cost_usd": None,
+        "error": None,
+        "started_at": "2027-01-01T00:00:00Z",
+        "ended_at": "2027-01-01T00:00:00.250000Z",
+    }
+    row.update(overrides)
+    return row
+
+
+def trace_row(spans):
+    return {
+        "id": TRACE_ID,
+        "name": "ask",
+        "status": "error",
+        "latency_ms": 900,
+        "total_cost_usd": 0.0012,
+        "spans": spans,
+    }
+
+
+def get_trace(*extra, trace_id=TRACE_ID):
+    return invoke(
+        ["traces", "get", trace_id, "--base-url", BASE, "--api-key", KEY, *extra]
+    )
+
+
+def mock_trace(status=200, **kwargs):
+    return respx.get(f"{BASE}/v1/traces/{TRACE_ID}").mock(
+        return_value=httpx.Response(status, **kwargs)
+    )
+
+
+@respx.mock
+def test_traces_get_renders_an_indented_tree():
+    route = mock_trace(
+        json=trace_row(
+            [
+                span_row("a", "root", type="chain"),
+                span_row("b", "retrieve", "a", type="retrieval", ended_at=None),
+                span_row("c", "generate", "a", cost_usd=0.0012, status="error", error="boom"),
+                span_row("d", "rerank", "b"),
+            ]
+        )
+    )
+    code, text = get_trace()
+
+    assert code == cli.EXIT_OK
+    assert route.calls[0].request.headers["authorization"] == f"Bearer {KEY}"
+    assert text.splitlines()[2:] == [
+        "- [chain] root  latency=250ms  cost=-",
+        "  - [retrieval] retrieve  latency=-  cost=-",
+        "    - [llm] rerank  latency=250ms  cost=-",
+        "  - [llm] generate  latency=250ms  cost=$0.001200",
+        "      error: boom",
+    ]
+
+
+@respx.mock
+def test_traces_get_keeps_orphaned_and_cyclic_spans():
+    mock_trace(
+        json=trace_row(
+            [span_row("a", "orphan", "gone"), span_row("b", "loop1", "c"),
+             span_row("c", "loop2", "b")]
+        )
+    )
+    code, text = get_trace()
+
+    assert code == cli.EXIT_OK
+    for name in ("orphan", "loop1", "loop2"):
+        assert text.count(name) == 1
+
+
+@respx.mock
+def test_traces_get_strips_terminal_control_codes():
+    mock_trace(json=trace_row([span_row("a", "x", error="bad\x1b[2J\nsecond line")]))
+
+    _, text = get_trace()
+
+    assert "\x1b" not in text
+    assert "error: bad?[2J second line" in text
+
+
+@respx.mock
+def test_traces_get_json_prints_the_response():
+    payload = trace_row([span_row("a", "root")])
+    mock_trace(json=payload)
+
+    code, text = get_trace("--json")
+
+    assert code == cli.EXIT_OK
+    assert json.loads(text) == payload
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(401, "check that ANVIL_API_KEY"), (403, "'read' or 'full' scope"), (404, "not found (404)"), (500, "500: kaput")],
+)
+@respx.mock
+def test_traces_get_http_errors_exit_non_zero(status, expected):
+    mock_trace(status, json={"error": {"code": "x", "message": "kaput"}})
+
+    code, text = get_trace()
+
+    assert code == cli.EXIT_USAGE
+    assert expected in text
+
+
+def test_traces_get_rejects_a_malformed_id_without_calling_the_api():
+    code, text = get_trace(trace_id="../projects")
+
+    assert code == cli.EXIT_USAGE
+    assert "not a valid trace id" in text
+
+
+def test_traces_get_without_a_key(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+
+    code, text = invoke(["traces", "get", TRACE_ID])
+
+    assert code == cli.EXIT_USAGE
+    assert "no API key" in text
