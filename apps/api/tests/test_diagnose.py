@@ -126,8 +126,9 @@ async def test_a_worker_without_judge_packages_is_not_asked(tenant, worker):
 
 async def test_no_answer_is_a_timeout(tenant, monkeypatch):
     monkeypatch.setattr(get_settings(), "diagnose_timeout_s", 1)
+    trace_id = await insert_trace(tenant.project_id)
     started = time.monotonic()
-    res = await diagnose(tenant, await insert_trace(tenant.project_id))
+    res = await diagnose(tenant, trace_id)
     assert res.status_code == 504
     assert res.json()["error"]["code"] == "diagnosis_timeout"
     # A blocking read must not run past the limit, and no worker may pick this up later.
