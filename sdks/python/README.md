@@ -76,11 +76,26 @@ response = client.chat.completions.create(
   `completion_tokens` usage.
 - Instruments only the supplied client instance (never patches `OpenAI`
   globally). Repeated `wrap_openai(client)` calls are safe and idempotent.
-- Supports synchronous, non-streaming `chat.completions.create(...)`.
-  Streaming calls (`stream=True`) and standard async clients (`AsyncOpenAI`)
-  are outside the initial scope and pass through uninstrumented.
+- Traces synchronous `chat.completions.create(...)`, streaming or not. On
+  `AsyncOpenAI` only `stream=True` calls are traced.
+- See [Streaming](#streaming) for what a streamed span records.
 - Configure `redact` on `anvil.init(...)` to scrub sensitive messages before
   traces leave your process.
+
+## Streaming
+
+`wrap_openai` and `wrap_gemini` (`generate_content_stream`), sync and async,
+hand you each chunk as it arrives and record `ttft_ms`, the assembled text and
+token counts on the span. `stream_completed` is `false` if you stopped early.
+
+- OpenAI only reports token counts for a stream if you pass
+  `stream_options={"include_usage": True}`.
+- The span closes when the stream is exhausted, closed, or its loop is broken.
+  A stream you never iterate or close is left `in_progress` inside a trace, and
+  is not recorded outside one. `next(iter(stream))` counts as a break; to peek,
+  use `next(stream)`.
+- The stream you get back is a wrapper, so `isinstance` checks against the
+  provider's stream class no longer match.
 
 ## Anthropic Python client
 

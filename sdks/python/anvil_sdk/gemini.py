@@ -11,6 +11,7 @@ import logging
 import math
 from typing import Any
 
+from ._stream import Delta, StreamSpan, TracedAsyncStream, TracedStream, clean_tokens
 from ._tracer import current_trace, span
 
 log = logging.getLogger("anvil_sdk")
@@ -94,6 +95,34 @@ def _record_safely(active: Any, model: Any, response: Any) -> None:
         log.debug("anvil: Gemini instrumentation failed", exc_info=True)
 
 
+def _stream_delta(chunk: Any) -> Delta:
+    try:
+        text = getattr(chunk, "text", None)
+    except ValueError:  # some google-genai versions raise on non-text parts
+        text = None
+    text = text if isinstance(text, str) else None
+    # Usage on Gemini chunks is cumulative, so the latest value wins.
+    usage = getattr(chunk, "usage_metadata", None)
+    return Delta(
+        text=text,
+        started=bool(text or getattr(chunk, "function_calls", None)),
+        tokens_in=clean_tokens(getattr(usage, "prompt_token_count", None)),
+        tokens_out=clean_tokens(getattr(usage, "candidates_token_count", None)),
+    )
+
+
+def _start_stream(model: Any, contents: Any) -> StreamSpan | None:
+    try:
+        model_name = model if isinstance(model, str) else None
+        if isinstance(contents, list):
+            contents = list(contents)  # the caller may append the reply to it
+        name = model_name or "gemini.generate_content_stream"
+        return StreamSpan(name, _stream_delta, contents, model_name)
+    except Exception:  # noqa: BLE001 - instrumentation must not affect host code
+        log.debug("anvil: Gemini instrumentation failed", exc_info=True)
+        return None
+
+
 class _ModelsProxy:
     def __init__(self, models: Any, is_async: bool = False) -> None:
         self._models = models
@@ -124,6 +153,35 @@ class _ModelsProxy:
             return response
 
 
+    def generate_content_stream(self, *args: Any, **kwargs: Any) -> Any:
+        model = _argument(args, kwargs, "model", 0)
+        contents = _argument(args, kwargs, "contents", 1)
+        generate_stream = self._models.generate_content_stream
+
+        if self._is_async or inspect.iscoroutinefunction(generate_stream):
+
+            async def await_stream() -> Any:
+                recorder = _start_stream(model, contents)
+                try:
+                    stream = await generate_stream(*args, **kwargs)
+                except BaseException as exc:
+                    if recorder is not None:
+                        recorder.finish(exc)
+                    raise
+                return stream if recorder is None else TracedAsyncStream(stream, recorder)
+
+            return await_stream()
+
+        recorder = _start_stream(model, contents)
+        try:
+            stream = generate_stream(*args, **kwargs)
+        except BaseException as exc:
+            if recorder is not None:
+                recorder.finish(exc)
+            raise
+        return stream if recorder is None else TracedStream(stream, recorder)
+
+
 class _ClientProxy:
     def __init__(self, client: Any, is_async: bool = False) -> None:
         self._client = client
@@ -139,10 +197,10 @@ class _ClientProxy:
 
 
 def wrap_gemini(client: Any) -> Any:
-    """Return a delegating Gemini client that records ``generate_content`` calls.
+    """Return a delegating Gemini client that records generation calls.
 
-    The returned client supports both ``client.models.generate_content(...)``
-    and the async ``client.aio.models.generate_content(...)`` API. Provider
-    results are returned unchanged.
+    Covers ``generate_content`` and ``generate_content_stream`` on both
+    ``client.models`` and ``client.aio.models``. Non-streaming results are
+    returned unchanged; streams are wrapped and yield the provider's chunks.
     """
     return _ClientProxy(client)
