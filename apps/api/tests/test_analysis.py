@@ -20,6 +20,7 @@ from anvil_api.services.analysis import (
     _mcnemar_exact,
     compare_grader,
     compare_runs,
+    compute_pareto_frontier,
 )
 
 
@@ -475,3 +476,75 @@ def test_resolution_counts_clusters_as_the_independent_units():
     assert copied["mde_80"] == pytest.approx(alone["mde_80"])
     assert copied["resolution_ratio"] == pytest.approx(alone["resolution_ratio"], rel=0.02)
     assert compare_grader("score", single, cluster_ids=["one"] * 40)["mde_80"] is None
+
+
+def test_compute_pareto_frontier_tradeoffs_dominance_and_ties():
+    runs = [
+        {"id": "fast-low", "name": "Fast Low", "quality": 0.7, "p95_latency_ms": 100, "mean_cost_usd": 0.01},
+        {"id": "best-mid", "name": "Best Mid", "quality": 0.9, "p95_latency_ms": 200, "mean_cost_usd": 0.02},
+        {"id": "dominated", "name": "Dominated", "quality": 0.8, "p95_latency_ms": 250, "mean_cost_usd": 0.03},
+        {"id": "tie-best", "name": "Tie Best", "quality": 0.9, "p95_latency_ms": 200, "mean_cost_usd": 0.02},
+        {"id": "no-quality", "name": "Unscored", "quality": None, "p95_latency_ms": 50, "mean_cost_usd": 0.001},
+    ]
+    result = {row["id"]: row for row in compute_pareto_frontier(runs)}
+
+    assert result["fast-low"]["is_pareto_optimal"] is True
+    assert result["best-mid"]["is_pareto_optimal"] is True
+    assert result["tie-best"]["is_pareto_optimal"] is True
+    assert result["dominated"]["is_pareto_optimal"] is False
+    assert result["no-quality"]["is_pareto_optimal"] is False
+    assert compute_pareto_frontier([]) == []
+
+
+def test_compute_pareto_frontier_handles_missing_metrics_and_grader_filter():
+    # A run missing latency/cost must not dominate a fully measured run.
+    missing = [
+        {"id": "measured", "quality": 0.85, "p95_latency_ms": 200, "mean_cost_usd": 0.02},
+        {"id": "partial-high", "quality": 0.95, "p95_latency_ms": None, "mean_cost_usd": None},
+        {"id": "partial-low", "quality": 0.75, "p95_latency_ms": None, "mean_cost_usd": None},
+    ]
+    res = {row["id"]: row for row in compute_pareto_frontier(missing)}
+    assert res["measured"]["is_pareto_optimal"] is True
+    assert res["partial-high"]["is_pareto_optimal"] is True
+    assert res["partial-low"]["is_pareto_optimal"] is False
+
+    # Worker summary extraction with grader filter and tautological exclusion.
+    summaries = [
+        {
+            "id": "r1",
+            "name": "Run 1",
+            "summary": {
+                "total_items": 10,
+                "p95_latency_ms": 150,
+                "total_cost_usd": 0.2,
+                "graders": {
+                    "accuracy": {"mean": 0.9, "scored_items": 10, "tautological_items": 0},
+                    "tone": {"mean": 0.6, "scored_items": 10, "tautological_items": 0},
+                },
+            },
+        },
+        {
+            "id": "r2",
+            "name": "Run 2",
+            "summary": {
+                "total_items": 10,
+                "p95_latency_ms": 200,
+                "total_cost_usd": 0.0,  # unknown price -> None, not free
+                "graders": {
+                    "accuracy": {"mean": 0.8, "scored_items": 10, "tautological_items": 0},
+                    "tone": {"mean": 0.95, "scored_items": 10, "tautological_items": 0},
+                    "self_graded": {"mean": 1.0, "scored_items": 10, "tautological_items": 10},
+                },
+            },
+        },
+    ]
+    by_accuracy = {row["id"]: row for row in compute_pareto_frontier(summaries, grader="accuracy")}
+    assert by_accuracy["r1"]["quality"] == pytest.approx(0.9)
+    assert by_accuracy["r1"]["mean_cost_usd"] == pytest.approx(0.02)
+    assert by_accuracy["r2"]["mean_cost_usd"] is None
+    assert by_accuracy["r1"]["is_pareto_optimal"] is True
+    assert by_accuracy["r2"]["is_pareto_optimal"] is False
+
+    by_tone = {row["id"]: row for row in compute_pareto_frontier(summaries, grader="tone")}
+    assert by_tone["r1"]["is_pareto_optimal"] is True
+    assert by_tone["r2"]["is_pareto_optimal"] is True

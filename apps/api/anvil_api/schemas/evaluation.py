@@ -330,3 +330,14 @@ class PowerEstimateOut(BaseModel):
     power: float
     correlation: float | None = None
     note: str
+
+
+class ParetoRunOut(BaseModel):
+    """Completed eval run annotated with Pareto optimality on quality, latency, and cost."""
+
+    id: uuid.UUID
+    name: str | None
+    quality: float | None
+    p95_latency_ms: float | None
+    mean_cost_usd: float | None
+    is_pareto_optimal: bool
