@@ -433,6 +433,31 @@ def compare_grader(
     return result
 
 
+def _adjust_p_values(values: Sequence[float | None]) -> tuple[list[float | None], list[float | None]]:
+    """Holm (family-wise error) and Benjamini-Hochberg (false discovery rate).
+
+    Rank only graders with a test, then write back in the original grader order.
+    The running maximum and minimum keep adjustments monotone, including ties.
+    """
+    ranked = sorted((p, i) for i, p in enumerate(values) if p is not None)
+    m = len(ranked)
+    holm: list[float | None] = [None] * len(values)
+    bh: list[float | None] = [None] * len(values)
+
+    upper = 0.0
+    for rank, (p, i) in enumerate(ranked):
+        upper = max(upper, min(1.0, (m - rank) * p))
+        holm[i] = upper
+
+    lower = 1.0
+    for rank in range(m, 0, -1):
+        p, i = ranked[rank - 1]
+        lower = min(lower, p * m / rank)
+        bh[i] = lower
+
+    return holm, bh
+
+
 def compare_runs(
     run_a: dict,
     run_b: dict,
@@ -493,6 +518,20 @@ def compare_runs(
                 cluster_ids.append(_cluster_key(ra, rb, item_id, cluster_by))
         per_grader.append(compare_grader(grader, pairs, cluster_ids if cluster_by else None))
 
+    p_values = [stats["p_value"] for stats in per_grader]
+    holm, bh = _adjust_p_values(p_values)
+    for stats, p_holm, p_bh in zip(per_grader, holm, bh, strict=True):
+        stats["p_adjusted_holm"] = p_holm
+        stats["p_adjusted_bh"] = p_bh
+
+    multiple_testing = None
+    tested = sum(p is not None for p in p_values)
+    if tested > 1:
+        multiple_testing = (
+            f"Holm and Benjamini-Hochberg adjustments cover {tested} graders. "
+            "Verdicts still use the original paired confidence intervals and sample-size rules."
+        )
+
     def _run_metrics(by_item: dict) -> dict:
         rows = [by_item[i] for i in intersection if i in by_item]
         latencies = [float(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None]
@@ -512,6 +551,7 @@ def compare_runs(
         "compared_items": len(intersection),
         "partial": len(intersection) < max(len(ids_a), len(ids_b)),
         "graders": per_grader,
+        "multiple_testing": multiple_testing,
         "latency": {
             "a": metrics_a["mean_latency_ms"],
             "b": metrics_b["mean_latency_ms"],

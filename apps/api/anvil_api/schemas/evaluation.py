@@ -269,6 +269,8 @@ class GraderComparison(BaseModel):
     delta: float | None
     ci: list[float] | None
     p_value: float | None
+    p_adjusted_holm: float | None = None
+    p_adjusted_bh: float | None = None
     significant: bool
     verdict: Literal["improved", "regressed", "inconclusive"]
     reason: str | None
@@ -314,6 +316,7 @@ class RunComparison(BaseModel):
     compared_items: int
     partial: bool
     graders: list[GraderComparison]
+    multiple_testing: str | None = None
     latency: LatencyComparison
     cost: CostComparison
     warnings: list[RunWarning] = Field(default_factory=list)
