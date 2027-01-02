@@ -548,6 +548,15 @@ class JsonPathEquals:
         return GradeResult(0.0, {"path": path, "reason": "value mismatch"})
 
 
+def _tool_spans(context: GradeContext, grader: str) -> list[dict]:
+    spans = context.spans
+    if spans is None:
+        raise ValueError(f"missing spans on context; cannot evaluate {grader}")
+    if not isinstance(spans, list):
+        raise ValueError("invalid spans on context; expected a list")
+    return [span for span in spans if isinstance(span, dict) and span.get("type") == "tool"]
+
+
 class AllowedTools:
     name = "allowed_tools"
 
@@ -559,15 +568,7 @@ class AllowedTools:
             raise ValueError("every item in 'allowed' must be a non-empty string")
         allowed_set = set(allowed)
 
-        spans = context.spans
-        if spans is None:
-            raise ValueError("missing spans on context; cannot evaluate allowed_tools")
-        if not isinstance(spans, list):
-            raise ValueError("invalid spans on context; expected a list")
-
-        tool_spans = [
-            span for span in spans if isinstance(span, dict) and span.get("type") == "tool"
-        ]
+        tool_spans = _tool_spans(context, self.name)
         violations: list[str] = []
         seen_violations: set[str] = set()
         for span in tool_spans:
@@ -613,6 +614,58 @@ class NoPrematureTermination:
         return GradeResult(1.0, {"reason": "final output present and not terminated mid-tool-call"})
 
 
+# A trace can hold thousands of tool calls, and `detail` is stored for every item.
+MAX_TOOLS_IN_DETAIL = 100
+
+
+class ToolSequence:
+    name = "tool_sequence"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        expected = config.get("expected_tools")
+        if not isinstance(expected, list) or not expected:
+            raise ValueError("'expected_tools' must be a non-empty list of tool names")
+        if not all(isinstance(tool, str) and tool for tool in expected):
+            raise ValueError("every item in 'expected_tools' must be a non-empty string")
+        strict = config.get("strict", False)
+        if not isinstance(strict, bool):
+            raise ValueError("'strict' must be a boolean")
+
+        # Spans are ordered by start time. A call without a name still takes up a place.
+        actual = [str(span.get("name") or "") for span in _tool_spans(context, self.name)]
+
+        if strict:
+            matched = 0
+            while matched < min(len(expected), len(actual)) and expected[matched] == actual[matched]:
+                matched += 1
+            hit = matched == len(expected) == len(actual)
+        else:
+            matched = 0
+            for tool in actual:
+                if matched < len(expected) and tool == expected[matched]:
+                    matched += 1
+            hit = matched == len(expected)
+
+        detail: dict[str, Any] = {
+            "expected_tools": expected,
+            "actual_tools": actual[:MAX_TOOLS_IN_DETAIL],
+            "tool_calls": len(actual),
+            "strict": strict,
+        }
+        if not hit:
+            detail["reason"] = self._reason(expected, actual, matched, strict)
+        return GradeResult(1.0 if hit else 0.0, detail)
+
+    @staticmethod
+    def _reason(expected: list[str], actual: list[str], matched: int, strict: bool) -> str:
+        if matched == len(expected):
+            return f"{actual[matched]!r} was called after the expected sequence"
+        if strict and matched < len(actual):
+            return f"call {matched + 1} was {actual[matched]!r}, expected {expected[matched]!r}"
+        after = f" after {expected[matched - 1]!r}" if matched else ""
+        return f"{expected[matched]!r} was not called{after}"
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -629,4 +682,5 @@ BUILTINS = (
     JsonPathEquals(),
     AllowedTools(),
     NoPrematureTermination(),
+    ToolSequence(),
 )
