@@ -68,6 +68,43 @@ async def owned_dataset(dataset_id: uuid.UUID, caller: Caller, session: AsyncSes
     return dataset
 
 
+def _item_out(item: DatasetItem) -> DatasetItemOut:
+    return DatasetItemOut(
+        id=item.id,
+        dataset_id=item.dataset_id,
+        input=item.input,
+        expected_output=item.expected_output,
+        metadata=item.meta,
+        source_trace_id=item.source_trace_id,
+        human_verdict=item.human_verdict,
+        human_score=float(item.human_score) if item.human_score is not None else None,
+    )
+
+
+async def _apply_item_update(
+    item: DatasetItem, body: DatasetItemUpdate, session: AsyncSession
+) -> DatasetItemOut:
+    fields = body.model_dump(exclude_unset=True)
+    if "input" in fields:
+        item.input = fields["input"]
+    if "metadata" in fields:
+        item.meta = fields["metadata"]
+    if "expected_output" in fields:
+        item.expected_output = fields["expected_output"]
+        # Applied after `metadata` so an explicit metadata write can't undo it,
+        # and reassigned rather than mutated so SQLAlchemy sees the JSONB change.
+        # This is what tells a rescore run the reference is now a real reference
+        # and not just a copy of the output (ADR-0018).
+        item.meta = {**(item.meta or {}), "expected_output_edited": True}
+    if "human_verdict" in fields:
+        item.human_verdict = fields["human_verdict"]
+    if "human_score" in fields:
+        item.human_score = fields["human_score"]
+    await session.commit()
+    await session.refresh(item)
+    return _item_out(item)
+
+
 async def _item_counts(session: AsyncSession, dataset_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
     if not dataset_ids:
         return {}
@@ -254,7 +291,16 @@ async def clone_dataset(
     items = DatasetItem.__table__
     await session.execute(
         insert(items).from_select(
-            ["id", "dataset_id", "input", "expected_output", "metadata", "source_trace_id"],
+            [
+                "id",
+                "dataset_id",
+                "input",
+                "expected_output",
+                "metadata",
+                "source_trace_id",
+                "human_verdict",
+                "human_score",
+            ],
             select(
                 func.gen_random_uuid(),
                 literal(clone.id),
@@ -262,6 +308,8 @@ async def clone_dataset(
                 items.c.expected_output,
                 items.c.metadata,
                 items.c.source_trace_id,
+                items.c.human_verdict,
+                items.c.human_score,
             ).where(items.c.dataset_id == source.id),
         )
     )
@@ -387,17 +435,7 @@ async def list_items(
         .offset(offset)
     )
     return DatasetItemPage(
-        items=[
-            DatasetItemOut(
-                id=i.id,
-                dataset_id=i.dataset_id,
-                input=i.input,
-                expected_output=i.expected_output,
-                metadata=i.meta,
-                source_trace_id=i.source_trace_id,
-            )
-            for i in rows.scalars()
-        ],
+        items=[_item_out(i) for i in rows.scalars()],
         total=total or 0,
     )
 
@@ -416,6 +454,8 @@ async def add_items(
             input=item.input,
             expected_output=item.expected_output,
             meta=item.metadata,
+            human_verdict=item.human_verdict,
+            human_score=item.human_score,
         )
         for item in body.items
     ]
@@ -423,17 +463,7 @@ async def add_items(
     await session.commit()
     for item in items:
         await session.refresh(item)
-    return [
-        DatasetItemOut(
-            id=i.id,
-            dataset_id=i.dataset_id,
-            input=i.input,
-            expected_output=i.expected_output,
-            metadata=i.meta,
-            source_trace_id=i.source_trace_id,
-        )
-        for i in items
-    ]
+    return [_item_out(i) for i in items]
 
 
 async def _duplicates(
@@ -512,6 +542,8 @@ async def import_items(
             input=item.input,
             expected_output=item.expected_output,
             meta=item.metadata,
+            human_verdict=item.human_verdict,
+            human_score=item.human_score,
         )
         for index, item in enumerate(items)
         if index not in duplicates
@@ -588,14 +620,22 @@ async def promote_session(
     session.add(item)
     await session.commit()
     await session.refresh(item)
-    return DatasetItemOut(
-        id=item.id,
-        dataset_id=item.dataset_id,
-        input=item.input,
-        expected_output=item.expected_output,
-        metadata=item.meta,
-        source_trace_id=item.source_trace_id,
-    )
+    return _item_out(item)
+
+
+@router.patch("/datasets/{dataset_id}/items/{item_id}", response_model=DatasetItemOut)
+async def update_dataset_item(
+    dataset_id: uuid.UUID,
+    item_id: uuid.UUID,
+    body: DatasetItemUpdate,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    dataset = await owned_dataset(dataset_id, caller, session)
+    item = await session.get(DatasetItem, item_id)
+    if item is None or item.dataset_id != dataset.id:
+        raise NOT_FOUND
+    return await _apply_item_update(item, body, session)
 
 
 @router.patch("/dataset-items/{item_id}", response_model=DatasetItemOut)
@@ -609,29 +649,7 @@ async def update_item(
     if item is None:
         raise NOT_FOUND
     await owned_dataset(item.dataset_id, caller, session)
-
-    fields = body.model_dump(exclude_unset=True)
-    if "input" in fields:
-        item.input = fields["input"]
-    if "metadata" in fields:
-        item.meta = fields["metadata"]
-    if "expected_output" in fields:
-        item.expected_output = fields["expected_output"]
-        # Applied after `metadata` so an explicit metadata write can't undo it,
-        # and reassigned rather than mutated so SQLAlchemy sees the JSONB change.
-        # This is what tells a rescore run the reference is now a real reference
-        # and not just a copy of the output (ADR-0018).
-        item.meta = {**(item.meta or {}), "expected_output_edited": True}
-    await session.commit()
-    await session.refresh(item)
-    return DatasetItemOut(
-        id=item.id,
-        dataset_id=item.dataset_id,
-        input=item.input,
-        expected_output=item.expected_output,
-        metadata=item.meta,
-        source_trace_id=item.source_trace_id,
-    )
+    return await _apply_item_update(item, body, session)
 
 
 @router.delete("/dataset-items/{item_id}", status_code=204)

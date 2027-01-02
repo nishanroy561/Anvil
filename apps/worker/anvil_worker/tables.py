@@ -61,6 +61,8 @@ dataset_items = Table(
     Column("expected_output", JSONB),
     Column("metadata", JSONB),
     Column("source_trace_id", Uuid),
+    Column("human_verdict", String(8)),
+    Column("human_score", Numeric(6, 5)),
 )
 
 dataset_snapshots = Table(

@@ -14,7 +14,7 @@ from ..schemas.evaluation import DatasetImportRowError, DatasetItemIn
 ImportFormat = Literal["jsonl", "csv"]
 MAX_IMPORT_BYTES = 1024 * 1024
 MAX_IMPORT_ROWS = 1000
-_FIELDS = {"input", "expected_output", "metadata"}
+_FIELDS = {"input", "expected_output", "metadata", "human_verdict", "human_score"}
 _MAX_JSON_DEPTH = 64
 
 
@@ -58,11 +58,20 @@ def _check_json(value, depth: int = 0) -> None:
 
 def _item(data: object) -> DatasetItemIn:
     if not isinstance(data, dict) or "input" not in data or data.keys() - _FIELDS:
-        raise ValueError("Each row needs input and may include expected_output and metadata")
+        raise ValueError(
+            "Each row needs input and may include expected_output, metadata, human_verdict, and human_score"
+        )
+    if "human_score" in data and isinstance(data["human_score"], bool):
+        raise ValueError("human_score must be a finite number between 0 and 1 or null")
     _check_json(data)
     try:
         return DatasetItemIn.model_validate(data)
-    except ValidationError:
+    except ValidationError as exc:
+        bad_fields = {str(err["loc"][0]) for err in exc.errors() if err.get("loc")}
+        if "human_verdict" in bad_fields:
+            raise ValueError("human_verdict must be 'pass', 'fail', or null") from None
+        if "human_score" in bad_fields:
+            raise ValueError("human_score must be a finite number between 0 and 1 or null") from None
         raise ValueError("metadata must be a JSON object or null") from None
 
 
@@ -74,6 +83,8 @@ def _csv_value(value: str, key: str):
     except json.JSONDecodeError:
         if key == "metadata":
             raise ValueError("metadata must be a JSON object or null") from None
+        if key == "human_score":
+            raise ValueError("human_score must be a finite number between 0 and 1 or null") from None
         return value
 
 
@@ -102,7 +113,9 @@ def parse_import(
         try:
             header = next(reader, [])
             if "input" not in header or len(header) != len(set(header)) or set(header) - _FIELDS:
-                raise _invalid("The CSV header needs input and may include expected_output and metadata")
+                raise _invalid(
+                    "The CSV header needs input and may include expected_output, metadata, human_verdict, and human_score"
+                )
             while True:
                 row = reader.line_num + 1
                 cells = next(reader, None)

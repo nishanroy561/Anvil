@@ -4,6 +4,9 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+HumanVerdict = Literal["pass", "fail"]
+HumanScore = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+
 
 class DatasetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
@@ -35,6 +38,8 @@ class DatasetItemIn(BaseModel):
     input: Any | None = None
     expected_output: Any | None = None
     metadata: dict | None = None
+    human_verdict: HumanVerdict | None = None
+    human_score: HumanScore | None = None
 
 
 class DatasetItemsCreate(BaseModel):
@@ -56,6 +61,8 @@ class DatasetItemUpdate(BaseModel):
     input: Any | None = None
     expected_output: Any | None = None
     metadata: dict | None = None
+    human_verdict: HumanVerdict | None = None
+    human_score: HumanScore | None = None
 
 
 class DatasetItemOut(BaseModel):
@@ -65,6 +72,8 @@ class DatasetItemOut(BaseModel):
     expected_output: Any | None
     metadata: dict | None = None
     source_trace_id: uuid.UUID | None
+    human_verdict: HumanVerdict | None = None
+    human_score: float | None = None
 
     model_config = {"from_attributes": True}
 
