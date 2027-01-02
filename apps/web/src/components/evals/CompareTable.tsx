@@ -19,8 +19,11 @@ export function verdictSentence(g: GraderComparison, nameA: string, nameB: strin
         return `${g.grader}: no items were scored by both runs, so there is nothing to compare.`;
       case "tautological":
         return `${g.grader}: both runs graded each output against itself, so neither number measured anything. Edit the dataset's expected outputs, or run against a target model.`;
-      case "insufficient_data":
-        return `${g.grader}: not enough data to call it — ${g.n} item${g.n === 1 ? "" : "s"} compared, and it takes at least 30 before a difference this size can be told apart from chance.`;
+      case "insufficient_data": {
+        const unitCount = g.cluster_count ?? g.n;
+        const unitLabel = g.cluster_count !== undefined ? "cluster" : "item";
+        return `${g.grader}: not enough data to call it — ${unitCount} ${unitLabel}${unitCount === 1 ? "" : "s"} compared, and it takes at least 30 before a difference this size can be told apart from chance.`;
+      }
       default:
         return `${g.grader}: not enough data to call it — the range of plausible values (${signed(g.ci?.[0] ?? null)} to ${signed(g.ci?.[1] ?? null)}) still includes "no change".`;
     }
@@ -48,6 +51,7 @@ function VerdictChip({ g }: { g: GraderComparison }) {
 }
 
 export function GraderTable({ comparison }: { comparison: RunComparison }) {
+  const hasClusters = comparison.graders.some((g) => g.cluster_count !== undefined);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[820px] border-collapse">
@@ -64,6 +68,11 @@ export function GraderTable({ comparison }: { comparison: RunComparison }) {
               p
             </th>
             <th className="px-3 py-2 text-right font-medium">n</th>
+            {hasClusters && (
+              <th className="px-3 py-2 text-right font-medium" title="Independent clusters (sessions)">
+                Clusters
+              </th>
+            )}
             <th className="px-3 py-2 font-medium">Verdict</th>
           </tr>
         </thead>
@@ -106,6 +115,11 @@ export function GraderTable({ comparison }: { comparison: RunComparison }) {
               <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
                 {g.n}
               </td>
+              {hasClusters && (
+                <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                  {g.cluster_count ?? "—"}
+                </td>
+              )}
               <td className="px-3 py-2.5">
                 <VerdictChip g={g} />
               </td>

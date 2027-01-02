@@ -19,12 +19,20 @@ function CompareView({ projectId }: { projectId: string }) {
   const [comparison, setComparison] = useState<RunComparison | null>(null);
   const [runs, setRuns] = useState<{ a: EvalRun; b: EvalRun } | null>(null);
   const [diff, setDiff] = useState<DiffRow[] | null>(null);
+  const [clusterBySession, setClusterBySession] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
     if (!a || !b) return;
     setError(null);
-    Promise.all([compareEvalRuns(a, b), getEvalRun(a), getEvalRun(b), getEvalResults(a), getEvalResults(b)])
+    const clusterBy = clusterBySession ? "session_id" : undefined;
+    Promise.all([
+      compareEvalRuns(a, b, clusterBy),
+      getEvalRun(a),
+      getEvalRun(b),
+      getEvalResults(a),
+      getEvalResults(b),
+    ])
       .then(([cmp, runA, runB, resA, resB]) => {
         setComparison(cmp);
         setRuns({ a: runA, b: runB });
@@ -38,7 +46,7 @@ function CompareView({ projectId }: { projectId: string }) {
       );
   };
 
-  useEffect(load, [a, b]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [a, b, clusterBySession]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!a || !b) {
     return (
@@ -127,9 +135,22 @@ function CompareView({ projectId }: { projectId: string }) {
       />
 
       <section className="border-b border-line">
-        <h2 className="px-4 pt-3 font-mono text-2xs uppercase tracking-wider text-ink-faint">
-          Per grader
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+          <h2 className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
+            Per grader
+          </h2>
+          <label className="flex cursor-pointer select-none items-center gap-2 font-mono text-2xs text-ink-muted">
+            <input
+              type="checkbox"
+              checked={clusterBySession}
+              onChange={(e) => setClusterBySession(e.target.checked)}
+              className="h-3.5 w-3.5 accent-ember"
+            />
+            <span>
+              Cluster by <code className="text-ink">session_id</code>
+            </span>
+          </label>
+        </div>
         <div className="mt-2">
           <GraderTable comparison={comparison} />
         </div>

@@ -316,8 +316,13 @@ export const createEvalRun = (body: {
 export const cancelEvalRun = (runId: string) =>
   request<EvalRun>(`/v1/eval-runs/${runId}/cancel`, { method: "POST" });
 
-export const compareEvalRuns = (a: string, b: string) =>
-  request<RunComparison>(`/v1/eval-runs/compare?a=${a}&b=${b}`);
+export type ClusterBy = "session_id" | "cluster_id";
+
+export const compareEvalRuns = (a: string, b: string, clusterBy?: ClusterBy) => {
+  const params = new URLSearchParams({ a, b });
+  if (clusterBy) params.set("cluster_by", clusterBy);
+  return request<RunComparison>(`/v1/eval-runs/compare?${params}`);
+};
 
 export const modelUsageBreakdown = (
   projectId: string,
