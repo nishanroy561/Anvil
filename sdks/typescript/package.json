@@ -27,7 +27,6 @@
     "deadcode": "knip"
   },
   "devDependencies": {
-    "@opentelemetry/api": "^1.10.0",
     "@types/node": "^20.14.0",
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
