@@ -127,6 +127,40 @@ def test_allowed_tools_config_validation():
         assert validate_grader_config(name, invalid_config) is not None
 
 
+def test_pairwise_judge_config_validation():
+    from anvil_api.services.graders_catalog import (
+        builtin_judge_names,
+        builtin_names,
+        validate_grader_config,
+    )
+
+    name = "pairwise_judge"
+    assert name in builtin_names()
+    assert name in builtin_judge_names()
+    for valid_config in (
+        {"rubric": "Be correct."},
+        {"rubric": "Be correct.", "model": "gpt-4o"},
+        {"rubric": "Be correct.", "threshold": 0},
+        {"rubric": "Be correct.", "threshold": 0.5},
+        {"rubric": "Be correct.", "threshold": 1},
+    ):
+        assert validate_grader_config(name, valid_config) is None
+
+    for invalid_config in (
+        {},
+        {"model": "gpt-4o"},
+        {"rubric": ""},
+        {"rubric": None},
+        {"rubric": ["Be correct."]},
+        {"rubric": "Be correct.", "model": 1},
+        {"rubric": "Be correct.", "threshold": -0.1},
+        {"rubric": "Be correct.", "threshold": 1.1},
+        {"rubric": "Be correct.", "threshold": "0.5"},
+        {"rubric": "Be correct.", "samples": 3},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
+
+
 def test_tool_sequence_config_validation():
     from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
 

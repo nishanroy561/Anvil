@@ -133,7 +133,10 @@ async def _grade(
             scores[name] = {"error": grader_error}
             continue
         scores[name] = {"score": result.score, "detail": result.detail}
-        if self_referential and compares_expected(name):
+        compares = result.compares_expected
+        if compares is None:
+            compares = compares_expected(name)
+        if self_referential and compares:
             scores[name]["tautological"] = True
         if result.reasoning:
             reasoning[name] = result.reasoning

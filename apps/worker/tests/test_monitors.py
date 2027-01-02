@@ -112,6 +112,41 @@ async def events_for(rule_id):
         return [dict(r) for r in rows.mappings()]
 
 
+# ---- pairwise judge ---------------------------------------------------------
+
+
+async def test_pairwise_judge_needs_a_baseline_in_the_trace_metadata(project_factory):
+    """Live traffic has no expected_output, so only `baseline_output` can be used."""
+    project_id = await project_factory()
+    with_baseline, without = await make_traces(project_id, n=2)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(traces)
+            .where(traces.c.id == with_baseline)
+            .values(metadata={"baseline_output": "old"})
+        )
+    monitor = await make_monitor(
+        project_id, graders=[{"name": "pairwise_judge", "config": {"rubric": "Be correct."}}]
+    )
+    prompts = []
+
+    class CandidateWins:
+        async def ainvoke(self, prompt):
+            prompts.append(prompt)
+            winner = "A" if "Answer A:\nfine" in prompt else "B"
+            return {"winner": winner, "reasoning": "better"}
+
+    assert await run_monitor(monitor, lambda _m: CandidateWins()) == 2
+
+    async with engine.begin() as conn:
+        rows = (await conn.execute(select(monitor_scores.c.trace_id, monitor_scores.c.scores))).all()
+    scores = {r.trace_id: r.scores["pairwise_judge"] for r in rows}
+    assert scores[with_baseline]["score"] == 1.0
+    assert scores[with_baseline]["detail"]["baseline"] == "baseline_output"
+    assert "baseline_output" in scores[without]["error"]
+    assert len(prompts) == 2, "the trace without a baseline must not cost a judge call"
+
+
 # ---- scheduling -------------------------------------------------------------
 
 

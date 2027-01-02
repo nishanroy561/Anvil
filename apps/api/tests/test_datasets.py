@@ -1103,6 +1103,31 @@ async def test_a_valid_grader_config_is_accepted(tenant):
     assert res.status_code == 201, res.text
 
 
+@pytest.mark.parametrize(
+    ("config", "status"),
+    [
+        ({"rubric": "Be correct."}, 201),
+        ({"rubric": "Be correct.", "model": "gpt-4o"}, 201),
+        ({"rubric": "Be correct.", "threshold": 0}, 201),
+        ({"rubric": "Be correct.", "threshold": 0.5}, 201),
+        ({"rubric": "Be correct.", "threshold": 1}, 201),
+        ({"rubric": "Be correct.", "threshold": -0.1}, 400),
+        ({"rubric": "Be correct.", "threshold": 1.1}, 400),
+        ({"rubric": "Be correct.", "threshold": "0.5"}, 400),
+        ({}, 400),
+        ({"rubric": ""}, 400),
+        ({"rubric": "Be correct.", "samples": 3}, 400),
+    ],
+)
+async def test_an_eval_run_validates_the_pairwise_judge_config(tenant, config, status):
+    dataset = await make_dataset_with_items(tenant)
+    graders = [{"name": "pairwise_judge", "config": config}]
+    res = await tenant.client.post("/v1/eval-runs", json=run_body(dataset["id"], graders=graders))
+    assert res.status_code == status, res.text
+    if status == 400:
+        assert res.json()["error"]["code"] == "invalid_grader_config"
+
+
 async def test_an_unknown_grader_is_not_config_validated(tenant):
     """It may be a plugin installed only in the worker image, whose schema the
     API cannot see. Accepted with a warning; a grader the worker can't resolve

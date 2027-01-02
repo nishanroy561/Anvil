@@ -29,6 +29,8 @@ class GradeResult:
     tokens_in: int | None = None
     tokens_out: int | None = None
     model: str | None = None
+    # Overrides the grader's `compares_expected` for this item. None keeps it.
+    compares_expected: bool | None = None
 
 
 @dataclass
@@ -189,6 +191,7 @@ def _coerce_result(name: str, result: Any) -> tuple[GradeResult | None, str | No
         )
 
     detail = getattr(result, "detail", None)
+    compares = getattr(result, "compares_expected", None)
     return (
         GradeResult(
             score=max(0.0, min(1.0, float(score))),
@@ -197,6 +200,7 @@ def _coerce_result(name: str, result: Any) -> tuple[GradeResult | None, str | No
             tokens_in=getattr(result, "tokens_in", None),
             tokens_out=getattr(result, "tokens_out", None),
             model=getattr(result, "model", None),
+            compares_expected=compares if isinstance(compares, bool) else None,
         ),
         None,
     )

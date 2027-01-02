@@ -528,6 +528,33 @@
         },
         "additionalProperties": false
       }
+    },
+    {
+      "name": "pairwise_judge",
+      "kind": "judge",
+      "description": "LLM judge: is the output better than a baseline? Compares both orders, using metadata.baseline_output or else the expected output. Scores 1 for a win, 0.5 for a tie and 0 for a loss. Makes two judge calls per item.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "rubric": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Rubric",
+            "description": "What makes one answer better than the other?"
+          },
+          "model": { "type": "string", "title": "Judge model" },
+          "threshold": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "default": 0.5,
+            "title": "Pass threshold",
+            "description": "A tie scores 0.5 and passes by default. Set 1 to count only clear wins."
+          }
+        },
+        "required": ["rubric"],
+        "additionalProperties": false
+      }
     }
   ]
 }

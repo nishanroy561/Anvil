@@ -195,6 +195,20 @@ async def test_an_invalid_grader_config_is_refused(tenant):
     assert res.json()["error"]["code"] == "invalid_grader_config"
 
 
+@pytest.mark.parametrize(
+    ("config", "status"),
+    [({"rubric": "Be correct."}, 201), ({}, 400), ({"rubric": "Be correct.", "samples": 3}, 400)],
+)
+async def test_a_monitor_validates_the_pairwise_judge_config(tenant, config, status):
+    res = await tenant.client.post(
+        f"/v1/projects/{tenant.project_id}/monitors",
+        json=monitor_body(graders=[{"name": "pairwise_judge", "config": config}]),
+    )
+    assert res.status_code == status, res.text
+    if status == 400:
+        assert res.json()["error"]["code"] == "invalid_grader_config"
+
+
 async def test_sample_rate_is_bounded(tenant):
     for bad in (-0.1, 1.5):
         res = await tenant.client.post(
