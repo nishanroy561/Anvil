@@ -443,6 +443,7 @@ KEY_ROUTES = {
     "DELETE /v1/monitors/{monitor_id}": FULL,
     "GET /v1/monitors/{monitor_id}/scores": READ,
     "GET /v1/monitors/{monitor_id}/samples": READ,
+    "POST /v1/monitors/{monitor_id}/calibrate-threshold": FULL,
     "POST /v1/projects/{project_id}/alert-rules": FULL,
     "GET /v1/projects/{project_id}/alert-rules": READ,
     "PATCH /v1/alert-rules/{rule_id}": FULL,
