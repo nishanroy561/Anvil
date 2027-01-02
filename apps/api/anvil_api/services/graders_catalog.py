@@ -32,6 +32,11 @@ def builtin_names() -> frozenset[str]:
 
 
 @lru_cache
+def builtin_judge_names() -> frozenset[str]:
+    return frozenset(g["name"] for g in builtin_graders() if g["kind"] == "judge")
+
+
+@lru_cache
 def _schema_for(name: str) -> str | None:
     for grader in builtin_graders():
         if grader["name"] == name:
