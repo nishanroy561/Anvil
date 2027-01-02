@@ -295,6 +295,15 @@ export interface EvalRun {
   completed_at: string | null;
 }
 
+export interface ParetoRun {
+  id: string;
+  name: string | null;
+  quality: number | null;
+  p95_latency_ms: number | null;
+  mean_cost_usd: number | null;
+  is_pareto_optimal: boolean;
+}
+
 export interface EvalResult {
   id: string;
   run_id: string;

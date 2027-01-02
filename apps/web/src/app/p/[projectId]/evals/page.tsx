@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { listDatasets, listEvalRuns } from "@/lib/api";
 import type { Dataset, EvalRun } from "@/lib/types";
+import { ParetoFrontier } from "@/components/evals/ParetoFrontier";
 import { RunProgress, RunStatus } from "@/components/evals/RunStatus";
 import { ErrorNote, Spinner, Timestamp } from "@/components/ui";
 
@@ -16,6 +17,7 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
   const [datasets, setDatasets] = useState<Map<string, Dataset>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [view, setView] = useState<"runs" | "pareto">("runs");
 
   const toggle = (id: string) =>
     setSelected((prev) =>
@@ -66,7 +68,22 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
         </div>
       )}
 
-      {runs === null ? (
+      {runs && datasets.size > 0 && (
+        <nav aria-label="Evals view" className="flex gap-2 border-b border-line px-4 py-2">
+          <button type="button" className={view === "runs" ? "btn-ember" : "btn-ghost"}
+            aria-pressed={view === "runs"} onClick={() => setView("runs")}>
+            Runs
+          </button>
+          <button type="button" className={view === "pareto" ? "btn-ember" : "btn-ghost"}
+            aria-pressed={view === "pareto"} onClick={() => setView("pareto")}>
+            Pareto frontier
+          </button>
+        </nav>
+      )}
+
+      {view === "pareto" && runs && datasets.size > 0 ? (
+        <ParetoFrontier key={projectId} projectId={projectId} datasets={datasets} runs={runs} />
+      ) : runs === null ? (
         <div className="flex flex-1 items-center justify-center">
           <Spinner />
         </div>
@@ -144,7 +161,7 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
         </div>
       )}
 
-      {selected.length > 0 && (
+      {view === "runs" && selected.length > 0 && (
         <div
           role="region"
           aria-label="Comparison selection"

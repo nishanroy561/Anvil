@@ -18,6 +18,7 @@ import type {
   Monitor,
   MonitorSample,
   MonitorScoreSeries,
+  ParetoRun,
   Project,
   Prompt,
   PromptContent,
@@ -297,6 +298,17 @@ export const listEvalRuns = (projectId: string, datasetId?: string) =>
   request<EvalRun[]>(
     `/v1/projects/${projectId}/eval-runs${datasetId ? `?dataset_id=${datasetId}` : ""}`,
   );
+
+export const getEvalPareto = (
+  projectId: string,
+  datasetId: string,
+  grader?: string,
+  signal?: AbortSignal,
+) => {
+  const params = new URLSearchParams({ dataset_id: datasetId });
+  if (grader) params.set("grader", grader);
+  return request<ParetoRun[]>(`/v1/projects/${projectId}/evals/pareto?${params}`, { signal });
+};
 
 export const getEvalRun = (runId: string) => request<EvalRun>(`/v1/eval-runs/${runId}`);
 
