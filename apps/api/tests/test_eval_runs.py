@@ -379,14 +379,26 @@ async def test_pareto_endpoint_filters_and_isolates_tenants(tenant_factory):
             text("UPDATE eval_runs SET summary = CAST(:s AS jsonb), status = 'completed' WHERE id = :id"),
             {
                 "id": uuid.UUID(good_id),
-                "s": json.dumps(summary({"accuracy": grader(0.9)}, p95_latency_ms=100, total_cost_usd=0.02)),
+                "s": json.dumps(
+                    summary(
+                        {"accuracy": grader(0.9), "tone": grader(0.6)},
+                        p95_latency_ms=100,
+                        total_cost_usd=0.02,
+                    )
+                ),
             },
         )
         await conn.execute(
             text("UPDATE eval_runs SET summary = CAST(:s AS jsonb), status = 'completed' WHERE id = :id"),
             {
                 "id": uuid.UUID(bad_id),
-                "s": json.dumps(summary({"accuracy": grader(0.6)}, p95_latency_ms=300, total_cost_usd=0.05)),
+                "s": json.dumps(
+                    summary(
+                        {"accuracy": grader(0.6), "tone": grader(0.95)},
+                        p95_latency_ms=300,
+                        total_cost_usd=0.05,
+                    )
+                ),
             },
         )
         await conn.execute(
@@ -406,6 +418,17 @@ async def test_pareto_endpoint_filters_and_isolates_tenants(tenant_factory):
     assert set(rows) == {good_id, bad_id}
     assert rows[good_id]["is_pareto_optimal"] is True
     assert rows[bad_id]["is_pareto_optimal"] is False
+
+    # Switching to a grader where rankings invert changes Pareto optimality.
+    tone_res = await mine.client.get(
+        f"/v1/projects/{mine.project_id}/evals/pareto",
+        params={"dataset_id": dataset["id"], "grader": "tone"},
+    )
+    assert tone_res.status_code == 200, tone_res.text
+    tone_rows = {row["id"]: row for row in tone_res.json()}
+    assert set(tone_rows) == {good_id, bad_id}
+    assert tone_rows[good_id]["is_pareto_optimal"] is True
+    assert tone_rows[bad_id]["is_pareto_optimal"] is True
 
     # Cross-tenant project and dataset both return 404.
     assert (

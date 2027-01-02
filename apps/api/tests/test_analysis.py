@@ -548,3 +548,37 @@ def test_compute_pareto_frontier_handles_missing_metrics_and_grader_filter():
     by_tone = {row["id"]: row for row in compute_pareto_frontier(summaries, grader="tone")}
     assert by_tone["r1"]["is_pareto_optimal"] is True
     assert by_tone["r2"]["is_pareto_optimal"] is True
+
+
+def test_compute_pareto_frontier_matches_bruteforce_and_scales_on_ties():
+    import time
+
+    from anvil_api.services.analysis import _dominates
+
+    rng = np.random.default_rng(42)
+    sample = []
+    metrics = []
+    for i in range(120):
+        q = None if rng.random() < 0.08 else round(float(rng.uniform(0, 1)), 2)
+        lat = None if rng.random() < 0.2 else round(float(rng.uniform(50, 500)), 1)
+        cost = None if rng.random() < 0.2 else round(float(rng.uniform(0.001, 0.1)), 3)
+        sample.append({"id": f"r-{i}", "quality": q, "p95_latency_ms": lat, "mean_cost_usd": cost})
+        metrics.append((q, lat, cost))
+
+    fast = compute_pareto_frontier(sample)
+    for i, row in enumerate(fast):
+        expected = metrics[i][0] is not None and not any(
+            j != i and _dominates(metrics[j], metrics[i]) for j in range(len(sample))
+        )
+        assert row["is_pareto_optimal"] is expected, (i, metrics[i])
+
+    tied = [
+        {"id": f"t-{i}", "quality": 0.9, "p95_latency_ms": 150, "mean_cost_usd": 0.02}
+        for i in range(2000)
+    ]
+    start = time.perf_counter()
+    tied_out = compute_pareto_frontier(tied)
+    elapsed = time.perf_counter() - start
+    assert len(tied_out) == 2000
+    assert all(row["is_pareto_optimal"] for row in tied_out)
+    assert elapsed < 0.5, f"2,000 tied runs took {elapsed:.3f}s"

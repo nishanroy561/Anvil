@@ -732,22 +732,39 @@ def compute_pareto_frontier(
 ) -> list[dict[str, Any]]:
     """Tag each run with `is_pareto_optimal` across `(quality ↑, p95_latency_ms ↓, mean_cost_usd ↓)`.
 
+    Deduplicates identical metric tuples and evaluates dominance against the
+    running frontier in `(-quality, latency, cost)` order, which is exact
+    because a dominator must appear earlier under that ordering and dominance
+    is transitive across metric subsets.
+
     Runs missing a quality score are retained with `is_pareto_optimal=False` so
     callers still see every completed run on the dataset.
     """
     run_list = list(runs)
     metrics = [_extract_pareto_metrics(run, grader=grader) for run in run_list]
 
+    unique_with_q = {m for m in metrics if m[0] is not None}
+    ordered = sorted(
+        unique_with_q,
+        key=lambda m: (
+            -m[0],  # type: ignore[operator]
+            m[1] if m[1] is not None else math.inf,
+            m[2] if m[2] is not None else math.inf,
+        ),
+    )
+
+    frontier: list[tuple[float | None, float | None, float | None]] = []
+    optimal_set: set[tuple[float | None, float | None, float | None]] = set()
+    for candidate in ordered:
+        if any(_dominates(existing, candidate) for existing in frontier):
+            continue
+        frontier.append(candidate)
+        optimal_set.add(candidate)
+
     results: list[dict[str, Any]] = []
     for idx, run in enumerate(run_list):
-        quality, latency, cost = metrics[idx]
-        if quality is None:
-            optimal = False
-        else:
-            optimal = not any(
-                other_idx != idx and _dominates(metrics[other_idx], metrics[idx])
-                for other_idx in range(len(run_list))
-            )
+        metric = metrics[idx]
+        quality, latency, cost = metric
         results.append(
             {
                 "id": run["id"],
@@ -755,7 +772,7 @@ def compute_pareto_frontier(
                 "quality": quality,
                 "p95_latency_ms": latency,
                 "mean_cost_usd": cost,
-                "is_pareto_optimal": optimal,
+                "is_pareto_optimal": metric in optimal_set,
             }
         )
     return results

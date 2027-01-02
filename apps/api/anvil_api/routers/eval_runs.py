@@ -1,5 +1,6 @@
 """Eval run APIs and job-queue producer (plan/evaluation.md §3)."""
 
+import asyncio
 import logging
 import math
 import uuid
@@ -350,20 +351,24 @@ async def get_eval_pareto_frontier(
     if dataset is None or dataset.project_id != project.id:
         raise NOT_FOUND
 
-    rows = await session.execute(
-        select(EvalRun)
+    stmt = (
+        select(EvalRun.id, EvalRun.name, EvalRun.summary)
         .where(
             EvalRun.project_id == project.id,
             EvalRun.dataset_id == dataset.id,
             EvalRun.status == "completed",
         )
         .order_by(EvalRun.created_at.desc())
+        .execution_options(yield_per=200)
     )
-    runs = [
-        {"id": run.id, "name": run.name, "summary": run.summary}
-        for run in rows.scalars()
-    ]
-    return [ParetoRunOut(**entry) for entry in compute_pareto_frontier(runs, grader=grader)]
+    runs: list[dict] = []
+    stream = await session.stream(stmt)
+    async for partition in stream.partitions(200):
+        for run_id, name, summary in partition:
+            runs.append({"id": run_id, "name": name, "summary": summary})
+
+    frontier = await asyncio.to_thread(compute_pareto_frontier, runs, grader=grader)
+    return [ParetoRunOut(**entry) for entry in frontier]
 
 
 @router.get("/projects/{project_id}/evals/power-estimate", response_model=PowerEstimateOut)
