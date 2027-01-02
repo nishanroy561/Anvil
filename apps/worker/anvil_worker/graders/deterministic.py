@@ -666,6 +666,78 @@ class ToolSequence:
         return f"{expected[matched]!r} was not called{after}"
 
 
+def _normalize_input(value: Any) -> str:
+    """Produce a canonical JSON string so equivalent tool inputs compare equal."""
+    try:
+        return json.dumps(
+            value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str
+        )
+    except TypeError:
+        return str(value)
+
+
+class NoStepRepetition:
+    name = "no_step_repetition"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        max_consecutive = config.get("max_consecutive", 2)
+        if (
+            isinstance(max_consecutive, bool)
+            or not isinstance(max_consecutive, int)
+            or max_consecutive < 2
+        ):
+            raise ValueError("'max_consecutive' must be an integer >= 2")
+
+        tool_spans = _tool_spans(context, self.name)
+        violations: list[dict[str, Any]] = []
+        offending_span_ids: list[str] = []
+
+        prev_key: tuple[str, str] | None = None
+        run_count = 0
+        run_span_ids: list[str] = []
+
+        def _flush_run() -> None:
+            if prev_key is None or run_count <= max_consecutive:
+                return
+            if len(violations) < MAX_TOOLS_IN_DETAIL:
+                violations.append(
+                    {
+                        "tool": prev_key[0],
+                        "count": run_count,
+                        "span_ids": run_span_ids[:MAX_TOOLS_IN_DETAIL],
+                    }
+                )
+            remaining = MAX_TOOLS_IN_DETAIL - len(offending_span_ids)
+            if remaining > 0:
+                offending_span_ids.extend(run_span_ids[:remaining])
+
+        for span in tool_spans:
+            tool_name = str(span.get("name") or "")
+            key = (tool_name, _normalize_input(span.get("input")))
+            raw_id = span.get("id")
+            span_id = str(raw_id) if raw_id is not None else None
+
+            if key == prev_key:
+                run_count += 1
+                if span_id is not None and len(run_span_ids) < MAX_TOOLS_IN_DETAIL:
+                    run_span_ids.append(span_id)
+            else:
+                _flush_run()
+                prev_key = key
+                run_count = 1
+                run_span_ids = [span_id] if span_id is not None else []
+
+        _flush_run()
+
+        detail: dict[str, Any] = {
+            "max_consecutive": max_consecutive,
+            "tool_spans_checked": len(tool_spans),
+            "violations": violations,
+            "offending_span_ids": offending_span_ids,
+        }
+        return GradeResult(0.0 if violations else 1.0, detail)
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -683,4 +755,5 @@ BUILTINS = (
     AllowedTools(),
     NoPrematureTermination(),
     ToolSequence(),
+    NoStepRepetition(),
 )

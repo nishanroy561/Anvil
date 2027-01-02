@@ -303,6 +303,24 @@
       }
     },
     {
+      "name": "no_step_repetition",
+      "kind": "deterministic",
+      "description": "Scores 0 when consecutive tool spans repeat the same tool name and normalized input more than max_consecutive times; 1 otherwise.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "max_consecutive": {
+            "type": "integer",
+            "minimum": 2,
+            "default": 2,
+            "title": "Max consecutive identical calls",
+            "description": "Maximum allowed consecutive tool spans with the same tool name and normalized input."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

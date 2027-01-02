@@ -184,6 +184,27 @@ def test_tool_sequence_config_validation():
         assert validate_grader_config(name, invalid_config) is not None
 
 
+def test_no_step_repetition_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "no_step_repetition"
+    assert name in builtin_names()
+    for valid_config in ({}, {"max_consecutive": 2}, {"max_consecutive": 5}):
+        assert validate_grader_config(name, valid_config) is None
+
+    for invalid_config in (
+        {"max_consecutive": None},
+        {"max_consecutive": 0},
+        {"max_consecutive": 1},
+        {"max_consecutive": -1},
+        {"max_consecutive": 2.5},
+        {"max_consecutive": "2"},
+        {"max_consecutive": True},
+        {"max_consecutive": 2, "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
+
+
 def test_judge_consistency_config_validation():
     from anvil_api.services.graders_catalog import validate_grader_config
 
