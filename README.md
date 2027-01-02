@@ -247,6 +247,7 @@ flowchart LR
 | [`scripts/`](scripts/) | End-to-end acceptance, load-test, and HTTP feature-sweep scripts |
 | [`infra/observability/`](infra/observability/) | Optional Prometheus, Grafana, Tempo, and OTel Collector configs |
 | [`docs/wiki/`](docs/wiki/index.md) | As-built architecture overview, engineering log, and refactor backlog |
+| [`docs/methodology.md`](docs/methodology.md) | Research and statistical methodology: bootstrap CIs, McNemar/Wilcoxon, `MIN_N = 30`, recorded-vs-expected separation, anytime-valid drift, and structural agent testing |
 | [`plan/`](plan/) | Subsystem specs and [25 Architecture Decision Records](plan/adr/README.md) |
 
 ---
