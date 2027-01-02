@@ -8,7 +8,7 @@ import sys
 
 import anvil_sdk as anvil
 import pytest
-from anvil_sdk.testing import InMemorySpanCollector
+from anvil_sdk.testing import InMemorySpanCollector, MockLLMReplay
 
 
 def test_captures_nested_spans_attributes_and_schema(validate_batch):
@@ -206,8 +206,9 @@ def test_after_fixture_client_is_restored():
 def test_testing_module_imports_without_pytest():
     code = (
         "import sys; sys.modules['pytest'] = None; "
-        "from anvil_sdk.testing import InMemorySpanCollector, anvil_spans; "
-        "assert InMemorySpanCollector is not None and callable(anvil_spans)"
+        "from anvil_sdk.testing import InMemorySpanCollector, MockLLMReplay, anvil_spans; "
+        "assert InMemorySpanCollector is not None and MockLLMReplay is not None "
+        "and callable(anvil_spans)"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -216,3 +217,86 @@ def test_testing_module_imports_without_pytest():
         check=False,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+async def test_mock_llm_replay_sequential_sync_async_and_exhaustion():
+    replay = MockLLMReplay(["first", "second"])
+    assert replay("prompt-1") == "first"
+    assert await replay.acall("prompt-2") == "second"
+    assert replay.call_count == 2
+
+    with pytest.raises(RuntimeError, match="exhausted.*#3"):
+        replay.call("prompt-3")
+
+    replay.reset()
+    assert replay.call_count == 0
+    assert replay.call("again") == "first"
+
+
+def test_mock_llm_replay_substring_and_index_modes():
+    by_substring = MockLLMReplay({"weather": {"temp_c": 20}, "greeting": "hello"})
+    assert by_substring.call("Check weather in Berlin") == {"temp_c": 20}
+    assert by_substring("Send a greeting") == "hello"
+    with pytest.raises(LookupError, match="no matching response"):
+        by_substring.call("unknown request")
+
+    by_index = MockLLMReplay({0: "step-0", 1: "step-1"})
+    assert by_index.call("ignored-0") == "step-0"
+    assert by_index.call("ignored-1") == "step-1"
+    with pytest.raises(RuntimeError, match="call index 2"):
+        by_index.call("ignored-2")
+
+    with pytest.raises(TypeError, match="mapping keys"):
+        MockLLMReplay({"a": 1, 0: 2})  # type: ignore[arg-type]
+
+
+def test_mock_llm_replay_fixture_round_trip_and_validation(tmp_path):
+    fixture_path = tmp_path / "nested" / "llm-fixture.json"
+    recorder = MockLLMReplay()
+    assert recorder.record("summarize Q1", "Q1 up 12%") == "Q1 up 12%"
+    assert recorder.recorded == [{"match": "summarize Q1", "response": "Q1 up 12%"}]
+    recorder.save_fixture(fixture_path)
+
+    loaded = MockLLMReplay.from_fixture(fixture_path)
+    assert loaded.call("Please summarize Q1 revenue") == "Q1 up 12%"
+    with pytest.raises(LookupError, match="no matching response"):
+        loaded.call("other prompt")
+
+    index_path = tmp_path / "index-fixture.json"
+    MockLLMReplay({0: "zero", 1: "one"}).save_fixture(index_path)
+    reloaded_index = MockLLMReplay.from_fixture(index_path)
+    assert reloaded_index.call("anything") == "zero"
+    assert reloaded_index.call("anything") == "one"
+
+    bad_path = tmp_path / "bad.json"
+    bad_path.write_text('{"version": 2, "entries": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid MockLLMReplay fixture"):
+        MockLLMReplay.from_fixture(bad_path)
+
+
+def test_mock_llm_replay_integrates_with_in_memory_collector(anvil_spans):
+    with anvil.trace("agent-replay"):
+        with anvil.span("draft", type="llm", input="draft email") as s1:
+            s1.end(output="Hello team")
+        with anvil.span("tool", type="tool", input="ignored") as t:
+            t.end(output="tool-out")
+        with anvil.span("refine", type="llm", input="refine tone") as s2:
+            s2.end(output="Dear team,")
+
+    replay = MockLLMReplay.from_collector(anvil_spans)
+    assert replay.call("Please draft email") == "Hello team"
+    assert replay.call("Please refine tone") == "Dear team,"
+    assert replay.call_count == 2
+
+    mixed_collector = InMemorySpanCollector()
+    with mixed_collector, anvil.trace("mixed-replay"):
+        with anvil.span("s1", type="llm", input={"prompt": "structured"}) as s1:
+            s1.end(output="resp-1")
+        with anvil.span("s2", type="llm", input="plain") as s2:
+            s2.end(output="resp-2")
+
+    seq_replay = MockLLMReplay.from_collector(mixed_collector)
+    assert seq_replay.call("ignored-1") == "resp-1"
+    assert seq_replay.call("ignored-2") == "resp-2"
+    with pytest.raises(RuntimeError, match="exhausted"):
+        seq_replay.call("ignored-3")
