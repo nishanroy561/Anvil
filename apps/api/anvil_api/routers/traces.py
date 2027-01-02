@@ -521,6 +521,7 @@ async def get_trace(
 @router.post("/traces/{trace_id}/diagnose", response_model=TraceDiagnosis)
 async def diagnose_trace(
     trace_id: uuid.UUID,
+    request: Request,
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
@@ -540,7 +541,13 @@ async def diagnose_trace(
     redis = get_redis()
     await enforce_rate_limit(redis, "diagnose", str(project_id), settings.diagnose_rate_limit_pm)
     return TraceDiagnosis(
-        **await request_diagnosis(redis, project_id, trace_id, settings.diagnose_timeout_s)
+        **await request_diagnosis(
+            redis,
+            project_id,
+            trace_id,
+            settings.diagnose_timeout_s,
+            caller_left=request.is_disconnected,
+        )
     )
 
 

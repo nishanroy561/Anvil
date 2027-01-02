@@ -2,14 +2,17 @@
 
 import asyncio
 import json
+import time
 import uuid
 
 import pytest
 from anvil_api.config import get_settings
 from anvil_api.db import engine
 from anvil_api.redis_client import get_redis
+from anvil_api.services.diagnosis import request_diagnosis
 from anvil_api.services.graders_catalog import REGISTRY_KEY
 from anvil_api.streams import DIAGNOSE_JOBS_STREAM, DIAGNOSE_REPLY_PREFIX
+from fastapi import HTTPException
 from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import text
 
@@ -123,9 +126,25 @@ async def test_a_worker_without_judge_packages_is_not_asked(tenant, worker):
 
 async def test_no_answer_is_a_timeout(tenant, monkeypatch):
     monkeypatch.setattr(get_settings(), "diagnose_timeout_s", 1)
+    started = time.monotonic()
     res = await diagnose(tenant, await insert_trace(tenant.project_id))
     assert res.status_code == 504
     assert res.json()["error"]["code"] == "diagnosis_timeout"
+    # A blocking read must not run past the limit, and no worker may pick this up later.
+    assert time.monotonic() - started < 1.9
+    assert await get_redis().xlen(DIAGNOSE_JOBS_STREAM) == 0
+
+
+async def test_a_waiting_request_is_withdrawn_when_the_caller_leaves(tenant):
+    answers = iter([False, True])
+
+    async def caller_left():
+        return next(answers)
+
+    redis = get_redis()
+    with pytest.raises(HTTPException):
+        await request_diagnosis(redis, uuid.uuid4(), uuid.uuid4(), 60, caller_left)
+    assert await redis.xlen(DIAGNOSE_JOBS_STREAM) == 0
 
 
 async def test_redis_being_down_is_a_503(tenant, monkeypatch):

@@ -93,12 +93,14 @@ async def test_traces_that_cannot_be_diagnosed_cost_nothing(project_factory, mon
 
 
 @pytest.mark.parametrize("broken", ["mast", "trail"])
-async def test_half_a_diagnosis_is_a_failure(project_factory, broken):
+async def test_half_a_diagnosis_is_a_failure(project_factory, broken, caplog):
     project_id = await project_factory()
     trace_id = await make_trace(project_id, ["search"])
     result = await diagnose(project_id, trace_id, lambda _name: FakeJudge(fail=broken))
     assert result["error"]["code"] == "diagnosis_failed"
-    assert "judge broke" in result["error"]["message"]
+    # The provider's own words stay in the worker log.
+    assert "judge broke" not in result["error"]["message"]
+    assert "judge broke" in caplog.text
 
 
 async def test_the_loop_answers_and_clears_the_queue(project_factory, redis_client, monkeypatch):

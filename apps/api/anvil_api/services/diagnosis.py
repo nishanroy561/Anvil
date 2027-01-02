@@ -8,6 +8,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 
 from fastapi import HTTPException
 from redis.asyncio import Redis
@@ -21,7 +22,8 @@ log = logging.getLogger(__name__)
 
 # Abandoned requests only pile up while no worker is running.
 STREAM_MAXLEN = 1_000
-# One blocking read. Kept short so no socket timeout can cut it off.
+# One blocking read. Kept short to notice a caller that left, and so that no socket
+# timeout can cut it off.
 POLL_S = 2
 
 _STATUS_BY_CODE = {
@@ -32,7 +34,11 @@ _STATUS_BY_CODE = {
 
 
 async def request_diagnosis(
-    redis: Redis, project_id: uuid.UUID, trace_id: uuid.UUID, timeout_s: float
+    redis: Redis,
+    project_id: uuid.UUID,
+    trace_id: uuid.UUID,
+    timeout_s: float,
+    caller_left: Callable[[], Awaitable[bool]],
 ) -> dict:
     """The worker's diagnosis. Raises `HTTPException` when there is none."""
     if await announced_judges_available(redis) is False:
@@ -48,7 +54,7 @@ async def request_diagnosis(
     deadline = time.monotonic() + timeout_s
     raw = None
     try:
-        await redis.xadd(
+        message_id = await redis.xadd(
             DIAGNOSE_JOBS_STREAM,
             {
                 "id": str(job_id),
@@ -59,8 +65,15 @@ async def request_diagnosis(
             maxlen=STREAM_MAXLEN,
             approximate=True,
         )
-        while raw is None and time.monotonic() < deadline:
-            raw = await redis.blpop([f"{DIAGNOSE_REPLY_PREFIX}{job_id}"], timeout=POLL_S)
+        while raw is None and (remaining := deadline - time.monotonic()) > 0:
+            if await caller_left():
+                break
+            # 0 would block forever.
+            wait_s = max(0.05, min(POLL_S, remaining))
+            raw = await redis.blpop([f"{DIAGNOSE_REPLY_PREFIX}{job_id}"], timeout=wait_s)
+        if raw is None:
+            # Nobody waits any more. This does nothing if a worker already took it.
+            await redis.xdel(DIAGNOSE_JOBS_STREAM, message_id)
     except RedisError as exc:
         log.exception("diagnosis of trace %s needs Redis", trace_id)
         raise HTTPException(

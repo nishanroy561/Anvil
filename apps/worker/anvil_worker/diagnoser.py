@@ -2,8 +2,8 @@
 
 The API puts a request on `diagnose:jobs` and waits for the answer on a Redis list.
 Judges run here because only the worker has the provider SDKs and keys. Nothing is
-stored, and a request is dropped once its caller has stopped waiting, so a backlog
-never spends judge tokens on answers nobody reads.
+stored. A request waiting in the stream is dropped once its caller has left or its time
+is up, so a backlog never spends judge tokens on answers nobody reads.
 """
 
 import asyncio
@@ -75,7 +75,9 @@ async def diagnose(project_id: uuid.UUID, trace_id: uuid.UUID, model_factory: An
         run_grader("trail_issue_localizer", row["output"], context, {}),
     )
     if mast is None or trail is None:
-        return _error("diagnosis_failed", f"The judge failed: {mast_error or trail_error}")
+        # `run_grader` has logged it. Provider errors can hold details the caller must not see.
+        log.warning("no diagnosis of trace %s: %s", trace_id, mast_error or trail_error)
+        return _error("diagnosis_failed", "A judge failed. The worker log has the details.")
     return {
         "failure_category": mast.detail["category"],
         "failure_mode": mast.detail["failure_mode"],
@@ -91,8 +93,9 @@ class Diagnoser:
     def __init__(self, redis: Redis, model_factory: Any = None) -> None:
         self.redis = redis
         self.model_factory = model_factory
+        self._consumer = make_consumer_name()
         self._group = StreamGroup(
-            redis, DIAGNOSE_JOBS_STREAM, DIAGNOSERS_GROUP, make_consumer_name()
+            redis, DIAGNOSE_JOBS_STREAM, DIAGNOSERS_GROUP, self._consumer
         )
         self._active: set[asyncio.Task] = set()
         self._stop = False
@@ -110,13 +113,23 @@ class Diagnoser:
                 )
                 continue
             try:
-                for message_id, fields in await self._group.read_batch(free, BLOCK_MS):
-                    # Removed first: after a crash the caller is gone, so a retry only costs money.
-                    await self.redis.xack(DIAGNOSE_JOBS_STREAM, DIAGNOSERS_GROUP, message_id)
-                    await self.redis.xdel(DIAGNOSE_JOBS_STREAM, message_id)
+                # No acknowledgements, so a request is never run twice: after a crash a retry
+                # would pay for the judges again.
+                batch = await self.redis.xreadgroup(
+                    DIAGNOSERS_GROUP,
+                    self._consumer,
+                    {DIAGNOSE_JOBS_STREAM: ">"},
+                    count=free,
+                    block=BLOCK_MS,
+                    noack=True,
+                )
+                jobs = [job for _stream, entries in batch or [] for job in entries]
+                for _message_id, fields in jobs:
                     task = asyncio.create_task(self.handle(fields))
                     self._active.add(task)
                     task.add_done_callback(self._active.discard)
+                if jobs:
+                    await self.redis.xdel(DIAGNOSE_JOBS_STREAM, *(job[0] for job in jobs))
             except RedisError:
                 log.exception("diagnosis job read failed; backing off")
                 await asyncio.sleep(1)
