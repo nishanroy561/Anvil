@@ -53,6 +53,12 @@ from ..services.dataset_import import ImportFormat, parse_import, read_import
 
 router = APIRouter(prefix="/v1", tags=["datasets"])
 
+# A session is promoted into one dataset item, so loading an unbounded number
+# of traces would put the whole session in memory and in that item's JSON.
+# Fetch one more than this to detect an oversized session instead of silently
+# truncating it.
+MAX_SESSION_TRACES = 500
+
 
 async def owned_dataset(dataset_id: uuid.UUID, caller: Caller, session: AsyncSession) -> Dataset:
     dataset = await session.get(Dataset, dataset_id)
@@ -528,30 +534,47 @@ async def promote_session(
 ):
     """Promote one project-owned session into a single dataset item."""
     dataset = await owned_dataset(dataset_id, caller, session)
-    traces = list(
+    trace_rows = list(
         (
-            await session.scalars(
-                select(Trace)
+            await session.execute(
+                select(Trace.id, Trace.name, Trace.input, Trace.output)
                 .where(
                     Trace.project_id == dataset.project_id,
                     Trace.session_id == body.session_id,
                 )
                 .order_by(Trace.started_at.asc(), Trace.id.asc())
+                .limit(MAX_SESSION_TRACES + 1)
             )
         ).all()
     )
-    if not traces:
+    if len(trace_rows) > MAX_SESSION_TRACES:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "session_too_large",
+                "message": (
+                    "Session exceeds the supported turn limit of "
+                    f"{MAX_SESSION_TRACES} traces"
+                ),
+            },
+        )
+    if not trace_rows:
         raise NOT_FOUND
 
+    traces = trace_rows
     final = traces[-1]
     provided_reference = "expected_output" in body.model_fields_set
+    turns = []
+    for index, trace in enumerate(traces):
+        turn = {"input": trace.input}
+        # Keep earlier turns complete, but do not leak the final recorded
+        # answer into the generated input during generate-mode evaluation.
+        if index < len(traces) - 1:
+            turn["output"] = trace.output
+        turns.append(turn)
     item = DatasetItem(
         dataset_id=dataset.id,
-        input={
-            "turns": [
-                {"input": trace.input, "output": trace.output} for trace in traces
-            ]
-        },
+        input={"turns": turns},
         expected_output=body.expected_output if provided_reference else final.output,
         meta={
             "promoted_from_session": body.session_id,

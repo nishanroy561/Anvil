@@ -583,7 +583,7 @@ async def test_promote_session_packs_turns_in_chronological_order(tenant):
         "turns": [
             {"input": {"q": "first"}, "output": "first answer"},
             {"input": {"q": "second"}, "output": "second answer"},
-            {"input": {"q": "follow-up"}, "output": "final answer"},
+            {"input": {"q": "follow-up"}},
         ]
     }
     assert item["expected_output"] == "final answer"
@@ -721,7 +721,7 @@ async def test_promote_session_mixed_project_traces_do_not_leak(tenant_factory):
     )
     assert res.status_code == 201, res.text
     item = res.json()
-    assert item["input"] == {"turns": [{"input": {"q": "mine"}, "output": "my output"}]}
+    assert item["input"] == {"turns": [{"input": {"q": "mine"}}]}
     assert item["metadata"]["recorded_output"] == "my output"
     assert item["source_trace_id"] == ours
     assert "theirs" not in res.text and "secret" not in res.text
@@ -742,7 +742,7 @@ async def test_promote_session_handles_missing_payloads(tenant):
     )
     assert res.status_code == 201, res.text
     item = res.json()
-    assert item["input"] == {"turns": [{"input": None, "output": None}]}
+    assert item["input"] == {"turns": [{"input": None}]}
     assert item["expected_output"] is None
     assert item["metadata"]["recorded_output"] is None
 
@@ -764,6 +764,63 @@ async def test_promote_session_rejects_missing_or_malformed_request(tenant, body
     )
     assert res.status_code == 422, res.text
     assert res.json()["error"]["code"] == "invalid_request"
+    assert (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["total"] == 0
+
+
+async def test_promote_session_omits_final_output_from_input_turns(tenant):
+    dataset = await make_dataset(tenant)
+    base = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-leak",
+        started_at=base,
+        input_json='{"q": "first"}',
+        output_json='"first answer"',
+    )
+    await insert_trace(
+        tenant.project_id,
+        session_id="sess-leak",
+        started_at=base.replace(minute=5),
+        input_json='{"q": "follow-up"}',
+        output_json='"final answer"',
+    )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "sess-leak"},
+    )
+    assert res.status_code == 201, res.text
+    turns = res.json()["input"]["turns"]
+    assert turns[0] == {"input": {"q": "first"}, "output": "first answer"}
+    assert turns[-1] == {"input": {"q": "follow-up"}}
+    assert "output" not in turns[-1]
+    assert res.json()["metadata"]["recorded_output"] == "final answer"
+
+
+async def test_promote_session_rejects_oversized_session(tenant, monkeypatch):
+    from datetime import timedelta
+
+    from anvil_api.routers import datasets as datasets_router
+
+    monkeypatch.setattr(datasets_router, "MAX_SESSION_TRACES", 2, raising=False)
+    dataset = await make_dataset(tenant)
+    base = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    for i in range(3):
+        await insert_trace(
+            tenant.project_id,
+            session_id="big-session",
+            started_at=base + timedelta(minutes=i),
+            input_json=f'{{"q": "turn {i}"}}',
+            output_json=f'"answer {i}"',
+        )
+
+    res = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items/from-session",
+        json={"session_id": "big-session"},
+    )
+    assert res.status_code == 422, res.text
+    assert res.json()["error"]["code"] == "session_too_large"
+    assert "turn limit" in res.json()["error"]["message"]
     assert (await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")).json()["total"] == 0
 
 
