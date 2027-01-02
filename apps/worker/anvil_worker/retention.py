@@ -4,6 +4,7 @@ Retention deletes traces outside each project's override or the global
 `RETENTION_DAYS` window in 5k batches. If neither is set, traces are kept.
 Usage rollups upsert monthly per-org counts using `GREATEST` so retention
 sweeps never reduce historical counts.
+Cached eval replies are copies of model output, so they also go when no window is set.
 """
 
 import asyncio
@@ -20,9 +21,12 @@ from .metrics import (
     RETENTION_SWEEP_SECONDS,
     USAGE_ROLLUPS,
 )
-from .tables import eval_results, eval_runs, org_usage, projects, traces
+from .tables import eval_cache, eval_results, eval_runs, org_usage, projects, traces
 
 log = logging.getLogger(__name__)
+
+# The longest a cached eval reply is kept. A shorter trace window of the project wins.
+EVAL_CACHE_DAYS = 30
 
 
 def _now() -> datetime:
@@ -92,6 +96,30 @@ async def sweep(days: int | None = None, now: datetime | None = None) -> int:
             fallback,
         )
     return total
+
+
+async def sweep_eval_cache(now: datetime | None = None) -> int:
+    """Delete cached eval replies that are older than their project allows. Returns how many."""
+    settings = get_settings()
+    now = now or _now()
+    days = settings.retention_days
+    if days is None or days < 1:
+        days = EVAL_CACHE_DAYS
+    window = func.least(func.coalesce(projects.c.retention_days, days), EVAL_CACHE_DAYS)
+    expired = (
+        select(eval_cache.c.id)
+        .select_from(eval_cache.join(projects, projects.c.id == eval_cache.c.project_id))
+        .where(eval_cache.c.created_at < now - func.make_interval(0, 0, 0, window))
+        .limit(settings.retention_batch_size)
+    )
+    total = 0
+    while True:
+        async with transaction() as conn:
+            result = await conn.execute(delete(eval_cache).where(eval_cache.c.id.in_(expired)))
+        if not result.rowcount:
+            return total
+        total += result.rowcount
+        await asyncio.sleep(settings.retention_batch_sleep_s)
 
 
 def month_start(value: datetime | date) -> date:
@@ -193,6 +221,10 @@ class Retention:
             deleted = await sweep()
         except Exception:
             log.exception("retention sweep failed")
+        try:
+            await sweep_eval_cache()
+        except Exception:
+            log.exception("eval cache sweep failed")
 
         rolled = 0
         try:

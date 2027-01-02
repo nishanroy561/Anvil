@@ -63,6 +63,10 @@ class MonitorConfig(Base, PkUuidMixin, CreatedAtMixin):
             "drift_mode IN ('threshold', 'e_process')",
             name="ck_monitor_configs_drift_mode",
         ),
+        CheckConstraint(
+            "scope IN ('trace', 'session')",
+            name="ck_monitor_configs_scope",
+        ),
     )
 
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
@@ -78,6 +82,9 @@ class MonitorConfig(Base, PkUuidMixin, CreatedAtMixin):
     anchor_cadence_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     drift_mode: Mapped[str] = mapped_column(
         String(16), default="threshold", server_default="threshold"
+    )
+    scope: Mapped[str] = mapped_column(
+        String(16), default="trace", server_default="trace"
     )
 
 

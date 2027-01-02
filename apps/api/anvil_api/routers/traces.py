@@ -19,6 +19,7 @@ from ..config import Settings, get_settings
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import Feedback, Span, Trace, User
+from ..redis_client import get_redis
 from ..schemas.traces import (
     MAX_TRACE_DELETE,
     FeedbackCounts,
@@ -31,9 +32,12 @@ from ..schemas.traces import (
     TraceDeleteRequest,
     TraceDeleteResult,
     TraceDetail,
+    TraceDiagnosis,
     TraceListPage,
     TraceSummary,
 )
+from ..services.diagnosis import request_diagnosis
+from ..services.rate_limit import enforce_rate_limit
 
 router = APIRouter(prefix="/v1", tags=["traces"])
 
@@ -512,6 +516,39 @@ async def get_trace(
         for e in events
     ]
     return TraceDetail.model_validate(detail)
+
+
+@router.post("/traces/{trace_id}/diagnose", response_model=TraceDiagnosis)
+async def diagnose_trace(
+    trace_id: uuid.UUID,
+    request: Request,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Find out why a trace failed and where: a MAST failure mode and a TRAIL root cause.
+
+    Runs two LLM judges in the worker and answers when both are done. Nothing is stored.
+    """
+    trace = await session.get(Trace, trace_id)
+    if trace is None:
+        raise NOT_FOUND
+    project_id = trace.project_id
+    await owned_project(project_id, caller, session)
+    # The judges can take a minute; don't hold a database connection meanwhile.
+    await session.close()
+
+    settings = get_settings()
+    redis = get_redis()
+    await enforce_rate_limit(redis, "diagnose", str(project_id), settings.diagnose_rate_limit_pm)
+    return TraceDiagnosis(
+        **await request_diagnosis(
+            redis,
+            project_id,
+            trace_id,
+            settings.diagnose_timeout_s,
+            caller_left=request.is_disconnected,
+        )
+    )
 
 
 def _session_aggregates(project_id: uuid.UUID, session_id: str | None = None):

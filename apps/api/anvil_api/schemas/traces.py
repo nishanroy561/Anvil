@@ -72,6 +72,17 @@ class TraceDetail(TraceSummary):
     feedback_events: list[dict] = []
 
 
+class TraceDiagnosis(BaseModel):
+    """Category, mode and error class are `none` when the judge found no failure."""
+
+    failure_category: str
+    failure_mode: str
+    # Null without a failure, or when the judge named a span the trace does not have.
+    root_cause_span_id: str | None
+    error_class: str
+    reasoning: str
+
+
 class TraceDeleteRequest(BaseModel):
     """Traces to delete. Unknown fields are rejected, so a filter this endpoint
     doesn't support can't be ignored and delete more than the caller meant."""

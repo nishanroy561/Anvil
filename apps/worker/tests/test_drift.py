@@ -323,3 +323,19 @@ def test_distinct_ticket_identifiers_break_continuity():
     assert same["coherence_score"] == 1.0
     assert other["turns"][1]["identifier_overlap"] == 0.0
     assert other["coherence_score"] < same["coherence_score"]
+
+
+@pytest.mark.parametrize("target_fpr", [0.01, 0.05, 0.29, 0.5, math.nextafter(1.0, 0.0)])
+def test_the_api_copy_of_the_calibration_agrees(target_fpr):
+    """The API keeps its own copy (ADR-0014)."""
+    from anvil_api.services.analysis import calibrate_risk_threshold as api_calibrate
+
+    for n in (0, 1, 18, 19, 98, 99, 150):
+        scores = noisy(random.Random(n), 0.8, n)
+        try:
+            expected = calibrate_risk_threshold(scores, target_fpr)
+        except ValueError:
+            with pytest.raises(ValueError, match="at least"):
+                api_calibrate(scores, target_fpr)
+        else:
+            assert api_calibrate(scores, target_fpr) == expected

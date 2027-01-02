@@ -294,9 +294,9 @@ async def create_eval_run(
 
     validate_run_config(target, body.graders)
 
-    target_config = target.model_dump()
+    # Neither of these is a `TargetConfig` field: schedules would get them too.
+    target_config = {**target.model_dump(), "use_cache": body.use_cache}
     if version is not None:
-        # Not a `TargetConfig` field: that would add it to schedules and unlinked runs too.
         target_config["system"] = version.system_template
 
     run = EvalRun(

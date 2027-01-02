@@ -304,6 +304,24 @@ def add_grader_cis(summary: dict, score_rows: list[dict | None]) -> dict:
     return {**summary, "graders": graders}
 
 
+def calibrate_risk_threshold(scores: Sequence[float], target_fpr: float = 0.05) -> float:
+    """Pick the threshold that at most `target_fpr` of healthy scores fall below.
+
+    Split conformal calibration, as in `anvil_worker/drift.py`, which explains the
+    guarantee. The services share no code (ADR-0014), so keep the two in step; the worker
+    tests compare them. Raises ValueError with fewer than `1 / target_fpr - 1` scores.
+    """
+    n = len(scores)
+    # The small term undoes float rounding, as in 0.29 * 100 == 28.999999999999996.
+    rank = min(n, math.floor(target_fpr * (n + 1) + 1e-9))
+    if rank < 1:
+        needed = max(1, math.ceil(1.0 / target_fpr - 1e-9) - 1)
+        raise ValueError(
+            f"A target_fpr of {target_fpr} needs at least {needed} healthy scores, found {n}."
+        )
+    return float(sorted(scores)[rank - 1])
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
