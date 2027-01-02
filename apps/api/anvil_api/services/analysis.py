@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Hashable, Iterable, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from statistics import NormalDist
+from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -527,3 +528,119 @@ def compare_runs(
             "mean_b": metrics_b["mean_cost_usd"],
         },
     }
+
+
+READINESS_WEIGHTS: Mapping[str, float] = MappingProxyType(
+    {"quality": 0.4, "latency": 0.2, "cost": 0.2, "reliability": 0.2}
+)
+# Latency and cost have no budget that suits every product, so without one they are not scored.
+READINESS_BUDGETS: Mapping[str, float | None] = MappingProxyType(
+    {"latency": None, "cost": None, "reliability": 0.0}
+)
+
+
+def _within_budget(actual: float, budget: float) -> float:
+    """1 up to the budget, then falling in proportion: twice the budget scores 0.5."""
+    return 1.0 if actual <= budget else budget / actual
+
+
+def compute_readiness_score(
+    quality: float | None,
+    p95_latency_ms: float | None,
+    mean_cost_usd: float | None,
+    error_rate: float | None,
+    weights: Mapping[str, float] | None = None,
+    budgets: Mapping[str, float | None] | None = None,
+) -> dict:
+    """Weighted mean of quality, latency, cost and reliability, each in `[0, 1]`.
+
+    `weights` and `budgets` override the defaults per dimension. Weights are
+    relative. The budgets are the highest p95 latency, mean cost per item and
+    error rate that still score 1.
+
+    A dimension that was not measured or has no budget gets no score and no
+    weight, and the others share its weight. Without a quality score there is no
+    composite, because fast and cheap says nothing about a run nobody graded.
+    """
+    weights = {**READINESS_WEIGHTS, **(weights or {})}
+    budgets = {**READINESS_BUDGETS, **(budgets or {})}
+    if unknown := (weights.keys() - READINESS_WEIGHTS.keys()) | (
+        budgets.keys() - READINESS_BUDGETS.keys()
+    ):
+        raise ValueError(f"unknown readiness dimension: {', '.join(sorted(unknown))}")
+    if not all(math.isfinite(w) and w >= 0 for w in weights.values()):
+        raise ValueError("readiness weights must be finite and not negative")
+    if not all(b is None or (math.isfinite(b) and b >= 0) for b in budgets.values()):
+        raise ValueError("readiness budgets must be finite and not negative")
+    if weights["quality"] == 0:
+        raise ValueError("the quality weight must be more than 0")
+
+    values = {
+        "quality": quality,
+        "latency": p95_latency_ms,
+        "cost": mean_cost_usd,
+        "reliability": error_rate,
+    }
+    scores: dict[str, float | None] = dict.fromkeys(values)
+    if quality is not None:
+        scores["quality"] = min(1.0, max(0.0, quality))
+    for name in ("latency", "cost"):
+        if values[name] is not None and budgets[name] is not None:
+            scores[name] = _within_budget(values[name], budgets[name])
+    if error_rate is not None and budgets["reliability"] is not None:
+        # Compares the share that worked, so that a budget of 0 is still a scale.
+        allowed = min(1.0, budgets["reliability"])
+        scores["reliability"] = (
+            1.0 if error_rate <= allowed else max(0.0, 1.0 - error_rate) / (1.0 - allowed)
+        )
+
+    total = sum(weights[name] for name, score in scores.items() if score is not None)
+    dimensions = {
+        name: {
+            "value": values[name],
+            "budget": budgets.get(name),
+            "score": score,
+            "weight": weights[name] / total if score is not None and total else 0.0,
+            "over_budget": (
+                score is not None and name in budgets and values[name] > budgets[name]
+            ),
+        }
+        for name, score in scores.items()
+    }
+    return {
+        "score": (
+            None
+            if quality is None
+            else sum(d["weight"] * d["score"] for d in dimensions.values() if d["score"] is not None)
+        ),
+        "dimensions": dimensions,
+    }
+
+
+def run_readiness(
+    summary: Mapping[str, Any],
+    weights: Mapping[str, float] | None = None,
+    budgets: Mapping[str, float | None] | None = None,
+) -> dict:
+    """`compute_readiness_score` for the summary a worker stored on a finished run."""
+    graders = summary.get("graders") or {}
+    means = [
+        g["mean"]
+        for g in graders.values()
+        # An output graded against itself can only be right, so it says nothing (ADR-0018).
+        if g.get("mean") is not None and g.get("tautological_items", 0) < g.get("scored_items", 0)
+    ]
+    items = summary.get("total_items") or 0
+    # An item whose target call failed has no grades at all, so count the ones that should be there.
+    expected = items * len(graders)
+    scored = sum(g.get("scored_items", 0) for g in graders.values())
+    # The worker stores 0 when it knows no price, which must not look like a free run.
+    cost = summary.get("total_cost_usd")
+    return compute_readiness_score(
+        quality=_mean(means),
+        p95_latency_ms=summary.get("p95_latency_ms"),
+        mean_cost_usd=cost / items if cost and items else None,
+        error_rate=max(0, expected - scored) / expected if expected else None,
+        weights=weights,
+        budgets=budgets,
+    )

@@ -136,6 +136,19 @@ class PromptVersionRef(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ReadinessDimension(BaseModel):
+    value: float | None
+    budget: float | None
+    score: float | None  # None when it was not measured or has no budget
+    weight: float  # the share it really had, after leaving out unscored dimensions
+    over_budget: bool
+
+
+class ReadinessOut(BaseModel):
+    score: float | None
+    dimensions: dict[Literal["quality", "latency", "cost", "reliability"], ReadinessDimension]
+
+
 class EvalRunOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
@@ -150,6 +163,7 @@ class EvalRunOut(BaseModel):
     progress: int
     total: int
     summary: dict | None
+    readiness: ReadinessOut | None = None  # not a column: only the detail endpoint computes it
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
