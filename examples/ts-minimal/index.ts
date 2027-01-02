@@ -6,7 +6,11 @@ if (!apiKey) {
   process.exit(1);
 }
 
-anvil.init({ apiKey, baseUrl: process.env.ANVIL_BASE_URL ?? "http://localhost:8000" });
+anvil.init({
+  apiKey,
+  baseUrl: process.env.ANVIL_BASE_URL ?? "http://localhost:8000",
+  startWorker: false,
+});
 
 try {
   const question = "What is Anvil?";
