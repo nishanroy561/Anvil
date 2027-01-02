@@ -593,7 +593,12 @@ class NoPrematureTermination:
             return GradeResult(0.0, {"reason": "final output is empty or whitespace"})
 
         spans = context.spans
-        if spans is not None and isinstance(spans, list) and spans:
+        if spans is None:
+            raise ValueError("missing spans on context; cannot evaluate no_premature_termination")
+        if not isinstance(spans, list):
+            raise ValueError("invalid spans on context; expected a list")
+
+        if spans:
             last_span = spans[-1]
             if isinstance(last_span, dict) and last_span.get("type") == "tool":
                 return GradeResult(

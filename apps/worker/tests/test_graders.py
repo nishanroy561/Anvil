@@ -638,8 +638,23 @@ def test_no_premature_termination_scores_one_with_no_spans():
     assert grade("no_premature_termination", "Done.", GradeContext(spans=[])).score == 1.0
 
 
-def test_no_premature_termination_scores_one_with_spans_none():
-    assert grade("no_premature_termination", "Done.", GradeContext(spans=None)).score == 1.0
+def test_no_premature_termination_missing_spans_is_an_item_level_error():
+    result, error = asyncio.run(
+        run_grader(
+            "no_premature_termination", "Done.", GradeContext(spans=None), {}
+        )
+    )
+    assert result is None
+    assert error is not None and "spans" in error
+
+
+@pytest.mark.parametrize("bad_spans", ["not-a-list", {"type": "tool", "name": "search"}])
+def test_no_premature_termination_invalid_spans_is_an_item_level_error(bad_spans):
+    result, error = asyncio.run(
+        run_grader("no_premature_termination", "Done.", GradeContext(spans=bad_spans), {})
+    )
+    assert result is None
+    assert error is not None and "spans" in error
 
 
 def test_no_premature_termination_scores_zero_when_final_span_is_tool():
@@ -671,7 +686,7 @@ def test_no_premature_termination_scores_zero_when_both_conditions():
 
 
 def test_no_premature_termination_scores_one_with_structured_output():
-    assert grade("no_premature_termination", {"answer": "42"}).score == 1.0
+    assert grade("no_premature_termination", {"answer": "42"}, GradeContext(spans=[])).score == 1.0
 
 
 # ---- registry & isolation ---------------------------------------------------
