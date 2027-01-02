@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+  path_instructions:
+    - path: "apps/api/**"
+      instructions: |
+        - Enforce tenant isolation: `project_id` must come from the resolved credential (`owned_project` / `owned_dataset` / `current_caller`), never from a request body. Cross-tenant reads must return `404`, never `403`.
+        - Async ingest path: `POST /v1/ingest` pushes to Redis Streams (`XADD`) and must never write to Postgres on the request path (ADR-0002).
+        - Any new route accepting `current_caller` must have an entry in `KEY_ROUTES` in `apps/api/tests/test_api_key_scopes.py`.
+        - Enforce bounded queries and numeric schema bounds (`ge`/`le` on `Field`/`Query`) so invalid inputs return `422` instead of `500` or OOM.
+        - Store and bucket all timestamps in UTC.
+    - path: "apps/api/alembic/versions/**"
+      instructions: |
+        - Verify a single linear revision chain from the current Alembic head on `main` (no duplicate revision IDs).
+        - Ensure `downgrade()` cleanly reverses `upgrade()`, and any table/column changes are mirrored in `apps/worker/anvil_worker/tables.py` (ADR-0014).
+    - path: "apps/worker/**"
+      instructions: |
+        - `anvil_worker` must have zero imports from `anvil_api` and persist via explicit SQL in `anvil_worker/tables.py` (ADR-0014).
+        - Graders inspecting `context.spans` must raise `ValueError` when `spans is None` or not a `list` (never silently return `1.0` for unknown spans).
+        - Every LLM judge grader must declare `kind = "judge"` so it receives the judge timeout budget.
+        - Preserve ADR-0018 separation between `metadata.recorded_output` and `expected_output`; exclude errored items from means (`null` if all error).
+        - All automated tests must be keyless/mocked.
+    - path: "packages/shared/**"
+      instructions: |
+        - Any change to `graders.json` or `trace-schema.json` must be synced to the vendored copies in `apps/api/` and `apps/worker/` via `python3 scripts/sync_schemas.py` (`--check` must pass).
+    - path: "sdks/**"
+      instructions: |
+        - Emit traces once at completion into bounded non-blocking queues and never crash the host app (ADR-0013, ADR-0015).
+        - Never leak API keys or secrets in error messages or logs.
+        - Keep optional integrations (such as OpenTelemetry) optional via `peerDependenciesMeta` or lazy imports.
+    - path: "apps/web/**"
+      instructions: |
+        - External URL templates/links must strictly allowlist `http:` and `https:` and reject `javascript:`, relative URLs, and embedded credentials.
+        - Guard async state updates against stale-fetch race conditions when toggles or filters change rapidly.
+        - Handle optional API fields null-safely (`!= null`) for backward compatibility.
+        - Preserve `min-w-0` on flex/grid children and zero horizontal overflow on desktop and mobile.
+
+chat:
+  auto_reply: true
