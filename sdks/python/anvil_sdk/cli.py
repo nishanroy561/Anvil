@@ -24,6 +24,8 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
+from ._client import MAX_BATCH
+
 DEFAULT_BASE_URL = "http://localhost:8000"
 POLL_INTERVAL_S = 3.0
 DEFAULT_TIMEOUT_S = 1800.0
@@ -270,6 +272,9 @@ class Api:
         return self._check(
             self._client.get(f"/v1/projects/{project_id}/eval-runs", params=params or None)
         )
+
+    def ingest_traces(self, traces: list[dict]) -> dict:
+        return self._check(self._client.post("/v1/ingest/traces", json={"traces": traces}))
 
     def close(self) -> None:
         self._client.close()
@@ -922,6 +927,45 @@ def cmd_evals_list(args: argparse.Namespace, out) -> int:
     return EXIT_OK
 
 
+def _load_trace_batch(path: str) -> list[dict]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except OSError as exc:
+        raise CliError(f"couldn't read trace file {path!r}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise CliError(f"{path!r} is not valid JSON: {exc}") from exc
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("traces"), list):
+        raise CliError(f"{path!r} must be a JSON object with a 'traces' array")
+    traces = payload["traces"]
+    if not all(isinstance(item, dict) for item in traces):
+        raise CliError(f"{path!r} 'traces' entries must be JSON objects")
+    return traces
+
+
+def cmd_test_upload_traces(args: argparse.Namespace, out) -> int:
+    traces = _load_trace_batch(args.file)
+    if not traces:
+        print("no traces to upload", file=out)
+        return EXIT_OK
+
+    base_url, api_key = _resolve_api_config(args)
+    api = Api(base_url, api_key)
+    batches = 0
+    try:
+        for start in range(0, len(traces), MAX_BATCH):
+            api.ingest_traces(traces[start : start + MAX_BATCH])
+            batches += 1
+    finally:
+        api.close()
+
+    trace_word = "trace" if len(traces) == 1 else "traces"
+    batch_word = "batch" if batches == 1 else "batches"
+    print(f"uploaded {len(traces)} {trace_word} in {batches} {batch_word}", file=out)
+    return EXIT_OK
+
+
 def _add_connection_args(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
     subparser.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
@@ -1098,6 +1142,17 @@ def build_parser() -> argparse.ArgumentParser:
     evals_list.add_argument("--json", action="store_true", help="output raw JSON")
     _add_connection_args(evals_list)
     evals_list.set_defaults(func=cmd_evals_list)
+
+    test_cmds = sub.add_parser("test", help="local test trace commands").add_subparsers(
+        dest="command", required=True
+    )
+    upload = test_cmds.add_parser(
+        "upload-traces",
+        help="upload exported InMemorySpanCollector traces to /v1/ingest/traces",
+    )
+    upload.add_argument("file", help="path to trace batch JSON file")
+    _add_connection_args(upload)
+    upload.set_defaults(func=cmd_test_upload_traces)
     return parser
 
 
