@@ -12,6 +12,7 @@
     "test:export": "node --test tests/export-traces.test.mjs",
     "test:filters": "node --test tests/trace-filters.test.mjs",
     "test:prompts": "node --test tests/prompts.test.mjs",
+    "test:monitor-drift": "node --test tests/monitor-drift.test.mjs",
     "test:waterfall": "node --test tests/waterfall.test.mjs",
     "typecheck": "tsc --noEmit",
     "deadcode": "knip"

@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { listMonitors } from "@/lib/api";
-import type { Monitor } from "@/lib/types";
+import { listDatasets, listMonitors } from "@/lib/api";
+import type { Dataset, Monitor } from "@/lib/types";
 import { CreateMonitorForm } from "@/components/monitors/CreateMonitorForm";
 import { MonitorCard } from "@/components/monitors/MonitorCard";
 import { ErrorNote, Spinner } from "@/components/ui";
@@ -12,6 +12,24 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
   const [monitors, setMonitors] = useState<Monitor[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [datasetResult, setDatasetResult] = useState<{
+    projectId: string;
+    items: Dataset[];
+    error: boolean;
+  } | null>(null);
+  const projectDatasets = datasetResult?.projectId === projectId ? datasetResult : null;
+
+  useEffect(() => {
+    let active = true;
+    listDatasets(projectId)
+      .then((items) => {
+        if (active) setDatasetResult({ projectId, items, error: false });
+      })
+      .catch(() => {
+        if (active) setDatasetResult({ projectId, items: [], error: true });
+      });
+    return () => { active = false; };
+  }, [projectId]);
 
   const load = useCallback(() => {
     setError(null);
@@ -45,7 +63,10 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
       <div className="flex-1 space-y-3 overflow-y-auto p-4">
         {creating && (
           <CreateMonitorForm
+            key={projectId}
             projectId={projectId}
+            datasets={projectDatasets?.items ?? null}
+            datasetError={projectDatasets?.error ?? false}
             onCreated={() => {
               setCreating(false);
               load();
@@ -81,7 +102,9 @@ export default function MonitorsPage({ params }: { params: { projectId: string }
             </div>
           </div>
         ) : (
-          monitors.map((m) => <MonitorCard key={m.id} monitor={m} onChanged={load} />)
+          monitors.map((m) => (
+            <MonitorCard key={m.id} monitor={m} datasets={projectDatasets?.items ?? null} onChanged={load} />
+          ))
         )}
       </div>
     </div>

@@ -13,7 +13,8 @@ import {
 } from "recharts";
 import { deleteMonitor, monitorSamples, monitorScores, updateMonitor } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import type { Monitor, MonitorSample, MonitorScoreSeries } from "@/lib/types";
+import { DRIFT_MODE_LABELS } from "@/lib/monitorDrift";
+import type { Dataset, Monitor, MonitorSample, MonitorScoreSeries } from "@/lib/types";
 import { Spinner } from "@/components/ui";
 
 const CHART = {
@@ -98,7 +99,15 @@ function DriftChart({ series }: { series: MonitorScoreSeries }) {
   );
 }
 
-export function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChanged: () => void }) {
+export function MonitorCard({
+  monitor,
+  datasets,
+  onChanged,
+}: {
+  monitor: Monitor;
+  datasets: Dataset[] | null;
+  onChanged: () => void;
+}) {
   const [series, setSeries] = useState<MonitorScoreSeries | null>(null);
   const [samples, setSamples] = useState<MonitorSample[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -115,6 +124,7 @@ export function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChange
     .slice(0, 5);
 
   const graders = monitor.grader_config?.graders ?? [];
+  const anchor = datasets?.find((dataset) => dataset.id === monitor.anchor_dataset_id);
 
   return (
     <section className="rounded-lg border border-line bg-iron-900 p-4">
@@ -167,6 +177,18 @@ export function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChange
         {!monitor.enabled && (
           <span className="font-mono text-2xs text-status-warn">
             disabled — nothing is being sampled
+          </span>
+        )}
+        <span className="rounded-full border border-line px-2 py-0.5 font-mono text-2xs text-ink-muted">
+          Drift: {DRIFT_MODE_LABELS[monitor.drift_mode ?? "threshold"]}
+        </span>
+        {monitor.anchor_dataset_id && (
+          <span
+            title={monitor.anchor_dataset_id}
+            className="rounded-full border border-line px-2 py-0.5 font-mono text-2xs text-ink-muted"
+          >
+            Anchor: {anchor?.name ?? monitor.anchor_dataset_id.slice(0, 8)}
+            {monitor.anchor_cadence_minutes != null && ` · every ${monitor.anchor_cadence_minutes} min`}
           </span>
         )}
         {graders.map((g) => (

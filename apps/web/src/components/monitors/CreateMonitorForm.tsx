@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { createMonitor, listGraders } from "@/lib/api";
-import type { GraderInfo } from "@/lib/types";
+import type { Dataset, DriftMode, GraderInfo } from "@/lib/types";
+import { DRIFT_MODE_LABELS, monitorDriftFields } from "@/lib/monitorDrift";
 import { Spinner } from "@/components/ui";
 
 const CRON_PRESETS = [
@@ -14,16 +15,23 @@ const CRON_PRESETS = [
 
 export function CreateMonitorForm({
   projectId,
+  datasets,
+  datasetError,
   onCreated,
   onCancel,
 }: {
   projectId: string;
+  datasets: Dataset[] | null;
+  datasetError: boolean;
   onCreated: () => void;
   onCancel: () => void;
 }) {
   const [name, setName] = useState("");
   const [rate, setRate] = useState(0.1);
   const [cron, setCron] = useState(CRON_PRESETS[0].value);
+  const [driftMode, setDriftMode] = useState<DriftMode>("threshold");
+  const [anchorDatasetId, setAnchorDatasetId] = useState("");
+  const [anchorCadence, setAnchorCadence] = useState("");
   const [available, setAvailable] = useState<GraderInfo[]>([]);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -48,6 +56,7 @@ export function CreateMonitorForm({
             sample_rate: rate,
             schedule_cron: cron,
             graders: picked.map((n) => ({ name: n, config: {} })),
+            ...monitorDriftFields(driftMode, anchorDatasetId, anchorCadence),
           });
           onCreated();
         } catch (err) {
@@ -98,6 +107,64 @@ export function CreateMonitorForm({
               </option>
             ))}
           </select>
+        </label>
+      </div>
+
+      <div className="mt-3 grid gap-3 md:grid-cols-3">
+        <label className="flex flex-col gap-1">
+          <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
+            Drift Mode
+          </span>
+          <select
+            value={driftMode}
+            onChange={(e) => setDriftMode(e.target.value === "e_process" ? "e_process" : "threshold")}
+            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink focus:border-ember focus:outline-none"
+          >
+            <option value="threshold">{DRIFT_MODE_LABELS.threshold}</option>
+            <option value="e_process">{DRIFT_MODE_LABELS.e_process}</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
+            Anchor Dataset (optional)
+          </span>
+          <select
+            value={anchorDatasetId}
+            onChange={(e) => setAnchorDatasetId(e.target.value)}
+            disabled={datasets === null || datasetError || datasets.length === 0}
+            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink focus:border-ember focus:outline-none disabled:opacity-60"
+          >
+            <option value="">No anchor dataset</option>
+            {(datasets ?? []).map((dataset) => (
+              <option key={dataset.id} value={dataset.id}>
+                {dataset.name}
+              </option>
+            ))}
+          </select>
+          {datasetError ? (
+            <span role="status" className="text-2xs text-status-warn">
+              Could not load project datasets. Reopen the page to retry.
+            </span>
+          ) : datasets === null ? (
+            <span role="status" className="text-2xs text-ink-muted">Loading datasets…</span>
+          ) : datasets.length === 0 ? (
+            <span className="text-2xs text-ink-muted">No datasets in this project.</span>
+          ) : null}
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
+            Anchor Cadence (minutes)
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={10080}
+            step={1}
+            value={anchorCadence}
+            onChange={(e) => setAnchorCadence(e.target.value)}
+            placeholder="Optional"
+            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink placeholder:text-ink-faint focus:border-ember focus:outline-none"
+          />
         </label>
       </div>
 

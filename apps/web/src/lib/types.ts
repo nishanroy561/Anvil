@@ -396,6 +396,8 @@ export function isTruncationMarker(v: unknown): v is TruncationMarker {
   return typeof v === "object" && v !== null && (v as Record<string, unknown>).anvil_truncated === true;
 }
 
+export type DriftMode = "threshold" | "e_process";
+
 export interface Monitor {
   id: string;
   project_id: string;
@@ -406,6 +408,9 @@ export interface Monitor {
   enabled: boolean;
   last_run_at: string | null;
   created_at: string;
+  anchor_dataset_id: string | null;
+  anchor_cadence_minutes: number | null;
+  drift_mode: DriftMode;
 }
 
 export interface MonitorSample {
