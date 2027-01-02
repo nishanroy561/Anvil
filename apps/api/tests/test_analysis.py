@@ -197,7 +197,7 @@ def test_adjustments_keep_grader_order_and_exclude_missing_tests():
     # Four and six discordant pairs give exact p-values of 1/8 and 1/32.
     # Only three graders have tests. The two tied p-values must stay equal.
     items = [uuid.uuid4() for _ in range(6)]
-    graders = ("accuracy", "first", "continuous", "last")
+    graders = ("accuracy", "first", "unscored", "last")
 
     def rows(score):
         return [
@@ -206,7 +206,6 @@ def test_adjustments_keep_grader_order_and_exclude_missing_tests():
                 score if j < 4 else 0.0,
                 extra_scores={
                     "first": {"score": score},
-                    "continuous": {"score": 0.5},
                     "last": {"score": score},
                 },
             )
