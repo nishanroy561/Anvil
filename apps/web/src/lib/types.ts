@@ -269,6 +269,17 @@ interface EvalRunSummary {
   p95_latency_ms: number | null;
 }
 
+export interface EvalReadiness {
+  score: number | null;
+  dimensions: Record<"quality" | "latency" | "cost" | "reliability", {
+    value: number | null;
+    budget: number | null;
+    score: number | null;
+    weight: number;
+    over_budget: boolean;
+  }>;
+}
+
 export interface EvalRun {
   id: string;
   project_id: string;
@@ -290,6 +301,7 @@ export interface EvalRun {
   progress: number;
   total: number;
   summary: EvalRunSummary | null;
+  readiness?: EvalReadiness | null;
   created_at: string;
   started_at: string | null;
   completed_at: string | null;

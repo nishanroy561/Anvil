@@ -324,6 +324,8 @@ async def list_eval_runs(
     project_id: uuid.UUID,
     dataset_id: uuid.UUID | None = None,
     limit: int = Query(50, ge=1, le=200),
+    completed_only: bool = Query(False),
+    include_readiness: bool = Query(False),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
@@ -331,10 +333,19 @@ async def list_eval_runs(
     filters = [EvalRun.project_id == project.id]
     if dataset_id is not None:
         filters.append(EvalRun.dataset_id == dataset_id)
+    if completed_only:
+        filters.append(EvalRun.status == "completed")
     rows = await session.execute(
         select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
     )
-    return await run_outs(list(rows.scalars()), session)
+    outs = await run_outs(list(rows.scalars()), session)
+    if include_readiness:
+        # The default readiness score depends only on the stored summary.
+        # Avoid per-item CI computation and a detail request for every matrix cell.
+        for out in outs:
+            if out.status == "completed" and out.summary:
+                out.readiness = ReadinessOut(**run_readiness(out.summary))
+    return outs
 
 
 @router.get("/projects/{project_id}/evals/pareto", response_model=list[ParetoRunOut])

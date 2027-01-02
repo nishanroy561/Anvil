@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { EvalMatrix } from "@/components/evals/EvalMatrix";
 import { useEffect, useState } from "react";
 import { listDatasets, listEvalRuns } from "@/lib/api";
 import type { Dataset, EvalRun } from "@/lib/types";
@@ -12,6 +13,7 @@ const GRID =
 
 export default function EvalsPage({ params }: { params: { projectId: string } }) {
   const { projectId } = params;
+  const [matrixOpen, setMatrixOpen] = useState(false);
   const [runs, setRuns] = useState<EvalRun[] | null>(null);
   const [datasets, setDatasets] = useState<Map<string, Dataset>>(new Map());
   const [error, setError] = useState<string | null>(null);
@@ -48,17 +50,37 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
     return () => clearInterval(t);
   }, [runs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return (
-    <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between border-b border-line px-4 py-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-base font-semibold tracking-tight">Evals</h1>
-          {runs && <span className="font-mono text-2xs text-ink-faint">{runs.length} runs</span>}
-        </div>
+  const header = (
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+      <div className="flex items-baseline gap-3">
+        <h1 className="font-display text-base font-semibold tracking-tight">Evals</h1>
+        {runs && <span className="font-mono text-2xs text-ink-faint">{runs.length} runs</span>}
+      </div>
+      <div className="flex items-center gap-2">
+        {runs && datasets.size > 0 && (
+          <button type="button" aria-pressed={matrixOpen}
+            className={matrixOpen ? "btn-ember" : "btn-ghost"}
+            onClick={() => setMatrixOpen((open) => !open)}>Matrix</button>
+        )}
         <Link href={`/p/${projectId}/evals/new`} className="btn-ember">
           New eval run
         </Link>
-      </header>
+      </div>
+    </header>
+  );
+
+  if (matrixOpen && runs && datasets.size > 0) {
+    return (
+      <div className="flex h-screen min-w-0 flex-col">
+        {header}
+        <EvalMatrix key={projectId} projectId={projectId} datasets={datasets} runs={runs} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen flex-col">
+      {header}
 
       {error && (
         <div className="px-4 pt-3">

@@ -296,8 +296,8 @@ def test_an_empty_summary_scores_nothing(stored):
 # ---- the endpoint -----------------------------------------------------------------
 
 
-async def seeded(tenant, stored=None, status="completed"):
-    dataset = await make_dataset(tenant)
+async def seeded(tenant, stored=None, status="completed", *, dataset_name="Golden set"):
+    dataset = await make_dataset(tenant, name=dataset_name)
     items = await make_items(tenant, dataset["id"], 2)
     run_id = await seed_run(tenant.project_id, dataset["id"], items, [1.0, 1.0])
     async with engine.begin() as conn:
@@ -443,3 +443,32 @@ async def test_pareto_endpoint_filters_and_isolates_tenants(tenant_factory):
             params={"dataset_id": dataset["id"]},
         )
     ).status_code == 404
+
+
+@requires_services
+async def test_matrix_list_readiness_is_opt_in_and_matches_detail(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    run_id = await seeded(mine, summary({"accuracy": grader(0.8)}))
+    cancelled = await seeded(mine, summary({"accuracy": grader(0.5)}), "cancelled", dataset_name="Other set")
+    other = await seeded(theirs, summary({"accuracy": grader(0.9)}))
+    url = f"/v1/projects/{mine.project_id}/eval-runs"
+    default = {row["id"]: row for row in (await mine.client.get(url)).json()}
+    assert set(default) == {run_id, cancelled}
+    assert all(row["readiness"] is None for row in default.values())
+
+    res = await mine.client.get(url, params={"include_readiness": True, "completed_only": True})
+    assert res.status_code == 200, res.text
+    rows = res.json()
+    assert [row["id"] for row in rows] == [run_id]
+    assert other not in default
+    detail = (await mine.client.get(f"/v1/eval-runs/{run_id}")).json()
+    assert rows[0]["readiness"] == detail["readiness"]
+    assert rows[0]["readiness"]["score"] == pytest.approx((0.4 * 0.8 + 0.2) / 0.6)
+
+    filtered = await mine.client.get(
+        url, params={"dataset_id": default[cancelled]["dataset_id"], "completed_only": True, "include_readiness": True}
+    )
+    assert filtered.json() == []
+    all_runs = (await mine.client.get(url, params={"include_readiness": True})).json()
+    assert next(row for row in all_runs if row["id"] == cancelled)["readiness"] is None
+    assert (await theirs.client.get(url, params={"include_readiness": True})).status_code == 404
