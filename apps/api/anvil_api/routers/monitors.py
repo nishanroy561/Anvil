@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth import Caller, current_caller
 from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
-from ..models import MonitorConfig, MonitorScore
+from ..models import Dataset, MonitorConfig, MonitorScore
 from ..schemas.monitoring import (
     GraderScoreBucket,
     MonitorCreate,
@@ -82,6 +82,14 @@ async def owned_monitor(monitor_id: uuid.UUID, caller: Caller, session: AsyncSes
     return monitor
 
 
+async def validate_anchor_dataset(
+    dataset_id: uuid.UUID, project_id: uuid.UUID, session: AsyncSession
+) -> None:
+    dataset = await session.get(Dataset, dataset_id)
+    if dataset is None or dataset.project_id != project_id:
+        raise NOT_FOUND
+
+
 @router.post("/projects/{project_id}/monitors", response_model=MonitorOut, status_code=201)
 async def create_monitor(
     project_id: uuid.UUID,
@@ -92,6 +100,8 @@ async def create_monitor(
     project = await owned_project(project_id, caller, session)
     validate_cron(body.schedule_cron)
     validate_graders(body.graders)
+    if body.anchor_dataset_id is not None:
+        await validate_anchor_dataset(body.anchor_dataset_id, project.id, session)
 
     monitor = MonitorConfig(
         project_id=project.id,
@@ -100,6 +110,9 @@ async def create_monitor(
         schedule_cron=body.schedule_cron,
         grader_config={"graders": [g.model_dump() for g in body.graders]},
         enabled=body.enabled,
+        anchor_dataset_id=body.anchor_dataset_id,
+        anchor_cadence_minutes=body.anchor_cadence_minutes,
+        drift_mode=body.drift_mode,
     )
     session.add(monitor)
     await session.commit()
@@ -150,6 +163,15 @@ async def update_monitor(
     for field in ("name", "sample_rate", "enabled"):
         if field in fields and fields[field] is not None:
             setattr(monitor, field, fields[field])
+    if "anchor_dataset_id" in fields:
+        anchor_dataset_id = fields["anchor_dataset_id"]
+        if anchor_dataset_id is not None:
+            await validate_anchor_dataset(anchor_dataset_id, monitor.project_id, session)
+        monitor.anchor_dataset_id = anchor_dataset_id
+    if "anchor_cadence_minutes" in fields:
+        monitor.anchor_cadence_minutes = fields["anchor_cadence_minutes"]
+    if "drift_mode" in fields and fields["drift_mode"] is not None:
+        monitor.drift_mode = fields["drift_mode"]
 
     await session.commit()
     await session.refresh(monitor)

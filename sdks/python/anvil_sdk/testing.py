@@ -62,6 +62,16 @@ class InMemorySpanCollector:
         with self._lock:
             self._traces.clear()
 
+    def export_traces(self, path: str | Path) -> Path:
+        """Write captured traces to `path` as a `POST /v1/ingest/traces` JSON batch."""
+        target = Path(path)
+        with self._lock:
+            traces = list(self._traces)
+        payload = {"traces": [trace.to_wire() for trace in traces]}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return target
+
     @property
     def stats(self) -> Stats:
         """Return delivery counters compatible with `anvil.stats()`."""

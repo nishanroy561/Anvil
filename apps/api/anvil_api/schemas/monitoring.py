@@ -4,11 +4,12 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # Kept in sync with `anvil_worker/alerter.py`.
 Metric = Literal["error_rate", "cost", "latency_p95", "eval_score"]
 Comparison = Literal["gt", "lt", "gte", "lte"]
+DriftMode = Literal["threshold", "e_process"]
 
 
 class GraderSpec(BaseModel):
@@ -24,6 +25,9 @@ class MonitorCreate(BaseModel):
     schedule_cron: str = Field(default="*/10 * * * *", max_length=64)
     graders: list[GraderSpec] = Field(default_factory=list)
     enabled: bool = True
+    anchor_dataset_id: uuid.UUID | None = None
+    anchor_cadence_minutes: int | None = Field(default=None, ge=1, le=10080)
+    drift_mode: DriftMode = "threshold"
 
 
 class MonitorUpdate(BaseModel):
@@ -32,6 +36,16 @@ class MonitorUpdate(BaseModel):
     schedule_cron: str | None = Field(default=None, max_length=64)
     graders: list[GraderSpec] | None = None
     enabled: bool | None = None
+    anchor_dataset_id: uuid.UUID | None = None
+    anchor_cadence_minutes: int | None = Field(default=None, ge=1, le=10080)
+    drift_mode: DriftMode | None = None
+
+    @field_validator("drift_mode", mode="before")
+    @classmethod
+    def _drift_mode_cannot_be_null(cls, value):
+        if value is None:
+            raise ValueError("drift_mode must be 'threshold' or 'e_process'")
+        return value
 
 
 class MonitorOut(BaseModel):
@@ -44,6 +58,9 @@ class MonitorOut(BaseModel):
     enabled: bool
     last_run_at: datetime | None
     created_at: datetime
+    anchor_dataset_id: uuid.UUID | None
+    anchor_cadence_minutes: int | None
+    drift_mode: DriftMode
 
     model_config = {"from_attributes": True}
 

@@ -252,6 +252,7 @@ interface GraderSummary {
   length_score_correlation?: number | null;
   verbosity_bias?: boolean;
   mean: number | null;
+  ci?: [number, number] | null;
   pass_rate: number | null;
   scored_items: number;
   errored_items: number;
