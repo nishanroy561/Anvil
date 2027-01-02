@@ -62,6 +62,13 @@ def default_provider() -> tuple[str, str] | None:
     return None
 
 
+def resolved_model(model: str | None) -> str | None:
+    """The model that `build_chat_model` uses when it is asked for `model`."""
+    load_env()
+    resolved = provider_for(model) or default_provider()
+    return resolved[1] if resolved else model
+
+
 def _missing_provider(package: str, exc: Exception) -> RuntimeError:
     return RuntimeError(
         f"{package} is not installed in this worker. LLM judges need the "

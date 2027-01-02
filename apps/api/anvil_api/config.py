@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     max_eval_items: int = 500
     max_concurrent_runs: int = 3
 
+    # Each diagnosis is two judge calls, so it is limited per project.
+    diagnose_rate_limit_pm: int = 10
+    diagnose_timeout_s: int = 120
+
     feedback_rate_limit_pm: int = 600
     feedback_max_comment_chars: int = 4_000
     feedback_stream_maxlen: int = 100_000

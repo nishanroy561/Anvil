@@ -18,6 +18,7 @@ COPIED = {
     "mode": "generate",
     "prompt": "Q: {{question}}",
     "system": "You are helpful.",
+    "use_cache": True,
     **CONFIG,
 }
 
@@ -105,6 +106,7 @@ async def test_a_version_without_a_model_needs_one_in_the_request(tenant):
         "system": None,
         "temperature": None,
         "max_tokens": None,
+        "use_cache": True,
     }
 
 
@@ -179,9 +181,27 @@ async def test_a_run_without_a_version_is_stored_as_before(tenant):
         "prompt": "{{q}}",
         "temperature": None,
         "max_tokens": None,
+        "use_cache": True,
     }
     assert run["prompt_version_id"] is None
     assert run["prompt_version"] is None
+
+
+@pytest.mark.parametrize("use_cache", [True, False])
+async def test_a_run_says_whether_it_may_use_the_cache(tenant, use_cache):
+    dataset = await make_dataset_with_items(tenant)
+    res = await tenant.client.post(
+        "/v1/eval-runs",
+        json={
+            "dataset_id": dataset["id"],
+            "name": "run",
+            "target": {"model": "claude-sonnet-5", "prompt": "{{q}}"},
+            "graders": GRADERS,
+            "use_cache": use_cache,
+        },
+    )
+    assert res.status_code == 201, res.text
+    assert res.json()["target_config"]["use_cache"] is use_cache
 
 
 async def test_a_schedule_is_stored_as_before(tenant):

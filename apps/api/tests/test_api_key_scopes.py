@@ -411,6 +411,7 @@ KEY_ROUTES = {
     "POST /v1/datasets/{dataset_id}/snapshots": FULL,
     "GET /v1/graders": READ,
     "GET /v1/traces/{trace_id}": READ,
+    "POST /v1/traces/{trace_id}/diagnose": FULL,
     "POST /v1/eval-runs": FULL,
     "GET /v1/projects/{project_id}/eval-runs": READ,
     "DELETE /v1/projects/{project_id}/eval-runs/{run_id}": FULL,

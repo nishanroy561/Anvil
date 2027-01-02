@@ -267,6 +267,10 @@ interface EvalRunSummary {
   total_cost_usd: number;
   mean_latency_ms: number | null;
   p95_latency_ms: number | null;
+  /** Only on runs with the cache on. Costs and latencies include what cached calls took at first. */
+  cache_hits?: number;
+  cache_misses?: number;
+  cache_saved_usd?: number;
 }
 
 export interface EvalRun {
@@ -285,6 +289,7 @@ export interface EvalRun {
     system?: string | null;
     temperature?: number | null;
     max_tokens?: number | null;
+    use_cache?: boolean;
   } | null;
   grader_config: { graders: { name: string; config: Record<string, unknown> }[] } | null;
   progress: number;
@@ -293,6 +298,15 @@ export interface EvalRun {
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
+}
+
+export interface ParetoRun {
+  id: string;
+  name: string | null;
+  quality: number | null;
+  p95_latency_ms: number | null;
+  mean_cost_usd: number | null;
+  is_pareto_optimal: boolean;
 }
 
 export interface EvalResult {
@@ -319,6 +333,7 @@ type InconclusiveReason =
 export interface GraderComparison {
   grader: string;
   n: number;
+  cluster_count?: number | null;
   mean_a: number | null;
   mean_b: number | null;
   delta: number | null;

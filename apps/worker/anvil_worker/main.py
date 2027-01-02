@@ -13,6 +13,7 @@ from .alerter import Alerter
 from .announce import Announcer
 from .channels import load_channels
 from .config import get_settings
+from .diagnoser import Diagnoser
 from .eval_runner import EvalRunner
 from .eval_scheduler import EvalScheduler
 from .feedback_consumer import FeedbackConsumer
@@ -41,6 +42,7 @@ async def main() -> None:
     feedback = FeedbackConsumer(client)
     evals = EvalRunner(client)
     scheduler = EvalScheduler(client)
+    diagnoser = Diagnoser(client)
     sampler = Sampler()
     alerter = Alerter()
     retention = Retention()
@@ -53,6 +55,7 @@ async def main() -> None:
         asyncio.create_task(feedback.run()),
         asyncio.create_task(evals.run()),
         asyncio.create_task(scheduler.run()),
+        asyncio.create_task(diagnoser.run()),
         asyncio.create_task(sampler.run()),
         asyncio.create_task(alerter.run()),
         asyncio.create_task(retention.run()),
@@ -64,6 +67,7 @@ async def main() -> None:
         feedback.stop()
         evals.stop()
         scheduler.stop()
+        diagnoser.stop()
         sampler.stop()
         alerter.stop()
         retention.stop()

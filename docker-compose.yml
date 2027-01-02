@@ -91,6 +91,8 @@ services:
       # Reported to the usage panel, never acted on by the API — the worker owns
       # deletion (ADR-0022). Unset means keep everything.
       RETENTION_DAYS: ${RETENTION_DAYS:-}
+      DIAGNOSE_RATE_LIMIT_PM: ${DIAGNOSE_RATE_LIMIT_PM:-10}
+      DIAGNOSE_TIMEOUT_S: ${DIAGNOSE_TIMEOUT_S:-120}
       # Tracing Anvil's own request path (plan/observability.md §4). Unset by
       # default, which switches it off; the observability overlay sets it.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}

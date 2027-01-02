@@ -205,6 +205,7 @@ monitor_configs = Table(
     Column("anchor_dataset_id", Uuid),
     Column("anchor_cadence_minutes", Integer),
     Column("drift_mode", String(16), nullable=False, server_default="threshold"),
+    Column("scope", String(16), nullable=False, server_default="trace"),
 )
 
 monitor_scores = Table(

@@ -123,6 +123,8 @@ class EvalRunCreate(BaseModel):
     name: str = Field(min_length=1, max_length=256)
     target: TargetConfig = Field(default_factory=TargetConfig)
     graders: list[GraderConfig] = Field(min_length=1, max_length=20)
+    # Reuse earlier replies to the same generation and judge calls in this project.
+    use_cache: bool = True
 
     @model_validator(mode="after")
     def _prompt_version_is_the_only_prompt(self):

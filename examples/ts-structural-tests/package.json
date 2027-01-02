@@ -1,0 +1,21 @@
+{
+  "name": "anvil-ts-structural-tests-example",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runnable Vitest example demonstrating glass-box structural testing for TypeScript LLM agents with @anvil/sdk/testing.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anvil/sdk": "file:../../sdks/typescript"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

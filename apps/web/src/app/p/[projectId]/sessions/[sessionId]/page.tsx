@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { sessionDiagnostics } from "@/lib/sessionDiagnostics";
 import { ApiError, getSessionReplay } from "@/lib/api";
 import {
   formatCost,
@@ -16,6 +17,32 @@ import { FeedbackBadge } from "@/components/Feedback";
 import { JsonView } from "@/components/JsonView";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CopyButton, ErrorNote, Spinner } from "@/components/ui";
+
+function TurnDiagnostics({ flags }: { flags: ReturnType<typeof sessionDiagnostics>[number] }) {
+  if (!flags.reask && !flags.lowClosure && !flags.cascade) return null;
+  return (
+    <ul aria-label="Turn diagnostics" className="mb-3 flex flex-wrap gap-2 text-xs font-medium">
+      {flags.reask && (
+        <li className="rounded bg-violet-50 px-2 py-1 text-violet-800">
+          User Re-ask Detected
+          <span className="sr-only"> — Correction or repeat of a recent request.</span>
+        </li>
+      )}
+      {flags.lowClosure && (
+        <li className="rounded bg-amber-50 px-2 py-1 text-status-warn">
+          Low Turn Closure
+          <span className="sr-only"> — Little overlap with the previous response.</span>
+        </li>
+      )}
+      {flags.cascade && (
+        <li className="rounded bg-red-50 px-2 py-1 text-red-800">
+          Error Cascade
+          <span className="sr-only"> — Both this turn and the previous turn failed.</span>
+        </li>
+      )}
+    </ul>
+  );
+}
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -42,6 +69,7 @@ export default function SessionReplayPage({
   const { projectId } = params;
   const sessionId = decodeSessionId(params.sessionId);
   const [replay, setReplay] = useState<SessionReplay | null>(null);
+  const diagnostics = useMemo(() => sessionDiagnostics(replay?.turns ?? []), [replay]);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -182,6 +210,7 @@ export default function SessionReplayPage({
                 </div>
               </div>
 
+              <TurnDiagnostics flags={diagnostics[index]} />
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 <div className="min-w-0 rounded border border-line bg-iron-950/60 p-3">
                   <h3 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
