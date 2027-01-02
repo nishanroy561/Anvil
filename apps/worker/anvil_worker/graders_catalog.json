@@ -397,6 +397,16 @@
         },
         "additionalProperties": false
       }
+    },
+    {
+      "name": "tool_error_handled",
+      "kind": "deterministic",
+      "description": "Scores 0 when a trace hit a failed tool call (type tool, status error) and carried on as if it had succeeded, and 1 when the failure was retried by a later tool span or the trace itself ended in an error. Needs trace spans.",
+      "config_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
     }
   ]
 }

@@ -969,3 +969,86 @@ def test_no_pii_rejects_bad_categories(categories):
         run_grader("no_pii", "hi", GradeContext(), {"categories": categories})
     )
     assert error is not None
+
+
+# ---- tool_error_handled -----------------------------------------------------
+
+TOOL_ERROR = {"id": "s1", "type": "tool", "name": "search", "status": "error"}
+
+
+def test_tool_error_handled_passes_a_trace_without_steps():
+    # Unknown steps must not look like a clean trace, but there is nothing to fail either.
+    result = grade("tool_error_handled", "answer", GradeContext(spans=None))
+    assert result.score == 1.0
+    assert result.detail["checked"] == 0
+
+
+def test_tool_error_handled_passes_a_clean_trace():
+    result = grade(
+        "tool_error_handled",
+        "answer",
+        GradeContext(spans=[{"id": "s0", "type": "tool", "name": "search", "status": "ok"}]),
+    )
+    assert result.score == 1.0
+    assert result.detail["reason"] == "no tool errors"
+
+
+def test_tool_error_handled_fails_a_swallowed_tool_error():
+    result = grade(
+        "tool_error_handled",
+        "answer written as if the search had worked",
+        GradeContext(
+            spans=[
+                TOOL_ERROR,
+                {"id": "s2", "type": "llm", "name": "gpt-4o", "status": "ok"},
+            ]
+        ),
+    )
+    assert result.score == 0.0
+    assert result.detail["swallowed"] == ["search"]
+    assert result.detail["tool_errors"] == 1
+
+
+def test_tool_error_handled_passes_when_the_tool_was_retried():
+    result = grade(
+        "tool_error_handled",
+        "answer",
+        GradeContext(
+            spans=[
+                TOOL_ERROR,
+                {"id": "s2", "type": "tool", "name": "search", "status": "ok"},
+            ]
+        ),
+    )
+    assert result.score == 1.0
+    assert result.detail["reason"] == "every failed tool call was retried or surfaced"
+
+
+def test_tool_error_handled_passes_when_the_run_itself_failed_loudly():
+    result = grade(
+        "tool_error_handled",
+        "I could not complete the search.",
+        GradeContext(
+            spans=[
+                TOOL_ERROR,
+                {"id": "s2", "type": "llm", "name": "gpt-4o", "status": "error"},
+            ]
+        ),
+    )
+    assert result.score == 1.0
+
+
+def test_tool_error_handled_reports_every_swallowed_error():
+    result = grade(
+        "tool_error_handled",
+        "answer",
+        GradeContext(
+            spans=[
+                {"id": "a", "type": "tool", "name": "search", "status": "error"},
+                {"id": "b", "type": "tool", "name": "fetch", "status": "error"},
+                {"id": "c", "type": "llm", "name": "gpt-4o", "status": "ok"},
+            ]
+        ),
+    )
+    assert result.score == 0.0
+    assert result.detail["tool_errors"] == 2

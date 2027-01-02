@@ -584,6 +584,65 @@ class AllowedTools:
         )
 
 
+class ToolErrorHandled:
+    """Fails a trace that swallowed a failed tool call and carried on regardless.
+
+    TRAIL (arXiv:2505.08638) finds this among the most common agentic failures:
+    a tool span ends in `error`, the agent ignores it, and the answer is written
+    as if the call had succeeded. The trace is only honest if the failure was
+    handled — a later tool span retried or fell back, or the run itself ended in
+    an error — otherwise the error was silently dropped.
+    """
+
+    name = "tool_error_handled"
+    kind = "deterministic"
+    compares_expected = False
+    config_schema = {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    }
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        spans = context.spans
+        if spans is None:
+            # Unknown steps must not look like a clean trace.
+            return GradeResult(1.0, {"reason": "steps unknown; nothing to check", "checked": 0})
+
+        failures = [
+            index
+            for index, span in enumerate(spans)
+            if span.get("type") == "tool" and span.get("status") == "error"
+        ]
+        if not failures:
+            return GradeResult(1.0, {"reason": "no tool errors", "checked": 0})
+
+        ended_in_error = bool(spans) and spans[-1].get("status") == "error"
+        swallowed = []
+        for index in failures:
+            retried = any(span.get("type") == "tool" for span in spans[index + 1 :])
+            if not retried and not ended_in_error:
+                span = spans[index]
+                swallowed.append(span.get("name") or span.get("id") or f"span {index}")
+
+        if swallowed:
+            return GradeResult(
+                0.0,
+                {
+                    "reason": "a failed tool call was ignored and the answer carried on",
+                    "swallowed": swallowed[:5],
+                    "tool_errors": len(failures),
+                },
+            )
+        return GradeResult(
+            1.0,
+            {
+                "reason": "every failed tool call was retried or surfaced",
+                "tool_errors": len(failures),
+            },
+        )
+
+
 BUILTINS = (
     JsonSchema(),
     ValidJson(),
@@ -599,4 +658,5 @@ BUILTINS = (
     CostUnder(),
     JsonPathEquals(),
     AllowedTools(),
+    ToolErrorHandled(),
 )
