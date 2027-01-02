@@ -5,7 +5,11 @@ import math
 import random
 
 import pytest
-from anvil_worker.drift import classify_drift, compute_session_coherence
+from anvil_worker.drift import (
+    calibrate_risk_threshold,
+    classify_drift,
+    compute_session_coherence,
+)
 
 
 def noisy(rng, mean, n, spread=8):
@@ -128,6 +132,93 @@ def test_a_shift_away_from_either_end_is_found(mean):
 def test_bad_input_is_refused(kwargs, message):
     with pytest.raises(ValueError, match=message):
         classify_drift(**{"live_scores": [0.5], "baseline_mean": 0.5, **kwargs})
+
+
+@pytest.mark.parametrize("target_fpr", [0.05, 0.1, 0.29, 0.5])
+@pytest.mark.parametrize("n", [19, 20, 50, 99])
+@pytest.mark.parametrize("digits", [1, 12])
+def test_calibrated_false_alarms_stay_within_the_target_for_any_scores(target_fpr, n, digits):
+    """Hold out each of n + 1 healthy scores in turn and calibrate on the rest.
+
+    This is the finite-sample limit itself, so no sampling error has to be allowed for.
+    One digit gives many ties.
+    """
+    rng = random.Random(n)
+    scores = [round(score, digits) for score in noisy(rng, 0.8, n + 1)]
+    alarms = sum(
+        score < calibrate_risk_threshold(scores[:i] + scores[i + 1 :], target_fpr)
+        for i, score in enumerate(scores)
+    )
+    assert alarms <= target_fpr * (n + 1) + 1e-9
+    if digits == 12:  # Without ties, no alarm that the target allows is given away.
+        assert alarms == math.floor(target_fpr * (n + 1) + 1e-9)
+
+
+@pytest.mark.parametrize("target_fpr", [0.05, 0.2])
+@pytest.mark.parametrize("mean", [0.5, 0.9])
+def test_held_out_streams_stay_within_the_target(mean, target_fpr):
+    """With 28 scores the expected rates are 1/29 and 5/29, which leaves room for chance."""
+    rng = random.Random(7)
+    alarms = total = 0
+    for _ in range(300):
+        threshold = calibrate_risk_threshold(noisy(rng, mean, 28), target_fpr)
+        live = noisy(rng, mean, 100)
+        alarms += sum(score < threshold for score in live)
+        total += len(live)
+    assert 0 < alarms / total <= target_fpr
+
+
+def test_a_calibrated_threshold_catches_bad_scores():
+    rng = random.Random(3)
+    threshold = calibrate_risk_threshold(noisy(rng, 0.9, 200))
+    unsafe = noisy(rng, 0.2, 200)
+    assert sum(score < threshold for score in unsafe) / len(unsafe) > 0.95
+
+
+def test_calibration_uses_the_rank_and_ignores_the_order():
+    scores = [i / 100 for i in range(1, 40)]  # 39 scores, so 0.05 * 40 picks the 2nd lowest.
+    assert calibrate_risk_threshold(scores) == 0.02
+    assert calibrate_risk_threshold(scores[::-1]) == 0.02
+
+
+def test_identical_calibration_scores_do_not_alarm_on_themselves():
+    score = 1.0
+    threshold = calibrate_risk_threshold([score] * 30)
+    assert threshold == score
+    assert not score < threshold
+
+
+@pytest.mark.parametrize(("target_fpr", "needed"), [(0.05, 19), (0.1, 9), (0.01, 99), (0.3, 3)])
+def test_too_few_calibration_scores_are_refused(target_fpr, needed):
+    assert calibrate_risk_threshold([0.5] * needed, target_fpr) == 0.5
+    with pytest.raises(ValueError, match=f"at least {needed} scores"):
+        calibrate_risk_threshold([0.5] * (needed - 1), target_fpr)
+
+
+@pytest.mark.parametrize("target_fpr", [0.05, 0.99, 1 - 1e-12, math.nextafter(1.0, 0.0)])
+def test_the_rank_stays_inside_the_calibration_scores(target_fpr):
+    """Just below 1 the rounding term used to push the rank past the last score."""
+    with pytest.raises(ValueError, match=r"at least [1-9]\d* scores"):
+        calibrate_risk_threshold([], target_fpr)
+    scores = [i / 100 for i in range(1, 51)]
+    assert calibrate_risk_threshold(scores, target_fpr) in scores
+
+
+def test_a_target_just_below_one_uses_the_highest_score():
+    assert calibrate_risk_threshold([0.3, 0.1, 0.2], math.nextafter(1.0, 0.0)) == 0.3
+    assert calibrate_risk_threshold([0.4], math.nextafter(1.0, 0.0)) == 0.4
+
+
+@pytest.mark.parametrize("target_fpr", [0, 1, -0.1, math.nan])
+def test_a_bad_target_fpr_is_refused(target_fpr):
+    with pytest.raises(ValueError, match="target_fpr"):
+        calibrate_risk_threshold([0.5] * 50, target_fpr)
+
+
+@pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan])
+def test_bad_calibration_scores_are_refused(bad):
+    with pytest.raises(ValueError, match="calibration_scores"):
+        calibrate_risk_threshold([0.5] * 50 + [bad])
 
 
 def _turn(inp, out=None, status="ok"):
