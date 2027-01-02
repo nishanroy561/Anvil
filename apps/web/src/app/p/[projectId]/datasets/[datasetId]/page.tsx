@@ -14,6 +14,7 @@ import {
 import { diffTextLines } from "@/lib/diff";
 import type { Dataset, DatasetItem } from "@/lib/types";
 import { DatasetImportPanel } from "@/components/datasets/DatasetImportPanel";
+import { PowerCalculator } from "@/components/evals/PowerCalculator";
 import { ErrorNote, Spinner } from "@/components/ui";
 
 function asEditorText(value: unknown): string {
@@ -334,6 +335,12 @@ export default function DatasetDetailPage({
       {error && (
         <div className="px-4 pt-3">
           <ErrorNote message={error} onRetry={load} />
+        </div>
+      )}
+
+      {dataset && (
+        <div className="flex items-center justify-end gap-2 px-4 pt-3">
+          <PowerCalculator projectId={projectId} itemCount={dataset.item_count} />
         </div>
       )}
 
