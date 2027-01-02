@@ -23,7 +23,9 @@ from ..schemas.traces import (
     MAX_TRACE_DELETE,
     FeedbackCounts,
     MetricsOverview,
+    SessionListPage,
     SessionReplay,
+    SessionSummary,
     SessionTurn,
     TimeBucket,
     TraceDeleteRequest,
@@ -512,6 +514,132 @@ async def get_trace(
     return TraceDetail.model_validate(detail)
 
 
+def _session_aggregates(project_id: uuid.UUID, session_id: str | None = None):
+    """Aggregate complete sessions before filtering or pagination.
+
+    UUID breaks timestamp ties consistently with the replay's chronological order.
+    """
+    filters = [Trace.project_id == project_id, Trace.session_id.is_not(None)]
+    if session_id is not None:
+        filters.append(Trace.session_id == session_id)
+    turns = (
+        select(
+            Trace.session_id,
+            Trace.status,
+            Trace.started_at,
+            Trace.ended_at,
+            Trace.total_cost_usd,
+            Trace.total_tokens_in,
+            Trace.total_tokens_out,
+            Trace.latency_ms,
+            func.lag(Trace.status)
+            .over(partition_by=Trace.session_id, order_by=(Trace.started_at, Trace.id))
+            .label("previous_status"),
+        )
+        .where(*filters)
+        .subquery()
+    )
+    count = func.count()
+    tokens_in = func.coalesce(func.sum(turns.c.total_tokens_in), 0)
+    tokens_out = func.coalesce(func.sum(turns.c.total_tokens_out), 0)
+    return (
+        select(
+            turns.c.session_id,
+            count.label("turn_count"),
+            func.count().filter(turns.c.status == "error").label("error_count"),
+            func.coalesce(
+                func.bool_or(
+                    and_(turns.c.status == "error", turns.c.previous_status == "error")
+                ),
+                False,
+            ).label("error_cascade"),
+            func.coalesce(func.sum(turns.c.total_cost_usd), 0).label("total_cost_usd"),
+            func.coalesce(func.sum(turns.c.latency_ms), 0).label("total_latency_ms"),
+            tokens_in.label("total_tokens_in"),
+            tokens_out.label("total_tokens_out"),
+            (tokens_in + tokens_out).label("total_tokens"),
+            (count == 1).label("single_turn"),
+            func.min(turns.c.started_at).label("started_at"),
+            func.max(func.coalesce(turns.c.ended_at, turns.c.started_at)).label("ended_at"),
+            func.max(turns.c.started_at).label("latest_started_at"),
+        )
+        .group_by(turns.c.session_id)
+        .subquery()
+    )
+
+
+def _encode_session_cursor(started_at: datetime, session_id: str) -> str:
+    # JSON avoids delimiter collisions in user-supplied session IDs.
+    return base64.urlsafe_b64encode(
+        json.dumps([started_at.isoformat(), session_id]).encode()
+    ).decode()
+
+
+def _decode_session_cursor(cursor: str) -> tuple[datetime, str]:
+    try:
+        raw = json.loads(base64.b64decode(cursor, altchars=b"-_", validate=True))
+        if (
+            not isinstance(raw, list)
+            or len(raw) != 2
+            or not all(isinstance(v, str) for v in raw)
+            or len(raw[1]) > 256
+        ):
+            raise ValueError("invalid cursor values")
+        started_at = datetime.fromisoformat(raw[0])
+        if started_at.utcoffset() is None:
+            raise ValueError("cursor timestamp must include timezone")
+        return started_at, raw[1]
+    except (ValueError, TypeError, binascii.Error, UnicodeError) as exc:
+        raise HTTPException(
+            400, detail={"code": "invalid_cursor", "message": "Malformed pagination cursor"}
+        ) from exc
+
+
+@router.get("/projects/{project_id}/sessions", response_model=SessionListPage)
+async def list_sessions(
+    project_id: uuid.UUID,
+    has_errors: bool | None = None,
+    min_turns: int | None = Query(None, ge=1, le=MAX_LATENCY_MS),
+    limit: int = Query(50, ge=1),
+    cursor: str | None = None,
+    user: User = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """List session health summaries by most recent turn, with keyset pagination."""
+    project = await owned_project(project_id, user, session)
+    limit = min(limit, get_settings().traces_page_size_max)
+    stats = _session_aggregates(project.id)
+    stmt = select(stats)
+    if has_errors is not None:
+        stmt = stmt.where(stats.c.error_count > 0 if has_errors else stats.c.error_count == 0)
+    if min_turns is not None:
+        stmt = stmt.where(stats.c.turn_count >= min_turns)
+    if cursor is not None:
+        cursor_ts, cursor_id = _decode_session_cursor(cursor)
+        stmt = stmt.where(
+            tuple_(stats.c.latest_started_at, stats.c.session_id) < tuple_(cursor_ts, cursor_id)
+        )
+    rows = (
+        await session.execute(
+            stmt.order_by(stats.c.latest_started_at.desc(), stats.c.session_id.desc())
+            .limit(limit + 1)
+        )
+    ).all()
+    page = rows[:limit]
+    next_cursor = (
+        _encode_session_cursor(page[-1].latest_started_at, page[-1].session_id)
+        if len(rows) > limit
+        else None
+    )
+    return SessionListPage(
+        items=[
+            SessionSummary.model_validate({"project_id": project.id, **row._mapping})
+            for row in page
+        ],
+        next_cursor=next_cursor,
+    )
+
+
 @router.get("/projects/{project_id}/sessions/{session_id}", response_model=SessionReplay)
 async def get_session_replay(
     project_id: uuid.UUID,
@@ -537,25 +665,44 @@ async def get_session_replay(
         turn_data["output"] = trace.output
         turns.append(SessionTurn.model_validate(turn_data))
 
+    # Replay payloads stay bounded to 500 turns; health metrics cover the full session.
+    stats = (await session.execute(select(_session_aggregates(project.id, session_id)))).one_or_none()
+    summary = (
+        SessionSummary.model_validate({"project_id": project.id, **stats._mapping})
+        if stats is not None
+        else SessionSummary(
+            project_id=project.id,
+            session_id=session_id,
+            turn_count=0,
+            error_count=0,
+            error_cascade=False,
+            total_cost_usd=0,
+            total_latency_ms=0,
+            total_tokens_in=0,
+            total_tokens_out=0,
+            total_tokens=0,
+            single_turn=False,
+        )
+    )
+    negative = sum(c.negative for c in counts.values())
+    positive = sum(c.positive for c in counts.values())
+    if summary.turn_count > len(turns):
+        feedback = (
+            await session.execute(
+                select(
+                    func.count().filter(Feedback.rating < 0).label("negative"),
+                    func.count().filter(Feedback.rating > 0).label("positive"),
+                )
+                .join(Trace, Trace.id == Feedback.trace_id)
+                .where(Trace.project_id == project.id, Trace.session_id == session_id)
+            )
+        ).one()
+        negative, positive = feedback.negative, feedback.positive
+
     return SessionReplay(
-        project_id=project.id,
-        session_id=session_id,
-        turn_count=len(turns),
-        total_cost_usd=sum(
-            float(t.total_cost_usd) for t in traces if t.total_cost_usd is not None
-        ),
-        total_latency_ms=sum(t.latency_ms for t in traces if t.latency_ms is not None),
-        total_tokens_in=sum(
-            t.total_tokens_in for t in traces if t.total_tokens_in is not None
-        ),
-        total_tokens_out=sum(
-            t.total_tokens_out for t in traces if t.total_tokens_out is not None
-        ),
-        error_count=sum(1 for t in traces if t.status == "error"),
-        feedback_negative=sum(c.negative for c in counts.values()),
-        feedback_positive=sum(c.positive for c in counts.values()),
-        started_at=traces[0].started_at if traces else None,
-        ended_at=(traces[-1].ended_at or traces[-1].started_at) if traces else None,
+        **summary.model_dump(),
+        feedback_negative=negative,
+        feedback_positive=positive,
         turns=turns,
     )
 
