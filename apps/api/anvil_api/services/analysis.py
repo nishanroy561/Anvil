@@ -684,3 +684,135 @@ def run_readiness(
         weights=weights,
         budgets=budgets,
     )
+
+
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    result = float(value)
+    return result if math.isfinite(result) else None
+
+
+def _extract_pareto_metrics(
+    run: Mapping[str, Any], grader: str | None = None
+) -> tuple[float | None, float | None, float | None]:
+    """Extract `(quality, p95_latency_ms, mean_cost_usd)` from a run or its worker summary."""
+    summary = run.get("summary") or {}
+    graders = summary.get("graders") or {}
+
+    if "quality" in run:
+        quality = _finite_number(run["quality"])
+    elif grader is not None:
+        stats = graders.get(grader) or {}
+        if stats.get("mean") is not None and stats.get("tautological_items", 0) < stats.get(
+            "scored_items", 0
+        ):
+            quality = _finite_number(stats["mean"])
+        else:
+            quality = None
+    else:
+        means = [
+            float(g["mean"])
+            for g in graders.values()
+            if g.get("mean") is not None
+            and g.get("tautological_items", 0) < g.get("scored_items", 0)
+        ]
+        quality = _finite_number(_mean(means))
+
+    if "p95_latency_ms" in run:
+        latency = _finite_number(run["p95_latency_ms"])
+    else:
+        latency = _finite_number(summary.get("p95_latency_ms"))
+
+    if "mean_cost_usd" in run:
+        cost = _finite_number(run["mean_cost_usd"])
+    else:
+        total_cost = _finite_number(summary.get("total_cost_usd"))
+        items = summary.get("total_items") or 0
+        # The worker stores 0 when it knows no price, which must not look like a free run.
+        cost = (total_cost / items) if total_cost and items else None
+
+    return quality, latency, cost
+
+
+def _dominates(
+    candidate: tuple[float | None, float | None, float | None],
+    other: tuple[float | None, float | None, float | None],
+) -> bool:
+    """Return True iff `candidate` strictly dominates `other` on `(quality ↑, latency ↓, cost ↓)`.
+
+    Missing metrics never confer dominance: `candidate` must supply every metric
+    that `other` measured, be at least as good on all of them, and strictly better
+    on at least one. Runs without quality neither dominate nor get dominated.
+    """
+    cand_q, cand_lat, cand_cost = candidate
+    other_q, other_lat, other_cost = other
+    if cand_q is None or other_q is None:
+        return False
+
+    pairs: list[tuple[float, float, int]] = [(cand_q, other_q, 1)]
+    for cand_v, other_v in ((cand_lat, other_lat), (cand_cost, other_cost)):
+        if other_v is not None:
+            if cand_v is None:
+                return False
+            pairs.append((cand_v, other_v, -1))
+
+    strictly_better = False
+    for cand_v, other_v, direction in pairs:
+        delta = (cand_v - other_v) * direction
+        if delta < 0:
+            return False
+        if delta > 0:
+            strictly_better = True
+    return strictly_better
+
+
+def compute_pareto_frontier(
+    runs: Iterable[Mapping[str, Any]], grader: str | None = None
+) -> list[dict[str, Any]]:
+    """Tag each run with `is_pareto_optimal` across `(quality ↑, p95_latency_ms ↓, mean_cost_usd ↓)`.
+
+    Deduplicates identical metric tuples and evaluates dominance against the
+    running frontier in `(-quality, latency, cost)` order, which is exact
+    because a dominator must appear earlier under that ordering and dominance
+    is transitive across metric subsets.
+
+    Runs missing a quality score are retained with `is_pareto_optimal=False` so
+    callers still see every completed run on the dataset.
+    """
+    run_list = list(runs)
+    metrics = [_extract_pareto_metrics(run, grader=grader) for run in run_list]
+
+    unique_with_q = {m for m in metrics if m[0] is not None}
+    ordered = sorted(
+        unique_with_q,
+        key=lambda m: (
+            -m[0],  # type: ignore[operator]
+            m[1] if m[1] is not None else math.inf,
+            m[2] if m[2] is not None else math.inf,
+        ),
+    )
+
+    frontier: list[tuple[float | None, float | None, float | None]] = []
+    optimal_set: set[tuple[float | None, float | None, float | None]] = set()
+    for candidate in ordered:
+        if any(_dominates(existing, candidate) for existing in frontier):
+            continue
+        frontier.append(candidate)
+        optimal_set.add(candidate)
+
+    results: list[dict[str, Any]] = []
+    for idx, run in enumerate(run_list):
+        metric = metrics[idx]
+        quality, latency, cost = metric
+        results.append(
+            {
+                "id": run["id"],
+                "name": run.get("name"),
+                "quality": quality,
+                "p95_latency_ms": latency,
+                "mean_cost_usd": cost,
+                "is_pareto_optimal": metric in optimal_set,
+            }
+        )
+    return results
