@@ -30,6 +30,16 @@ class Dataset(Base, PkUuidMixin, CreatedAtMixin):
 
 class DatasetItem(Base, PkUuidMixin):
     __tablename__ = "dataset_items"
+    __table_args__ = (
+        CheckConstraint(
+            "human_verdict IS NULL OR human_verdict IN ('pass', 'fail')",
+            name="ck_dataset_items_human_verdict",
+        ),
+        CheckConstraint(
+            "human_score IS NULL OR (human_score >= 0 AND human_score <= 1)",
+            name="ck_dataset_items_human_score",
+        ),
+    )
 
     dataset_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("datasets.id"))
     input: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
@@ -39,6 +49,8 @@ class DatasetItem(Base, PkUuidMixin):
     source_trace_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("traces.id", ondelete="SET NULL"), nullable=True
     )
+    human_verdict: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    human_score: Mapped[float | None] = mapped_column(Numeric(6, 5), nullable=True)
 
 
 class DatasetSnapshot(Base, PkUuidMixin, CreatedAtMixin):

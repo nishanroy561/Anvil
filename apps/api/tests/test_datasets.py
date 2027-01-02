@@ -1269,3 +1269,95 @@ async def test_power_estimate_validates_params_and_tenancy(tenant, tenant_factor
         url, params={"mde": 0.1, "baseline_std": 1.0}
     )
     assert cross_tenant.status_code == 404
+
+
+async def test_dataset_item_human_verdict_and_score_crud_validation_and_tenancy(
+    tenant, tenant_factory
+):
+    dataset = await make_dataset(tenant)
+    other_dataset = await make_dataset(tenant, name="Other set")
+    created = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items",
+        json={"items": [{"input": {"q": "hello"}, "expected_output": "hi"}]},
+    )
+    assert created.status_code == 201, created.text
+    item = created.json()[0]
+    assert item["human_verdict"] is None
+    assert item["human_score"] is None
+
+    # Update via PATCH /v1/datasets/{dataset_id}/items/{item_id}
+    patched = await tenant.client.patch(
+        f"/v1/datasets/{dataset['id']}/items/{item['id']}",
+        json={"human_verdict": "pass", "human_score": 0.85},
+    )
+    assert patched.status_code == 200, patched.text
+    body = patched.json()
+    assert body["human_verdict"] == "pass"
+    assert body["human_score"] == 0.85
+
+    # Returned in list items
+    listed = await tenant.client.get(f"/v1/datasets/{dataset['id']}/items")
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["human_verdict"] == "pass"
+    assert listed.json()["items"][0]["human_score"] == 0.85
+
+    # Clear back to null via existing PATCH /v1/dataset-items/{item_id}
+    cleared = await tenant.client.patch(
+        f"/v1/dataset-items/{item['id']}",
+        json={"human_verdict": None, "human_score": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["human_verdict"] is None
+    assert cleared.json()["human_score"] is None
+
+    # Validation: 422 on invalid verdict or out-of-range score
+    for payload in [
+        {"human_verdict": "maybe"},
+        {"human_score": -0.01},
+        {"human_score": 1.01},
+    ]:
+        res = await tenant.client.patch(
+            f"/v1/datasets/{dataset['id']}/items/{item['id']}", json=payload
+        )
+        assert res.status_code == 422, (payload, res.text)
+
+    # Wrong dataset returns 404
+    wrong_ds = await tenant.client.patch(
+        f"/v1/datasets/{other_dataset['id']}/items/{item['id']}",
+        json={"human_verdict": "fail"},
+    )
+    assert wrong_ds.status_code == 404
+
+    # Cross-tenant returns 404
+    other = await tenant_factory()
+    cross = await other.client.patch(
+        f"/v1/datasets/{dataset['id']}/items/{item['id']}",
+        json={"human_verdict": "fail"},
+    )
+    assert cross.status_code == 404
+
+
+async def test_dataset_clone_copies_human_verdict_and_score(tenant):
+    dataset = await make_dataset(tenant)
+    created = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/items",
+        json={
+            "items": [
+                {
+                    "input": {"q": "hello"},
+                    "expected_output": "hi",
+                    "human_verdict": "fail",
+                    "human_score": 0.2,
+                }
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    cloned = await tenant.client.post(
+        f"/v1/datasets/{dataset['id']}/clone", json={"name": "Cloned set"}
+    )
+    assert cloned.status_code == 201, cloned.text
+    items = (await tenant.client.get(f"/v1/datasets/{cloned.json()['id']}/items")).json()["items"]
+    assert len(items) == 1
+    assert items[0]["human_verdict"] == "fail"
+    assert items[0]["human_score"] == 0.2
