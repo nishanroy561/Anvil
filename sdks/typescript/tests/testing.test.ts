@@ -1,10 +1,14 @@
 /** Unit tests for `@anvil/sdk/testing` offline collector and trajectory assertions. */
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import * as anvil from "../src/index.js";
 import {
   InMemorySpanCollector,
+  MockLLMReplay,
   assertMaxLlmCalls,
   assertNoRetryLoop,
   assertSpanOrder,
@@ -219,5 +223,84 @@ describe("trajectory assertions", () => {
     expect(() => assertMaxLlmCalls(collector, 2)).not.toThrow();
     expect(() => assertMaxLlmCalls(collector, 1)).toThrow(/at most 1 LLM call.*got 2.*draft, refine/);
     expect(() => assertMaxLlmCalls(collector, -1)).toThrow(/non-negative integer/);
+  });
+});
+
+describe("MockLLMReplay", () => {
+  it("replays sequential responses, supports reset(), and throws when exhausted", async () => {
+    const replay = new MockLLMReplay(["first", "second"]);
+    expect(replay.call("p1")).toBe("first");
+    expect(await replay.callAsync("p2")).toBe("second");
+    expect(replay.callCount).toBe(2);
+    expect(() => replay.call("p3")).toThrow(/exhausted.*call #3/);
+
+    replay.reset();
+    expect(replay.callCount).toBe(0);
+    expect(replay.call("again")).toBe("first");
+  });
+
+  it("matches keyed prompt substrings and throws on unmatched prompts", () => {
+    const replay = new MockLLMReplay({
+      weather: { tempC: 20 },
+      greeting: "hello",
+    });
+    expect(replay.call("Check the weather in Berlin")).toEqual({ tempC: 20 });
+    expect(replay.call("Send a greeting")).toBe("hello");
+    expect(() => replay.call("unknown request")).toThrow(/no matching response.*unknown request/);
+  });
+
+  it("round-trips JSON fixtures via saveFixture() and fromFixture()", () => {
+    const dir = mkdtempSync(join(tmpdir(), "anvil-replay-"));
+    try {
+      const fixturePath = join(dir, "nested", "llm-fixture.json");
+      const recorder = new MockLLMReplay();
+      expect(recorder.record("summarize Q1", "Q1 up 12%")).toBe("Q1 up 12%");
+      expect(recorder.recorded).toEqual([{ match: "summarize Q1", response: "Q1 up 12%" }]);
+      recorder.saveFixture(fixturePath);
+
+      const loaded = MockLLMReplay.fromFixture(fixturePath);
+      expect(loaded.call("Please summarize Q1 revenue")).toBe("Q1 up 12%");
+      expect(() => loaded.call("other")).toThrow(/no matching response/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("integrates directly with InMemorySpanCollector via fromCollector()", async () => {
+    const collector = new InMemorySpanCollector();
+    await collector.run(async () => {
+      await anvil.trace("agent-replay", async () => {
+        await anvil.span("draft", { type: "llm", input: "draft email" }, (s) => {
+          s.output = "Hello team";
+        });
+        await anvil.span("tool", { type: "tool", input: "ignored" }, (s) => {
+          s.output = "tool-out";
+        });
+        await anvil.span("refine", { type: "llm", input: "refine tone" }, (s) => {
+          s.output = "Dear team,";
+        });
+      });
+    });
+
+    const replay = MockLLMReplay.fromCollector(collector);
+    expect(replay.call("Please draft email")).toBe("Hello team");
+    expect(replay.call("Please refine tone")).toBe("Dear team,");
+    expect(replay.callCount).toBe(2);
+
+    const mixedCollector = new InMemorySpanCollector();
+    await mixedCollector.run(async () => {
+      await anvil.trace("mixed-replay", async () => {
+        await anvil.span("s1", { type: "llm", input: { prompt: "structured" } }, (s) => {
+          s.output = "resp-1";
+        });
+        await anvil.span("s2", { type: "llm", input: "plain" }, (s) => {
+          s.output = "resp-2";
+        });
+      });
+    });
+    const seqReplay = MockLLMReplay.fromCollector(mixedCollector);
+    expect(seqReplay.call("ignored-1")).toBe("resp-1");
+    expect(seqReplay.call("ignored-2")).toBe("resp-2");
+    expect(() => seqReplay.call("ignored-3")).toThrow(/exhausted/);
   });
 });

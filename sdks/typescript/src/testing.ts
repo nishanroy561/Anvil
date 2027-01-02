@@ -6,6 +6,9 @@
  * and no test-framework runtime dependency.
  */
 
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
 import type { AnvilClient } from "./client.js";
 import { getClient, setClient } from "./index.js";
 import { Trace, type Span, type SpanType } from "./wire.js";
@@ -259,5 +262,156 @@ export function assertMaxLlmCalls(source: SpanSource, maxCalls: number): void {
     throw new Error(
       `Expected at most ${maxCalls} LLM call(s), got ${llmSpans.length}. LLM spans: [${names}]`,
     );
+  }
+}
+
+export interface ReplayEntry {
+  /** Optional prompt substring matcher. When omitted, matches sequentially. */
+  match?: string;
+  response: unknown;
+}
+
+export interface ReplayFixture {
+  version: 1;
+  entries: ReplayEntry[];
+}
+
+function isReplayEntryArray(input: unknown): input is readonly ReplayEntry[] {
+  return (
+    Array.isArray(input) &&
+    input.every(
+      (item) =>
+        typeof item === "object" &&
+        item !== null &&
+        "response" in item &&
+        (item.match === undefined || typeof item.match === "string"),
+    )
+  );
+}
+
+/**
+ * Deterministic offline record/replay helper for LLM calls in Vitest, Jest, or
+ * Node test suites. Pairs cleanly with `InMemorySpanCollector`.
+ */
+export class MockLLMReplay {
+  private readonly entries: ReplayEntry[] = [];
+  private readonly recordedEntries: ReplayEntry[] = [];
+  private cursor = 0;
+  private calls = 0;
+  private readonly sequentialMode: boolean;
+
+  constructor(
+    responses?: readonly unknown[] | Record<string, unknown> | readonly ReplayEntry[],
+  ) {
+    if (responses === undefined) {
+      this.sequentialMode = true;
+      return;
+    }
+    if (Array.isArray(responses)) {
+      if (responses.length > 0 && isReplayEntryArray(responses)) {
+        this.entries = responses.map((entry) => ({
+          ...(entry.match !== undefined ? { match: entry.match } : {}),
+          response: entry.response,
+        }));
+        this.sequentialMode = this.entries.every((entry) => entry.match === undefined);
+      } else {
+        this.entries = responses.map((response) => ({ response }));
+        this.sequentialMode = true;
+      }
+      return;
+    }
+    this.entries = Object.entries(responses).map(([match, response]) => ({ match, response }));
+    this.sequentialMode = false;
+  }
+
+  /** Total number of replay calls executed since construction or `reset()`. */
+  get callCount(): number {
+    return this.calls;
+  }
+
+  /** Shallow copy of entries captured via `record()`. */
+  get recorded(): ReplayEntry[] {
+    return this.recordedEntries.map((entry) => ({ ...entry }));
+  }
+
+  /** Reset sequential cursor and call count. */
+  reset(): void {
+    this.cursor = 0;
+    this.calls = 0;
+  }
+
+  /** Return the next matching scripted response, or throw if exhausted / unmatched. */
+  call(prompt: string): unknown {
+    if (this.sequentialMode) {
+      if (this.cursor >= this.entries.length) {
+        throw new Error(
+          `MockLLMReplay exhausted: received call #${this.calls + 1} with only ` +
+            `${this.entries.length} scripted response(s)`,
+        );
+      }
+      const entry = this.entries[this.cursor]!;
+      this.cursor += 1;
+      this.calls += 1;
+      return entry.response;
+    }
+
+    const matched = this.entries.find(
+      (entry) => entry.match !== undefined && prompt.includes(entry.match),
+    );
+    if (!matched) {
+      const keys = this.entries.map((entry) => entry.match ?? "<any>").join(", ") || "(none)";
+      throw new Error(
+        `MockLLMReplay found no matching response for prompt ${JSON.stringify(prompt)}. ` +
+          `Available matchers: [${keys}]`,
+      );
+    }
+    this.calls += 1;
+    return matched.response;
+  }
+
+  /** Async wrapper around `call()` for async LLM client stubs. */
+  async callAsync(prompt: string): Promise<unknown> {
+    return this.call(prompt);
+  }
+
+  /** Record a prompt/response pair for later fixture serialization and return `response`. */
+  record(prompt: string, response: unknown): unknown {
+    this.recordedEntries.push({ match: prompt, response });
+    return response;
+  }
+
+  /** Serialize recorded entries (if any) or configured entries into a versioned fixture object. */
+  toFixture(): ReplayFixture {
+    const source = this.recordedEntries.length > 0 ? this.recordedEntries : this.entries;
+    return {
+      version: 1,
+      entries: source.map((entry) => ({ ...entry })),
+    };
+  }
+
+  /** Write the replay fixture to disk as formatted JSON (creating parent directories if needed). */
+  saveFixture(filePath: string): void {
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, `${JSON.stringify(this.toFixture(), null, 2)}\n`, "utf8");
+  }
+
+  /** Load and validate a replay fixture JSON file created by `saveFixture()`. */
+  static fromFixture(filePath: string): MockLLMReplay {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<ReplayFixture>;
+    if (parsed.version !== 1 || !isReplayEntryArray(parsed.entries)) {
+      throw new Error(`Invalid MockLLMReplay fixture in ${filePath}`);
+    }
+    return new MockLLMReplay(parsed.entries);
+  }
+
+  /** Build a `MockLLMReplay` from `llm` spans captured in an `InMemorySpanCollector`. */
+  static fromCollector(collector: InMemorySpanCollector): MockLLMReplay {
+    const llmSpans = collector.spansOfType("llm");
+    const allStringInputs = llmSpans.every((llmSpan) => typeof llmSpan.input === "string");
+    const entries: ReplayEntry[] = llmSpans.map((llmSpan) => ({
+      ...(allStringInputs ? { match: llmSpan.input as string } : {}),
+      response: llmSpan.output,
+    }));
+    return new MockLLMReplay(entries);
   }
 }
