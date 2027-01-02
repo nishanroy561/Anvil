@@ -621,4 +621,5 @@ BUILTINS = (
     ToneJudge(),
     CustomJudge(),
     MastFailureClassifier(),
+    TrailIssueLocalizer(),
 )

@@ -277,3 +277,7 @@ def test_trail_rejects_a_contradictory_verdict():
 def test_trail_needs_spans():
     with pytest.raises(ValueError, match="spans"):
         grade_trace(judges.TrailIssueLocalizer(), trail_reply(), None)
+
+
+def test_trail_issue_localizer_is_registered_as_a_judge():
+    assert get_grader("trail_issue_localizer").kind == "judge"
