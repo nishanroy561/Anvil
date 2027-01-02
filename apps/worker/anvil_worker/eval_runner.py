@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from .config import get_settings
 from .db import transaction
+from .eval_cache import EvalCache, generation_key, judge_key, result_from, result_payload
 from .graders import GradeContext, compares_expected, load_graders, run_grader
 from .judge_usage import collect_judge_usage
 from .judge_usage import judge_cost as price_judge
@@ -59,14 +60,24 @@ def _as_text(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, int | None, int | None]:
-    """Produce output to grade. Returns (output, tokens_in, tokens_out)."""
-    model_name = target.get("model")
+def _elapsed_ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
+
+
+def _filled_prompt(target: dict, item: dict) -> Any:
+    """What the target model is sent for `item`."""
     prompt: Any = _fill_template(target.get("prompt") or "{{input}}", item["input"])
     # Only runs made from a saved prompt version have system text.
     system = _fill_template(target.get("system") or "", item["input"])
     if system.strip():
         prompt = [("system", system), ("human", prompt)]
+    return prompt
+
+
+async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, int | None, int | None]:
+    """Produce output to grade. Returns (output, tokens_in, tokens_out)."""
+    model_name = target.get("model")
+    prompt = _filled_prompt(target, item)
 
     if model_factory is not None:
         model = model_factory(model_name)
@@ -95,6 +106,29 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
     return output, usage.get("input_tokens"), usage.get("output_tokens")
 
 
+async def _generate_cached(
+    target: dict, item: dict, model_factory: Any, cache: EvalCache | None
+) -> tuple[Any, int | None, int | None, int | None]:
+    """`_generate`, or its cached reply. The last value is how long a cached call took, in ms."""
+    if cache is None:
+        return *await _generate(target, item, model_factory), None
+    key = generation_key(target, _filled_prompt(target, item), item["input"])
+    hit = await cache.get(key)
+    if hit is not None:
+        return hit["output"], hit["tokens_in"], hit["tokens_out"], hit["latency_ms"]
+
+    started = time.perf_counter()
+    output, tokens_in, tokens_out = await _generate(target, item, model_factory)
+    payload = {
+        "output": output,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "latency_ms": _elapsed_ms(started),
+    }
+    await cache.put("generate", key, payload, tokens_in, tokens_out)
+    return output, tokens_in, tokens_out, None
+
+
 async def _batch_spans(run: dict, items: list[dict]) -> dict[uuid.UUID, list[dict] | None]:
     """Spans by item id. Empty in generate mode: that output came from no trace."""
     if (run["target_config"] or {}).get("mode", "generate") == "generate":
@@ -110,11 +144,16 @@ async def _grade(
     model_factory: Any,
     cost_usd: float | None = None,
     spans: list[dict] | None = None,
-) -> tuple[dict[str, Any], dict[str, str], float]:
-    """Run `graders` over one output. Returns (scores, reasoning, judge cost)."""
+    cache: EvalCache | None = None,
+) -> tuple[dict[str, Any], dict[str, str], float, int]:
+    """Run `graders` over one output.
+
+    Returns (scores, reasoning, judge cost, ms that cached verdicts took when they were made).
+    """
     scores: dict[str, Any] = {}
     reasoning: dict[str, str] = {}
     judge_cost = 0.0
+    cached_ms = 0
 
     meta = item.get("metadata") or {}
     # Flag rescore matches where recorded_output == expected_output (ADR-0018).
@@ -130,10 +169,23 @@ async def _grade(
     )
     for spec in graders:
         name = spec.get("name", "")
-        with collect_judge_usage() as calls:
-            result, grader_error = await run_grader(
-                name, output, context, spec.get("config") or {}
-            )
+        config = spec.get("config") or {}
+        key = judge_key(name, output, context, config) if cache is not None else None
+        hit = await cache.get(key) if key is not None else None
+        # Calls made now. A cache hit makes none and is priced from its stored tokens.
+        calls = []
+        grader_error = None
+        if hit is not None:
+            result = result_from(hit)
+            cached_ms += hit["latency_ms"]
+        else:
+            started = time.perf_counter()
+            with collect_judge_usage() as calls:
+                result, grader_error = await run_grader(name, output, context, config)
+            # Errors are not cached, so a retry asks the judge again.
+            if grader_error is None and key is not None:
+                payload = result_payload(result, _elapsed_ms(started))
+                await cache.put("judge", key, payload, result.tokens_in, result.tokens_out)
         # Priced before the error check: a failed grader's calls were still billed.
         spent = price_judge(calls, result)
         if grader_error is not None:
@@ -150,7 +202,9 @@ async def _grade(
         if spent is not None:
             judge_cost += spent
             scores[name]["cost_usd"] = round(spent, 8)
-    return scores, reasoning, judge_cost
+            if hit is not None:
+                cache.saved_usd += spent
+    return scores, reasoning, judge_cost, cached_ms
 
 
 async def _regrade(
@@ -160,6 +214,7 @@ async def _regrade(
     missing: list[dict],
     model_factory: Any,
     spans: list[dict] | None = None,
+    cache: EvalCache | None = None,
 ) -> dict:
     """Run only the graders `row` has no result for, on the output it already has."""
     generating = (run["target_config"] or {}).get("mode", "generate") == "generate"
@@ -171,8 +226,8 @@ async def _regrade(
     else:
         output = (item.get("metadata") or {}).get("recorded_output", item["expected_output"])
 
-    scores, reasoning, judge_cost = await _grade(
-        item, output, missing, generating, model_factory, spans=spans
+    scores, reasoning, judge_cost, _ = await _grade(
+        item, output, missing, generating, model_factory, spans=spans, cache=cache
     )
     cost = float(row["cost_usd"]) if row["cost_usd"] is not None else None
     if judge_cost > 0:
@@ -185,9 +240,17 @@ async def _regrade(
 
 
 async def _run_item(
-    run: dict, item: dict, model_factory: Any, spans: list[dict] | None = None
+    run: dict,
+    item: dict,
+    model_factory: Any,
+    spans: list[dict] | None = None,
+    cache: EvalCache | None = None,
 ) -> dict:
-    """Score one item. Never raises — failures become the row's `error`."""
+    """Score one item. Never raises — failures become the row's `error`.
+
+    A cached call counts with the cost and the time it took when it was made. Otherwise a
+    run would look cheaper and faster than another one only because it came second.
+    """
     started = time.perf_counter()
     target = run["target_config"] or {}
     graders = (run["grader_config"] or {}).get("graders", [])
@@ -195,13 +258,16 @@ async def _run_item(
     item_meta = item.get("metadata") or {}
     # Prefer recorded_output over expected_output on rescore (ADR-0018).
     output: Any = item_meta.get("recorded_output", item["expected_output"])
-    tokens_in = tokens_out = None
+    tokens_in = tokens_out = generation_ms = None
+    judges_ms = 0
     error: str | None = None
     generating = target.get("mode", "generate") == "generate"
 
     if generating:
         try:
-            output, tokens_in, tokens_out = await _generate(target, item, model_factory)
+            output, tokens_in, tokens_out, generation_ms = await _generate_cached(
+                target, item, model_factory, cache
+            )
         except Exception as exc:
             log.warning("target generation failed for item %s: %s", item["id"], exc)
             error = f"{type(exc).__name__}: {exc}"[:1000]
@@ -214,10 +280,19 @@ async def _run_item(
     target_cost = None
     if price and tokens_in is not None and tokens_out is not None:
         target_cost = (tokens_in / 1_000_000) * price[0] + (tokens_out / 1_000_000) * price[1]
+        if generation_ms is not None:
+            cache.saved_usd += target_cost
 
     if error is None:
-        scores, reasoning, judge_cost = await _grade(
-            item, output, graders, generating, model_factory, cost_usd=target_cost, spans=spans
+        scores, reasoning, judge_cost, judges_ms = await _grade(
+            item,
+            output,
+            graders,
+            generating,
+            model_factory,
+            cost_usd=target_cost,
+            spans=spans,
+            cache=cache,
         )
 
     cost = target_cost
@@ -231,7 +306,7 @@ async def _run_item(
         "output": {"value": output} if not isinstance(output, (dict, list)) else output,
         "scores": scores or None,
         "judge_reasoning": reasoning or None,
-        "latency_ms": int((time.perf_counter() - started) * 1000),
+        "latency_ms": _elapsed_ms(started) + (generation_ms or 0) + judges_ms,
         "cost_usd": cost,
         "error": error,
         "created_at": _now(),
@@ -395,6 +470,11 @@ class EvalRunner:
         done = await self._existing_results(run_id)
         pending = [i for i in items if i["id"] not in done]
 
+        # Only the API sets this. A schedule has to call the models each time, or it would
+        # report the same scores for ever.
+        use_cache = (run["target_config"] or {}).get("use_cache", False)
+        cache = EvalCache(run["project_id"]) if use_cache else None
+
         settings = get_settings()
         semaphore = asyncio.Semaphore(settings.eval_item_concurrency)
         heartbeat = asyncio.create_task(self._heartbeat(run_id))
@@ -411,18 +491,18 @@ class EvalRunner:
 
                 async def guarded(item: dict, item_spans: list[dict] | None) -> dict:
                     async with semaphore:
-                        return await _run_item(run, item, self.model_factory, item_spans)
+                        return await _run_item(run, item, self.model_factory, item_spans, cache)
 
                 rows = await asyncio.gather(*(guarded(i, spans.get(i["id"])) for i in chunk))
                 await self._persist(run_id, rows)
                 EVAL_ITEMS.inc(len(rows))
 
             # Returns early, without spending anything, once the run is cancelled.
-            await self._regrade_missing(run, items)
+            await self._regrade_missing(run, items, cache)
         finally:
             heartbeat.cancel()
 
-        await self._finalize(run_id, run)
+        await self._finalize(run_id, run, cache)
 
     async def _claim(self, run_id: uuid.UUID, *, skip_live: bool = False) -> dict | None:
         """Mark the run running and freeze its item snapshot, or return None.
@@ -535,7 +615,9 @@ class EvalRunner:
                 .values(progress=count or 0, updated_at=_now())
             )
 
-    async def _regrade_missing(self, run: dict, items: list[dict]) -> None:
+    async def _regrade_missing(
+        self, run: dict, items: list[dict], cache: EvalCache | None = None
+    ) -> None:
         """Fill grader results that a retry cleared. Stops if the run is cancelled."""
         graders = (run["grader_config"] or {}).get("graders", [])
         async with transaction() as conn:
@@ -565,7 +647,7 @@ class EvalRunner:
             if n % batch_size == 0:
                 spans = await _batch_spans(run, [i for _, i, _ in todo[n : n + batch_size]])
             values = await _regrade(
-                run, item, row, missing, self.model_factory, spans.get(item["id"])
+                run, item, row, missing, self.model_factory, spans.get(item["id"]), cache
             )
             async with transaction() as conn:
                 await conn.execute(
@@ -589,7 +671,9 @@ class EvalRunner:
         except asyncio.CancelledError:
             pass
 
-    async def _finalize(self, run_id: uuid.UUID, run: dict) -> None:
+    async def _finalize(
+        self, run_id: uuid.UUID, run: dict, cache: EvalCache | None = None
+    ) -> None:
         async with transaction() as conn:
             status = await conn.scalar(
                 select(eval_runs.c.status)
@@ -606,6 +690,8 @@ class EvalRunner:
                 ).mappings()
             ]
             summary = summarize(rows, (run["grader_config"] or {}).get("graders", []))
+            if cache is not None:
+                summary |= cache.summary()
             if status == "cancelled":
                 # Summarize what was paid for; status and completed_at stay as the API set them.
                 await conn.execute(

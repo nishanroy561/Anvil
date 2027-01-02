@@ -68,7 +68,7 @@ def test_failed_grading_counts_toward_eval_cost():
     item = {"input": "q", "expected_output": "a", "metadata": {}}
     graders = [{"name": "tone", "config": {"model": "claude-sonnet-5"}}]
 
-    scores, _, cost = asyncio.run(
+    scores, _, cost, _ = asyncio.run(
         _grade(item, "a", graders, False, lambda _name: Unparseable())
     )
 

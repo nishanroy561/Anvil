@@ -21,9 +21,12 @@ TRACES_STREAM = "ingest:traces"
 FEEDBACK_STREAM = "ingest:feedback"
 DLQ_STREAM = "ingest:dlq"
 EVAL_JOBS_STREAM = "eval:jobs"
+DIAGNOSE_JOBS_STREAM = "diagnose:jobs"
+DIAGNOSE_REPLY_PREFIX = "diagnose:reply:"
 
 PERSISTERS_GROUP = "persisters"
 EVAL_RUNNERS_GROUP = "eval-runners"
+DIAGNOSERS_GROUP = "diagnosers"
 FEEDBACK_GROUP = "feedback-persisters"
 
 # Sorted set (not a stream) so deferred feedback can be queried by next-attempt time.

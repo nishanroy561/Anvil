@@ -13,6 +13,10 @@ DLQ_STREAM = "ingest:dlq"
 # so a backed-up eval queue can never delay trace ingestion.
 EVAL_JOBS_STREAM = "eval:jobs"
 
+# Requests from POST /v1/traces/{id}/diagnose. Each answer goes to its own list.
+DIAGNOSE_JOBS_STREAM = "diagnose:jobs"
+DIAGNOSE_REPLY_PREFIX = "diagnose:reply:"
+
 PERSISTERS_GROUP = "persisters"
 EVAL_RUNNERS_GROUP = "eval-runners"
 # Feedback gets its own group (Phase 9): its consumer defers rows whose trace
