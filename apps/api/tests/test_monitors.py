@@ -299,9 +299,7 @@ async def test_patch_clears_anchor_cadence_minutes_but_keeps_dataset(tenant):
 async def test_patch_rejects_explicit_null_drift_mode(tenant):
     monitor = await make_monitor(tenant, drift_mode="e_process")
 
-    res = await tenant.client.patch(
-        f"/v1/monitors/{monitor['id']}", json={"drift_mode": None}
-    )
+    res = await tenant.client.patch(f"/v1/monitors/{monitor['id']}", json={"drift_mode": None})
     assert res.status_code == 422, res.text
     body = res.json()
     assert body["error"]["code"] == "invalid_request"
@@ -355,12 +353,10 @@ async def test_monitor_rejects_anchor_dataset_from_another_project(tenant_factor
         )
         assert res.status_code == 404, res.text
         assert res.json()["error"]["code"] == "not_found"
-    assert (
-        await mine.client.get(f"/v1/monitors/{monitor['id']}")
-    ).json()["anchor_dataset_id"] is None
-    assert len(
-        (await mine.client.get(f"/v1/projects/{mine.project_id}/monitors")).json()
-    ) == 1
+    assert (await mine.client.get(f"/v1/monitors/{monitor['id']}")).json()[
+        "anchor_dataset_id"
+    ] is None
+    assert len((await mine.client.get(f"/v1/projects/{mine.project_id}/monitors")).json()) == 1
 
 
 async def test_deleting_anchor_dataset_clears_monitor_reference(tenant):
@@ -387,14 +383,12 @@ async def test_an_invalid_drift_mode_is_refused(tenant):
     assert res.json()["error"]["code"] == "invalid_request"
 
     monitor = await make_monitor(tenant)
-    res = await tenant.client.patch(
-        f"/v1/monitors/{monitor['id']}", json={"drift_mode": "vibes"}
-    )
+    res = await tenant.client.patch(f"/v1/monitors/{monitor['id']}", json={"drift_mode": "vibes"})
     assert res.status_code == 422
     assert res.json()["error"]["code"] == "invalid_request"
-    assert (
-        await tenant.client.get(f"/v1/monitors/{monitor['id']}")
-    ).json()["drift_mode"] == "threshold"
+    assert (await tenant.client.get(f"/v1/monitors/{monitor['id']}")).json()[
+        "drift_mode"
+    ] == "threshold"
 
 
 # ---- drift series -----------------------------------------------------------
@@ -403,8 +397,12 @@ async def test_an_invalid_drift_mode_is_refused(tenant):
 async def test_the_score_series_buckets_by_day(tenant):
     monitor = await make_monitor(tenant)
     for days_ago, score in ((2, 1.0), (2, 0.0), (0, 1.0)):
-        await insert_score(monitor["id"], await insert_trace(tenant.project_id),
-                           {"valid_json": {"score": score}}, days_ago=days_ago)
+        await insert_score(
+            monitor["id"],
+            await insert_trace(tenant.project_id),
+            {"valid_json": {"score": score}},
+            days_ago=days_ago,
+        )
 
     body = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/scores")).json()
 
@@ -418,10 +416,10 @@ async def test_the_score_series_buckets_by_day(tenant):
 async def test_a_grader_error_is_excluded_from_the_series(tenant):
     """A broken judge must not read as a quality collapse on the chart."""
     monitor = await make_monitor(tenant)
-    await insert_score(monitor["id"], await insert_trace(tenant.project_id),
-                       {"j": {"score": 1.0}})
-    await insert_score(monitor["id"], await insert_trace(tenant.project_id),
-                       {"j": {"error": "provider 429"}})
+    await insert_score(monitor["id"], await insert_trace(tenant.project_id), {"j": {"score": 1.0}})
+    await insert_score(
+        monitor["id"], await insert_trace(tenant.project_id), {"j": {"error": "provider 429"}}
+    )
 
     body = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/scores")).json()
     assert body["buckets"][-1]["mean_score"] == 1.0
@@ -586,9 +584,7 @@ async def test_bucket_grain_and_inclusive_utc_window_filter_scores(tenant):
 
 async def test_an_invalid_bucket_grain_is_rejected_with_the_error_envelope(tenant):
     monitor = await make_monitor(tenant)
-    res = await tenant.client.get(
-        f"/v1/monitors/{monitor['id']}/scores", params={"bucket": "week"}
-    )
+    res = await tenant.client.get(f"/v1/monitors/{monitor['id']}/scores", params={"bucket": "week"})
     assert res.status_code == 422
     body = res.json()
     assert body["error"]["code"] == "invalid_request"
@@ -605,9 +601,7 @@ async def test_an_inverted_or_empty_time_window_is_rejected(tenant):
             "until": (now - timedelta(hours=1)).isoformat(),
         },
     ):
-        res = await tenant.client.get(
-            f"/v1/monitors/{monitor['id']}/scores", params=params
-        )
+        res = await tenant.client.get(f"/v1/monitors/{monitor['id']}/scores", params=params)
         assert res.status_code == 400
         assert res.json()["error"]["code"] == "invalid_time_range"
 
@@ -615,8 +609,12 @@ async def test_an_inverted_or_empty_time_window_is_rejected(tenant):
 async def test_recent_samples_are_listed_newest_first(tenant):
     monitor = await make_monitor(tenant)
     for days_ago in (3, 1, 0):
-        await insert_score(monitor["id"], await insert_trace(tenant.project_id),
-                           {"valid_json": {"score": 1.0}}, days_ago=days_ago)
+        await insert_score(
+            monitor["id"],
+            await insert_trace(tenant.project_id),
+            {"valid_json": {"score": 1.0}},
+            days_ago=days_ago,
+        )
 
     samples = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/samples")).json()
     assert len(samples) == 3
@@ -749,7 +747,9 @@ async def test_cross_tenant_access_is_404_never_403(tenant_factory):
     rule = await make_rule(mine)
 
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}")).status_code == 404
-    assert (await theirs.client.patch(f"/v1/monitors/{monitor['id']}", json={"enabled": False})).status_code == 404
+    assert (
+        await theirs.client.patch(f"/v1/monitors/{monitor['id']}", json={"enabled": False})
+    ).status_code == 404
     assert (await theirs.client.delete(f"/v1/monitors/{monitor['id']}")).status_code == 404
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}/scores")).status_code == 404
     assert (
@@ -763,10 +763,14 @@ async def test_cross_tenant_access_is_404_never_403(tenant_factory):
         )
     ).status_code == 404
     assert (await theirs.client.get(f"/v1/monitors/{monitor['id']}/samples")).status_code == 404
-    assert (await theirs.client.patch(f"/v1/alert-rules/{rule['id']}", json={"enabled": False})).status_code == 404
+    assert (
+        await theirs.client.patch(f"/v1/alert-rules/{rule['id']}", json={"enabled": False})
+    ).status_code == 404
     assert (await theirs.client.delete(f"/v1/alert-rules/{rule['id']}")).status_code == 404
     assert (await theirs.client.get(f"/v1/projects/{mine.project_id}/monitors")).status_code == 404
-    assert (await theirs.client.get(f"/v1/projects/{mine.project_id}/alert-events")).status_code == 404
+    assert (
+        await theirs.client.get(f"/v1/projects/{mine.project_id}/alert-events")
+    ).status_code == 404
     assert (
         await theirs.client.patch(
             f"/v1/projects/{mine.project_id}/alert-webhook",
@@ -821,3 +825,54 @@ async def test_delivery_history_is_tenant_isolated(tenant_factory):
         )
         assert response.status_code == 404
         assert "error" in response.json()
+
+
+# ---- anchor cadence validation ---------------------------------------------
+
+
+async def test_anchor_cadence_minutes_is_validated_on_create(tenant):
+    for bad in (0, -1, 10081):
+        res = await tenant.client.post(
+            f"/v1/projects/{tenant.project_id}/monitors",
+            json=monitor_body(anchor_cadence_minutes=bad),
+        )
+        assert res.status_code == 422, res.text
+        body = res.json()
+        assert body["error"]["code"] == "invalid_request"
+        assert any(
+            field["path"] == "body.anchor_cadence_minutes" for field in body["error"]["fields"]
+        )
+
+    for valid in (1, 10080, None):
+        res = await tenant.client.post(
+            f"/v1/projects/{tenant.project_id}/monitors",
+            json=monitor_body(anchor_cadence_minutes=valid),
+        )
+        assert res.status_code == 201, res.text
+        assert res.json()["anchor_cadence_minutes"] == valid
+
+
+async def test_anchor_cadence_minutes_is_validated_on_update(tenant):
+    monitor = await make_monitor(tenant, anchor_cadence_minutes=30)
+
+    for bad in (0, -1, 10081):
+        res = await tenant.client.patch(
+            f"/v1/monitors/{monitor['id']}",
+            json={"anchor_cadence_minutes": bad},
+        )
+        assert res.status_code == 422, res.text
+        body = res.json()
+        assert body["error"]["code"] == "invalid_request"
+        assert any(
+            field["path"] == "body.anchor_cadence_minutes" for field in body["error"]["fields"]
+        )
+        fetched = (await tenant.client.get(f"/v1/monitors/{monitor['id']}")).json()
+        assert fetched["anchor_cadence_minutes"] == 30
+
+    for valid in (1, 10080, None):
+        res = await tenant.client.patch(
+            f"/v1/monitors/{monitor['id']}",
+            json={"anchor_cadence_minutes": valid},
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["anchor_cadence_minutes"] == valid

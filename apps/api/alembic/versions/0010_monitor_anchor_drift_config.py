@@ -1,22 +1,20 @@
 """Add anchor dataset and drift mode config to monitors (issue #235).
 
-Revision ID: 0009
-Revises: 0008
+Revision ID: 0010
+Revises: 0009
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0009"
-down_revision = "0008"
+revision = "0010"
+down_revision = "0009"
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "monitor_configs", sa.Column("anchor_dataset_id", sa.Uuid, nullable=True)
-    )
+    op.add_column("monitor_configs", sa.Column("anchor_dataset_id", sa.Uuid, nullable=True))
     op.create_foreign_key(
         "fk_monitor_configs_anchor_dataset_id_datasets",
         "monitor_configs",
@@ -25,9 +23,7 @@ def upgrade() -> None:
         ["id"],
         ondelete="SET NULL",
     )
-    op.add_column(
-        "monitor_configs", sa.Column("anchor_cadence_minutes", sa.Integer, nullable=True)
-    )
+    op.add_column("monitor_configs", sa.Column("anchor_cadence_minutes", sa.Integer, nullable=True))
     op.add_column(
         "monitor_configs",
         sa.Column("drift_mode", sa.String(16), nullable=False, server_default="threshold"),

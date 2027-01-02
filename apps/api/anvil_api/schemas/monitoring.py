@@ -26,7 +26,7 @@ class MonitorCreate(BaseModel):
     graders: list[GraderSpec] = Field(default_factory=list)
     enabled: bool = True
     anchor_dataset_id: uuid.UUID | None = None
-    anchor_cadence_minutes: int | None = None
+    anchor_cadence_minutes: int | None = Field(default=None, ge=1, le=10080)
     drift_mode: DriftMode = "threshold"
 
 
@@ -37,7 +37,7 @@ class MonitorUpdate(BaseModel):
     graders: list[GraderSpec] | None = None
     enabled: bool | None = None
     anchor_dataset_id: uuid.UUID | None = None
-    anchor_cadence_minutes: int | None = None
+    anchor_cadence_minutes: int | None = Field(default=None, ge=1, le=10080)
     drift_mode: DriftMode | None = None
 
     @field_validator("drift_mode", mode="before")
