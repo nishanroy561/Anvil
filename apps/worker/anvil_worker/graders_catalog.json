@@ -407,6 +407,18 @@
         },
         "additionalProperties": false
       }
+    },
+    {
+      "name": "trail_issue_localizer",
+      "kind": "judge",
+      "description": "LLM judge: where did the agent run first go wrong? Reports the root-cause span and error class. Scores 1 when no issue is found. Needs trace spans.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "model": { "type": "string", "title": "Judge model" }
+        },
+        "additionalProperties": false
+      }
     }
   ]
 }
