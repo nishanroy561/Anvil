@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 from anvil_worker import dogfood
-from anvil_worker.graders import GradeContext, judges
+from anvil_worker.graders import GradeContext, get_grader, judges
 from anvil_worker.graders.judges import PairwiseVerdict, judge_pairwise
 
 
@@ -238,3 +238,7 @@ def test_mast_rejects_a_contradictory_verdict(reply):
 def test_mast_needs_spans(spans):
     with pytest.raises(ValueError, match="spans"):
         grade_trace(judges.MastFailureClassifier(), mast_reply(), spans)
+
+
+def test_mast_failure_classifier_is_registered_as_a_judge():
+    assert get_grader("mast_failure_classifier").kind == "judge"

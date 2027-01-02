@@ -556,4 +556,10 @@ class MastFailureClassifier:
         )
 
 
-BUILTINS = (AccuracyJudge(), HallucinationJudge(), ToneJudge(), CustomJudge())
+BUILTINS = (
+    AccuracyJudge(),
+    HallucinationJudge(),
+    ToneJudge(),
+    CustomJudge(),
+    MastFailureClassifier(),
+)
