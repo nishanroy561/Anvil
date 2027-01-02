@@ -1,0 +1,44 @@
+"""Judge usage is recorded per call and priced even when grading fails."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from anvil_worker.judge_usage import collect_judge_usage, judge_cost, record_judge_call
+
+
+def reply(tokens_in=1000, tokens_out=100):
+    usage = {"input_tokens": tokens_in, "output_tokens": tokens_out}
+    return {"raw": SimpleNamespace(usage_metadata=usage), "parsed": None}
+
+
+def test_calls_from_concurrent_tasks_are_collected():
+    async def call():
+        record_judge_call("claude-sonnet-5", reply())
+
+    async def run():
+        with collect_judge_usage() as calls:
+            await asyncio.gather(call(), call())
+        return calls
+
+    assert len(asyncio.run(run())) == 2
+
+
+def test_calls_survive_a_timeout():
+    async def call_then_hang():
+        record_judge_call("claude-sonnet-5", reply())
+        await asyncio.sleep(10)
+
+    async def run():
+        with collect_judge_usage() as calls, pytest.raises(TimeoutError):
+            await asyncio.wait_for(call_then_hang(), timeout=0.01)
+        return calls
+
+    assert len(asyncio.run(run())) == 1
+
+
+def test_unknown_cost_is_none_not_zero():
+    with collect_judge_usage() as calls:
+        assert judge_cost(calls) is None
+        record_judge_call("no-such-model", reply())
+    assert judge_cost(calls) is None
