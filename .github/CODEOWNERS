@@ -1,6 +1,6 @@
 # Protected boundaries and release-critical paths require maintainer review.
 /.github/workflows/ @nishanroy561
-/.coderabbit.yaml @nishanroy561
+/cubic.yaml @nishanroy561
 /apps/api/alembic/versions/0001_initial_schema.py @nishanroy561
 /apps/api/anvil_api/auth.py @nishanroy561
 /apps/api/anvil_api/deps.py @nishanroy561
