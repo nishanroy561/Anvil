@@ -170,7 +170,7 @@ def test_judge_consistency_config_validation():
         for invalid in (
             {**base, "rubric_variants": "not-a-list"},
             {**base, "rubric_variants": [""]},
-            {**base, "rubric_variants": ["v1", "v2", "v3", "v4"]},
+            {**base, "rubric_variants": ["v1", "v2", "v3"]},
             {**base, "check_consistency": "yes"},
             {**base, "consistency_threshold": -0.1},
             {**base, "consistency_threshold": 1.1},

@@ -328,9 +328,9 @@
           "rubric_variants": {
             "type": "array",
             "items": { "type": "string", "minLength": 1 },
-            "maxItems": 3,
+            "maxItems": 2,
             "title": "Rubric variants",
-            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 3 total evaluations)."
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
           },
           "check_consistency": {
             "type": "boolean",
@@ -376,9 +376,9 @@
           "rubric_variants": {
             "type": "array",
             "items": { "type": "string", "minLength": 1 },
-            "maxItems": 3,
+            "maxItems": 2,
             "title": "Rubric variants",
-            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 3 total evaluations)."
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
           },
           "check_consistency": {
             "type": "boolean",
@@ -429,9 +429,9 @@
           "rubric_variants": {
             "type": "array",
             "items": { "type": "string", "minLength": 1 },
-            "maxItems": 3,
+            "maxItems": 2,
             "title": "Rubric variants",
-            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 3 total evaluations)."
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
           },
           "check_consistency": {
             "type": "boolean",
@@ -482,9 +482,9 @@
           "rubric_variants": {
             "type": "array",
             "items": { "type": "string", "minLength": 1 },
-            "maxItems": 3,
+            "maxItems": 2,
             "title": "Rubric variants",
-            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 3 total evaluations)."
+            "description": "Alternative rubric phrasings used to test judge prompt sensitivity (up to 2 alternatives plus the base rubric, 3 total evaluations)."
           },
           "check_consistency": {
             "type": "boolean",
