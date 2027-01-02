@@ -39,7 +39,7 @@ from ..schemas.evaluation import (
     RunComparison,
     TargetConfig,
 )
-from ..services.analysis import ClusterBy, compare_runs, estimate_required_n
+from ..services.analysis import ClusterBy, add_grader_cis, compare_runs, estimate_required_n
 from ..services.graders_catalog import (
     announced_judges_available,
     announced_plugins,
@@ -503,7 +503,16 @@ async def get_eval_run(
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    return await run_out(await owned_run(run_id, caller, session), session)
+    out = await run_out(await owned_run(run_id, caller, session), session)
+    if out.status == "completed" and out.summary:
+        # Computed on read, so runs finished before this existed have it too.
+        rows = await session.scalars(
+            select(EvalResult.scores)
+            .where(EvalResult.run_id == out.id)
+            .order_by(EvalResult.created_at, EvalResult.id)
+        )
+        out.summary = add_grader_cis(out.summary, list(rows))
+    return out
 
 
 @router.get("/eval-runs/{run_id}/results", response_model=EvalResultPage)

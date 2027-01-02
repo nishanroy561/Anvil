@@ -206,6 +206,39 @@ def _resolution(
     }
 
 
+def _single_run_ci(values: list[float]) -> list[float] | None:
+    """95% CI of one grader's mean over one run, or `None` below two scores.
+
+    Each item is its own cluster, which is an ordinary bootstrap of the mean
+    that holds only a chunk of the resamples in memory at a time.
+    """
+    if len(values) < 2:
+        return None
+    scores = np.asarray(values, dtype=float)
+    return list(_bootstrap_cluster_ci(scores, np.ones(scores.size)))
+
+
+def add_grader_cis(summary: dict, score_rows: list[dict | None]) -> dict:
+    """A copy of a run summary with a `ci` beside each grader's mean.
+
+    Errored and unscored entries are left out, as they are from the mean.
+    """
+    graders = {
+        name: {
+            **stats,
+            "ci": _single_run_ci(
+                [
+                    float(row[name]["score"])
+                    for row in score_rows
+                    if row and _usable(row.get(name))
+                ]
+            ),
+        }
+        for name, stats in (summary.get("graders") or {}).items()
+    }
+    return {**summary, "graders": graders}
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
