@@ -8,6 +8,7 @@ import type { TraceDetail } from "@/lib/types";
 import { FeedbackBadge, FeedbackPanel } from "@/components/Feedback";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Waterfall } from "@/components/Waterfall";
+import { OtelTraceLink } from "@/components/OtelTraceLink";
 import { SpanDetail } from "@/components/SpanDetail";
 import { JsonView } from "@/components/JsonView";
 import { CopyButton, ErrorNote, Spinner } from "@/components/ui";
@@ -110,6 +111,7 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
             >
               {showTraceIO ? "Hide" : "Show"} trace I/O
             </button>
+            <OtelTraceLink metadata={trace.metadata} />
             <AddToDataset projectId={trace.project_id} traceIds={[trace.id]} />
           </div>
         </div>

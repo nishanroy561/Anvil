@@ -152,3 +152,19 @@ See [Incident runbooks](../OPERATIONS.md#incident-runbooks) in `OPERATIONS.md` f
      - **Consumer lag / DLQ depth** (`anvil_consumer_lag`, `anvil_dlq_depth`)
 4. **Verify Tempo traces (optional):**
    Send a request to `http://localhost:8000/healthz` or ingest a trace, then query Tempo in Grafana **Explore** (select the **Tempo** datasource) to confirm spans from `anvil-api` and `anvil-worker` arrive via [`otel-collector.yml`](../infra/observability/otel-collector.yml) and [`tempo.yml`](../infra/observability/tempo.yml).
+
+
+### Open the infrastructure trace from Anvil
+
+Configure `NEXT_PUBLIC_OTEL_TRACE_URL_TEMPLATE` with an HTTP(S) URL
+containing the `{trace_id}` placeholder.
+
+Example: `http://localhost:3200/api/traces/{trace_id}`.
+
+For local development, set the variable in `apps/web/.env.local`
+and restart the development server.
+
+For Docker Compose, set it in the root `.env` and rebuild the web service.
+
+The variable is public and must not contain credentials. The link is
+hidden if the template or OpenTelemetry trace ID is unavailable.
