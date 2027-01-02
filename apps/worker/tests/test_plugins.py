@@ -272,6 +272,42 @@ async def test_a_plugins_own_result_type_is_accepted():
     assert result.detail == {"via": "its own dataclass"}
 
 
+@dataclass
+class ResultWithOverride(OwnResult):
+    compares_expected: object = None
+
+
+@pytest.mark.parametrize(
+    ("result", "flagged"),
+    [
+        (OwnResult(score=1.0), True),
+        (ResultWithOverride(score=1.0), True),
+        (ResultWithOverride(score=1.0, compares_expected=True), True),
+        (ResultWithOverride(score=1.0, compares_expected=False), False),
+        # Not a bool, so it is ignored and the grader's own setting applies.
+        (ResultWithOverride(score=1.0, compares_expected="no"), True),
+    ],
+    ids=["no-field", "none", "true", "false", "not-a-bool"],
+)
+async def test_a_result_may_override_compares_expected_for_one_item(result, flagged):
+    """Plugins written before the field existed keep their grader's setting."""
+    from anvil_worker.eval_runner import _grade
+
+    class ComparesExpected:
+        name = "compares"
+        kind = "deterministic"
+        compares_expected = True
+
+        async def grade(self, output, context, config):
+            return result
+
+    register_grader(ComparesExpected())
+    item = {"input": "q", "expected_output": "same", "metadata": None}
+    scores, _, _ = await _grade(item, "same", [{"name": "compares"}], False, None)
+    assert scores["compares"]["score"] == 1.0
+    assert ("tautological" in scores["compares"]) is flagged
+
+
 async def test_an_out_of_range_score_is_clamped_not_rejected():
     """A plugin returning 42 is sloppy, not fatal — aggregation just needs 0..1."""
     register_grader(OutOfRangeGrader())

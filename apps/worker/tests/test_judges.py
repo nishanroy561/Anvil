@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 from anvil_worker import dogfood
-from anvil_worker.graders import GradeContext, get_grader, judges
+from anvil_worker.eval_runner import summarize
+from anvil_worker.graders import GradeContext, get_grader, judges, run_grader
 from anvil_worker.graders.judges import PairwiseVerdict, judge_pairwise
 
 
@@ -154,6 +155,99 @@ def test_both_calls_are_traced_with_the_winner_in_the_callers_terms(monkeypatch)
     assert [t.name for t in traces] == ["judge:pairwise"] * 2
     assert [t.output["score"] for t in traces] == [0.0, 0.0]
     assert traces[0].input != traces[1].input
+
+
+def grade_pairwise(choose, *, output="new", rubric="Be correct.", settings=None, **context):
+    """Runs the built-in through `run_grader`. Returns (result, error, model)."""
+    model = FakeJudge(choose)
+    context = GradeContext(input="question", model_factory=lambda _name: model, **context)
+    config = {"rubric": rubric, "model": "claude-sonnet-5", **(settings or {})}
+    result, error = asyncio.run(run_grader("pairwise_judge", output, context, config))
+    return result, error, model
+
+
+@pytest.mark.parametrize(
+    ("choose", "score", "inconsistent"),
+    [
+        (prefer("new"), 1.0, False),
+        (prefer("old"), 0.0, False),
+        (lambda _first, _second: "tie", 0.5, False),
+        (lambda _first, _second: "A", 0.5, True),
+    ],
+    ids=["candidate-wins", "baseline-wins", "tie", "inconsistent"],
+)
+def test_pairwise_judge_scores_the_output_against_the_baseline(choose, score, inconsistent):
+    result, error, model = grade_pairwise(choose, expected_output="old")
+    assert error is None
+    assert result.score == score
+    assert result.detail["position_inconsistent"] is inconsistent
+    assert [v["order"] for v in result.detail["verdicts"]] == ["AB", "BA"]
+    assert all(v["winner"] and v["reasoning"] for v in result.detail["verdicts"])
+    assert (result.tokens_in, result.tokens_out) == (22, 14)
+    assert all("Rubric:\nBe correct." in p and "Input:\nquestion" in p for p in model.prompts)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_output", "baseline", "source"),
+    [
+        ({"baseline_output": "old"}, None, "old", "baseline_output"),
+        ({"baseline_output": "old"}, "reference", "old", "baseline_output"),
+        ({"baseline_output": ""}, "reference", "", "baseline_output"),
+        ({"baseline_output": None}, "reference", "reference", "expected_output"),
+        ({}, "reference", "reference", "expected_output"),
+        (None, "reference", "reference", "expected_output"),
+    ],
+    ids=["only-baseline", "both-set", "empty-string", "null", "no-key", "no-metadata"],
+)
+def test_pairwise_judge_picks_and_reports_the_baseline(metadata, expected_output, baseline, source):
+    result, error, model = grade_pairwise(
+        prefer("new"), metadata=metadata, expected_output=expected_output
+    )
+    assert error is None
+    assert result.detail["baseline"] == source
+    assert result.compares_expected is (source == "expected_output")
+    assert f"Answer A:\nnew\n\nAnswer B:\n{baseline}\n\n" in model.prompts[0]
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"baseline_output": None}])
+def test_pairwise_judge_without_a_baseline_is_an_error_and_calls_no_model(metadata):
+    result, error, model = grade_pairwise(prefer("new"), metadata=metadata)
+    assert result is None
+    assert "baseline_output" in error and "expected_output" in error
+    assert model.prompts == []
+
+
+@pytest.mark.parametrize("rubric", ["", "   ", None])
+def test_pairwise_judge_without_a_rubric_is_an_error_and_calls_no_model(rubric):
+    result, error, model = grade_pairwise(prefer("new"), rubric=rubric, expected_output="old")
+    assert result is None
+    assert "requires a rubric" in error
+    assert model.prompts == []
+
+
+@pytest.mark.parametrize(
+    ("winner", "settings", "score", "passed"),
+    [
+        ("tie", {}, 0.5, True),
+        ("tie", {"threshold": 1}, 0.5, False),
+        ("new", {"threshold": 1}, 1.0, True),
+        ("old", {}, 0.0, False),
+        ("old", {"threshold": 0}, 0.0, True),
+    ],
+    ids=["tie-default", "tie-at-1", "win-at-1", "loss-default", "loss-at-0"],
+)
+def test_pairwise_judge_passed_agrees_with_the_run_pass_rate(winner, settings, score, passed):
+    """The threshold decides what passes. It never changes the score."""
+    choose = (lambda _first, _second: "tie") if winner == "tie" else prefer(winner)
+    result, error, _ = grade_pairwise(choose, settings=settings, expected_output="old")
+    assert error is None
+    assert result.score == score
+    assert result.detail["threshold"] == settings.get("threshold", 0.5)
+    assert result.detail["passed"] is passed
+
+    row = {"scores": {"pairwise_judge": {"score": result.score, "detail": result.detail}}}
+    summary = summarize([row], [{"name": "pairwise_judge", "config": settings}])
+    assert summary["graders"]["pairwise_judge"]["pass_rate"] == float(passed)
 
 
 def span(step, **extra):

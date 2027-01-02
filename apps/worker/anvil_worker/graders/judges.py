@@ -743,6 +743,30 @@ class TrailIssueLocalizer:
         )
 
 
+class PairwiseJudge:
+    name = "pairwise_judge"
+    kind = "judge"
+    compares_expected = True
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        baseline, source = (context.metadata or {}).get("baseline_output"), "baseline_output"
+        if baseline is None:
+            baseline, source = context.expected_output, "expected_output"
+        if baseline is None:
+            raise ValueError("pairwise_judge needs metadata.baseline_output or an expected_output")
+        # Same default as `summarize`, so `passed` agrees with the run's pass rate.
+        threshold = float(config.get("threshold", 0.5))
+        result = await judge_pairwise(
+            context.input, output, baseline, config.get("rubric"), config, context
+        )
+        result.detail.update(
+            baseline=source, threshold=threshold, passed=result.score >= threshold
+        )
+        # Matching expected_output means nothing unless that is what it was compared with.
+        result.compares_expected = source == "expected_output"
+        return result
+
+
 BUILTINS = (
     AccuracyJudge(),
     HallucinationJudge(),
@@ -750,4 +774,5 @@ BUILTINS = (
     CustomJudge(),
     MastFailureClassifier(),
     TrailIssueLocalizer(),
+    PairwiseJudge(),
 )

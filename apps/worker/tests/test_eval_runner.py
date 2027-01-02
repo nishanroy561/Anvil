@@ -576,6 +576,62 @@ async def test_generate_mode_is_never_flagged_tautological(project_factory, redi
     assert "tautological" not in row["scores"]["exact_match"]
 
 
+class TieJudge:
+    """A pairwise judge that always answers tie and reports its usage."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def ainvoke(self, _prompt):
+        self.calls += 1
+        raw = type("Raw", (), {"usage_metadata": {"input_tokens": 1000, "output_tokens": 200}})()
+        return {"raw": raw, "parsed": {"winner": "tie", "reasoning": "same"}, "parsing_error": None}
+
+
+@pytest.mark.parametrize(
+    ("extra", "baseline", "flagged"),
+    [({}, "expected_output", True), ({"baseline_output": "old answer"}, "baseline_output", False)],
+)
+async def test_pairwise_judge_is_tautological_only_against_the_expected_output(
+    project_factory, redis_client, extra, baseline, flagged
+):
+    """The output equals `expected_output` both times. That only makes the score
+    meaningless when `expected_output` is what it was compared with."""
+    project_id = await project_factory()
+    dataset_id, _ = await _make_dataset(
+        project_id, n=1, expected_output="same", metadata={"recorded_output": "same", **extra}
+    )
+    config = {"rubric": "Be correct.", "model": "gemini-2.5-flash"}
+    run_id = await _make_run(
+        project_id, dataset_id, graders=[{"name": "pairwise_judge", "config": config}], target=RESCORE
+    )
+    judge = TieJudge()
+    runner = EvalRunner(redis_client, model_factory=lambda _m: judge)
+
+    await runner.execute(run_id)
+
+    (row,) = await _results(run_id)
+    entry = row["scores"]["pairwise_judge"]
+    assert entry["score"] == 0.5
+    assert entry["detail"]["baseline"] == baseline
+    assert ("tautological" in entry) is flagged
+    # Both calls are paid for: 2 x (1000 in at $0.30/M + 200 out at $2.50/M).
+    assert judge.calls == 2
+    assert entry["cost_usd"] == pytest.approx(0.0016)
+    assert float(row["cost_usd"]) == pytest.approx(0.0016)
+    summary = (await _run_row(run_id))["summary"]["graders"]["pairwise_judge"]
+    assert summary["tautological_items"] == int(flagged)
+    assert summary["pass_rate"] == 1.0, "a tie counts as a pass"
+
+    # A retried grader goes through `_regrade` and must follow the same rule.
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE eval_results SET scores = '{}'::jsonb"))
+    await _requeue(run_id)
+    await runner.execute(run_id)
+    (row,) = await _results(run_id)
+    assert ("tautological" in row["scores"]["pairwise_judge"]) is flagged
+
+
 def test_summary_counts_tautological_scores_without_excluding_them():
     """Unlike a grader error, a tautological score is real but uninformative:
     excluding it would silently shrink the run."""
