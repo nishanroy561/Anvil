@@ -6,10 +6,11 @@ import { Suspense, useEffect, useState } from "react";
 import { compareEvalRuns, getEvalResults, getEvalRun } from "@/lib/api";
 import { formatCost, formatDuration } from "@/lib/format";
 import type { EvalRun, RunComparison } from "@/lib/types";
+import { formatComparisonMarkdown } from "@/lib/evalCompareMarkdown";
 import { GraderTable, verdictSentence } from "@/components/evals/CompareTable";
 import { ItemDiff, buildDiff, type DiffRow } from "@/components/evals/ItemDiff";
 import { TargetConfigComparison } from "@/components/evals/TargetConfigComparison";
-import { ErrorNote, Spinner } from "@/components/ui";
+import { CopyButton, ErrorNote, Spinner } from "@/components/ui";
 
 function CompareView({ projectId }: { projectId: string }) {
   const search = useSearchParams();
@@ -73,18 +74,33 @@ function CompareView({ projectId }: { projectId: string }) {
   const nameA = runs.a.name || "Run A";
   const nameB = runs.b.name || "Run B";
   const called = comparison.graders.filter((g) => g.verdict !== "inconclusive");
+  const markdownSummary = formatComparisonMarkdown(comparison, nameA, nameB);
 
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="border-b border-line px-4 py-4">
-        <div className="mb-3 flex flex-wrap items-center gap-2 font-mono text-2xs text-ink-muted">
-          <Link href={`/p/${projectId}/evals/${runs.a.id}`} className="hover:text-ink hover:underline">
-            {nameA}
-          </Link>
-          <span aria-hidden>→</span>
-          <Link href={`/p/${projectId}/evals/${runs.b.id}`} className="hover:text-ink hover:underline">
-            {nameB}
-          </Link>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-2xs text-ink-muted">
+            <Link
+              href={`/p/${projectId}/evals/${runs.a.id}`}
+              className="truncate hover:text-ink hover:underline"
+            >
+              {nameA}
+            </Link>
+            <span aria-hidden>→</span>
+            <Link
+              href={`/p/${projectId}/evals/${runs.b.id}`}
+              className="truncate hover:text-ink hover:underline"
+            >
+              {nameB}
+            </Link>
+          </div>
+          <CopyButton
+            value={markdownSummary}
+            label="Copy comparison as Markdown"
+            text="Copy Markdown"
+            className="btn-ghost h-7 px-2.5 text-2xs"
+          />
         </div>
 
         <div className="space-y-1.5">
