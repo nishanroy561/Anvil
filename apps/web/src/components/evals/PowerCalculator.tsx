@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getPowerEstimate } from "@/lib/api";
+import { describeShortfall, toPowerParams } from "@/lib/powerEstimate";
 import type { PowerEstimate } from "@/lib/types";
 import { Spinner } from "@/components/ui";
 
@@ -51,24 +52,24 @@ export function PowerCalculator({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    const mde = asNumber(mdePercent, 0) / 100;
-    if (!(mde > 0 && mde <= 1)) {
-      setError("Target shift must be between 0 and 100 percent.");
+    const parsed = toPowerParams({
+      mdePercent: asNumber(mdePercent, 0),
+      baselineMode,
+      baselineValue: asNumber(baselineMode === "std" ? baselineStd : baselineRate, 0),
+      alpha: asNumber(alpha, 0.05),
+      power: asNumber(power, 0.8),
+      paired,
+      correlation: paired ? asNumber(correlation, 0.5) : undefined,
+    });
+    if (!parsed.ok) {
+      setError(parsed.error);
       setEstimate(null);
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const next = await getPowerEstimate(projectId, {
-        mde,
-        baselineStd: baselineMode === "std" ? asNumber(baselineStd, 0) : undefined,
-        baselineRate: baselineMode === "rate" ? asNumber(baselineRate, 0) : undefined,
-        alpha: asNumber(alpha, 0.05),
-        power: asNumber(power, 0.8),
-        correlation: paired ? asNumber(correlation, 0.5) : undefined,
-      });
-      setEstimate(next);
+      setEstimate(await getPowerEstimate(projectId, parsed.params));
     } catch (err) {
       setEstimate(null);
       setError(err instanceof Error ? err.message : "Could not estimate the sample size.");
@@ -77,8 +78,7 @@ export function PowerCalculator({
     }
   }
 
-  const shortfall =
-    estimate && typeof itemCount === "number" ? estimate.required_n - itemCount : null;
+  const shortfallNote = estimate ? describeShortfall(estimate.required_n, itemCount) : null;
 
   return (
     <>
@@ -252,13 +252,7 @@ export function PowerCalculator({
                   {estimate.mode === "paired" ? "Paired items needed" : "Items per group needed"}
                 </p>
                 <p className="font-mono text-lg text-ink">{estimate.required_n.toLocaleString()}</p>
-                {shortfall !== null && (
-                  <p className="text-2xs text-ink-muted">
-                    {shortfall <= 0
-                      ? `This dataset has ${itemCount?.toLocaleString()} items — enough for this shift.`
-                      : `This dataset has ${itemCount?.toLocaleString()} items — about ${shortfall.toLocaleString()} more needed.`}
-                  </p>
-                )}
+                {shortfallNote && <p className="text-2xs text-ink-muted">{shortfallNote}</p>}
                 <p className="text-2xs text-ink-muted">{estimate.note}</p>
               </div>
             )}
