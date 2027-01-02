@@ -319,6 +319,7 @@ type InconclusiveReason =
 export interface GraderComparison {
   grader: string;
   n: number;
+  cluster_count?: number | null;
   mean_a: number | null;
   mean_b: number | null;
   delta: number | null;
