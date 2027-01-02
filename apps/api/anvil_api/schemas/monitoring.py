@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 Metric = Literal["error_rate", "cost", "latency_p95", "eval_score"]
 Comparison = Literal["gt", "lt", "gte", "lte"]
 DriftMode = Literal["threshold", "e_process"]
+MonitorScope = Literal["trace", "session"]
 
 
 class GraderSpec(BaseModel):
@@ -28,6 +29,7 @@ class MonitorCreate(BaseModel):
     anchor_dataset_id: uuid.UUID | None = None
     anchor_cadence_minutes: int | None = Field(default=None, ge=1, le=10080)
     drift_mode: DriftMode = "threshold"
+    scope: MonitorScope = "trace"
 
 
 class MonitorUpdate(BaseModel):
@@ -39,12 +41,20 @@ class MonitorUpdate(BaseModel):
     anchor_dataset_id: uuid.UUID | None = None
     anchor_cadence_minutes: int | None = Field(default=None, ge=1, le=10080)
     drift_mode: DriftMode | None = None
+    scope: MonitorScope | None = None
 
     @field_validator("drift_mode", mode="before")
     @classmethod
     def _drift_mode_cannot_be_null(cls, value):
         if value is None:
             raise ValueError("drift_mode must be 'threshold' or 'e_process'")
+        return value
+
+    @field_validator("scope", mode="before")
+    @classmethod
+    def _scope_cannot_be_null(cls, value):
+        if value is None:
+            raise ValueError("scope must be 'trace' or 'session'")
         return value
 
 
@@ -61,6 +71,7 @@ class MonitorOut(BaseModel):
     anchor_dataset_id: uuid.UUID | None
     anchor_cadence_minutes: int | None
     drift_mode: DriftMode
+    scope: MonitorScope
 
     model_config = {"from_attributes": True}
 
