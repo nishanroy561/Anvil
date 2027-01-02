@@ -242,7 +242,15 @@ export type PromptVersion = PromptVersionSummary & PromptContent;
 
 export type EvalRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
+interface EvalWarning {
+  code: string;
+  grader: string;
+  message: string;
+}
+
 interface GraderSummary {
+  length_score_correlation?: number | null;
+  verbosity_bias?: boolean;
   mean: number | null;
   ci?: [number, number] | null;
   pass_rate: number | null;
@@ -252,6 +260,7 @@ interface GraderSummary {
 }
 
 interface EvalRunSummary {
+  warnings?: EvalWarning[];
   graders: Record<string, GraderSummary>;
   total_items: number;
   failed_items: number;
@@ -328,6 +337,7 @@ export interface GraderComparison {
 }
 
 export interface RunComparison {
+  warnings?: (EvalWarning & { run_id: string })[];
   run_a: { id: string; name: string | null; total_items: number };
   run_b: { id: string; name: string | null; total_items: number };
   compared_items: number;
