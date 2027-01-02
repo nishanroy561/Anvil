@@ -451,6 +451,8 @@ KEY_ROUTES = {
     "GET /v1/projects/{project_id}/alert-events/{event_id}/deliveries": READ,
     "PATCH /v1/projects/{project_id}/alert-webhook": FULL,
     "GET /v1/projects/{project_id}/alert-webhook": FULL,
+    "GET /v1/projects/{project_id}/alert-channels": FULL,
+    "PUT /v1/projects/{project_id}/alert-channels": FULL,
     "POST /v1/projects/{project_id}/alert-channels/{channel_id}/test": FULL,
 }
 

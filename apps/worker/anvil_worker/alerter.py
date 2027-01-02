@@ -218,19 +218,30 @@ async def channel_config(
     rule: dict | None = None,
     now: datetime | None = None,
 ) -> dict[str, dict]:
-    """Configured alert channels and optional Slack display context."""
+    """Each configured channel's config, keyed by channel name.
+
+    The built-in webhook is configured only by `alert_webhook_url`, and also gets
+    Slack display context. Plugin channels get their `alert_channels` entry as saved.
+    """
     async with transaction() as conn:
         row = (
             await conn.execute(
                 select(
                     projects.c.alert_webhook_url,
+                    projects.c.alert_channels,
                     projects.c.name,
                 ).where(projects.c.id == project_id)
             )
         ).one_or_none()
 
-    if row is None or not row.alert_webhook_url:
+    if row is None:
         return {}
+
+    plugins = {
+        name: config for name, config in (row.alert_channels or {}).items() if name != "webhook"
+    }
+    if not row.alert_webhook_url:
+        return plugins
 
     config = {
         "url": row.alert_webhook_url,
@@ -242,7 +253,7 @@ async def channel_config(
         if context:
             config["monitor_context"] = context
 
-    return {"webhook": config}
+    return {"webhook": config, **plugins}
 
 
 def _recorder(event_id: uuid.UUID, kind: str):

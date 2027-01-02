@@ -263,6 +263,7 @@ projects = Table(
     Column("name", String(256), nullable=False),
     Column("slug", String(256)),
     Column("alert_webhook_url", Text),
+    Column("alert_channels", JSONB),
     Column("retention_days", Integer),
     Column("created_at", DateTime(timezone=True)),
 )

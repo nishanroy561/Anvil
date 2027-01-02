@@ -1,5 +1,6 @@
 """Alert-rule, alert-event, and webhook APIs (plan/evaluation.md §6)."""
 
+import asyncio
 import ipaddress
 import socket
 import uuid
@@ -15,6 +16,7 @@ from ..db import get_session
 from ..deps import NOT_FOUND, owned_project
 from ..models import AlertDelivery, AlertEvent, AlertRule
 from ..schemas.monitoring import (
+    AlertChannels,
     AlertDeliveryOut,
     AlertEventOut,
     AlertRuleCreate,
@@ -231,6 +233,52 @@ async def get_alert_webhook(
     return WebhookUpdate(alert_webhook_url=project.alert_webhook_url)
 
 
+def validate_channel_urls(channels: dict) -> None:
+    """Applies `validate_webhook_url` to every URL in the configs: any value under a
+    key ending in `url`, and any other value that contains one."""
+    allow_private = get_settings().allow_private_webhooks
+    stack: list[tuple[str, object]] = [("", channels)]
+    while stack:
+        key, value = stack.pop()
+        if isinstance(value, dict):
+            stack.extend(value.items())
+        elif isinstance(value, list):
+            stack.extend((key, item) for item in value)
+        elif isinstance(value, str) and (key.lower().endswith("url") or "://" in value):
+            try:
+                validate_webhook_url(value, allow_private=allow_private)
+            except ValueError:  # urlparse and getaddrinfo raise it for a malformed host
+                raise _reject_webhook("The URL is not valid.") from None
+
+
+@router.get("/projects/{project_id}/alert-channels", response_model=AlertChannels)
+async def get_alert_channels(
+    project_id: uuid.UUID,
+    # Configs hold tokens, so `read` keys can't see them, as with the webhook URL.
+    caller: Caller = Depends(current_full_access_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await owned_project(project_id, caller, session)
+    return AlertChannels(alert_channels=project.alert_channels or {})
+
+
+@router.put("/projects/{project_id}/alert-channels", response_model=AlertChannels)
+async def set_alert_channels(
+    project_id: uuid.UUID,
+    body: AlertChannels,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Replaces the plugin channel configs; `{}` clears them. The API can't see which
+    plugins the worker has installed, so a name with no plugin is saved, not refused."""
+    project = await owned_project(project_id, caller, session)
+    # In a thread: this looks each hostname up.
+    await asyncio.to_thread(validate_channel_urls, body.alert_channels)
+    project.alert_channels = body.alert_channels or None
+    await session.commit()
+    return AlertChannels(alert_channels=project.alert_channels or {})
+
+
 @router.post(
     "/projects/{project_id}/alert-channels/{channel_id}/test", response_model=ChannelTestResult
 )
@@ -243,7 +291,7 @@ async def test_alert_channel(
     """Sends a synthetic alert to a configured channel. A failed delivery is a
     normal 200 answer with `delivered: false`; errors never include the URL."""
     project = await owned_project(project_id, caller, session)
-    # The webhook is the only channel a project can configure today.
+    # Plugin channels are installed in the worker, so the API has no code to test them with.
     if channel_id != "webhook":
         raise NOT_FOUND
     if not project.alert_webhook_url:

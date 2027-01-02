@@ -48,6 +48,8 @@ class Project(Base, PkUuidMixin, CreatedAtMixin):
     name: Mapped[str] = mapped_column(String(256))
     slug: Mapped[str] = mapped_column(String(256))
     alert_webhook_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Plugin channel name -> the config its `send` receives. Holds secrets.
+    alert_channels: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 

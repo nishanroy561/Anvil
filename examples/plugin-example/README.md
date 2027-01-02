@@ -30,10 +30,8 @@ It takes the same config shape as the others:
 Treat that URL as a password: the token is part of it. The channel leaves it out
 of its errors and out of `httpx`'s request log.
 
-**Current limit:** the alerter only builds config for the built-in `webhook`
-channel (`channel_config` in `apps/worker/anvil_worker/alerter.py`), so plugin
-channels such as `slack` and `discord` load and can be called, but do not yet
-receive alerts from a running worker.
+Save that config on a project with `PUT /v1/projects/{id}/alert-channels`; see
+[Configuring a channel](../../PLUGINS.md#configuring-a-channel).
 
 ## Try it
 
