@@ -125,3 +125,89 @@ def test_allowed_tools_config_validation():
         {"allowed": ["search"], "extra": True},
     ):
         assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_pairwise_judge_config_validation():
+    from anvil_api.services.graders_catalog import (
+        builtin_judge_names,
+        builtin_names,
+        validate_grader_config,
+    )
+
+    name = "pairwise_judge"
+    assert name in builtin_names()
+    assert name in builtin_judge_names()
+    for valid_config in (
+        {"rubric": "Be correct."},
+        {"rubric": "Be correct.", "model": "gpt-4o"},
+        {"rubric": "Be correct.", "threshold": 0},
+        {"rubric": "Be correct.", "threshold": 0.5},
+        {"rubric": "Be correct.", "threshold": 1},
+    ):
+        assert validate_grader_config(name, valid_config) is None
+
+    for invalid_config in (
+        {},
+        {"model": "gpt-4o"},
+        {"rubric": ""},
+        {"rubric": None},
+        {"rubric": ["Be correct."]},
+        {"rubric": "Be correct.", "model": 1},
+        {"rubric": "Be correct.", "threshold": -0.1},
+        {"rubric": "Be correct.", "threshold": 1.1},
+        {"rubric": "Be correct.", "threshold": "0.5"},
+        {"rubric": "Be correct.", "samples": 3},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_tool_sequence_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "tool_sequence"
+    assert name in builtin_names()
+    for valid_config in (
+        {"expected_tools": ["search", "book"]},
+        {"expected_tools": ["search", "search"], "strict": True},
+    ):
+        assert validate_grader_config(name, valid_config) is None
+
+    for invalid_config in (
+        {},
+        {"expected_tools": []},
+        {"expected_tools": "search"},
+        {"expected_tools": ["search", ""]},
+        {"expected_tools": ["search", 1]},
+        {"expected_tools": ["search"], "strict": "yes"},
+        {"expected_tools": ["search"], "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_judge_consistency_config_validation():
+    from anvil_api.services.graders_catalog import validate_grader_config
+
+    for name in ("accuracy", "hallucination", "tone", "custom"):
+        base = {"rubric": "Be accurate."} if name == "custom" else {}
+        assert validate_grader_config(name, {**base, "check_consistency": True}) is None
+        assert (
+            validate_grader_config(
+                name,
+                {
+                    **base,
+                    "rubric_variants": ["Check factual accuracy.", "Verify claims."],
+                    "consistency_threshold": 0.25,
+                },
+            )
+            is None
+        )
+        for invalid in (
+            {**base, "rubric_variants": "not-a-list"},
+            {**base, "rubric_variants": [""]},
+            {**base, "rubric_variants": ["v1", "v2", "v3"]},
+            {**base, "check_consistency": "yes"},
+            {**base, "consistency_threshold": -0.1},
+            {**base, "consistency_threshold": 1.1},
+            {**base, "consistency_threshold": True},
+        ):
+            assert validate_grader_config(name, invalid) is not None, (name, invalid)

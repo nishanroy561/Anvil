@@ -1,7 +1,16 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Uuid
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Uuid,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -49,6 +58,12 @@ class AlertDelivery(Base, PkUuidMixin):
 
 class MonitorConfig(Base, PkUuidMixin, CreatedAtMixin):
     __tablename__ = "monitor_configs"
+    __table_args__ = (
+        CheckConstraint(
+            "drift_mode IN ('threshold', 'e_process')",
+            name="ck_monitor_configs_drift_mode",
+        ),
+    )
 
     project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("projects.id"))
     name: Mapped[str] = mapped_column(String(256))
@@ -57,6 +72,13 @@ class MonitorConfig(Base, PkUuidMixin, CreatedAtMixin):
     schedule_cron: Mapped[str] = mapped_column(String(64), default="*/10 * * * *")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    anchor_dataset_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("datasets.id", ondelete="SET NULL"), nullable=True
+    )
+    anchor_cadence_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    drift_mode: Mapped[str] = mapped_column(
+        String(16), default="threshold", server_default="threshold"
+    )
 
 
 class MonitorScore(Base, PkUuidMixin, CreatedAtMixin):

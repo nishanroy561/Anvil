@@ -135,3 +135,24 @@ class EvalResult(Base, PkUuidMixin, CreatedAtMixin):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_usd: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EvalCache(Base, PkUuidMixin, CreatedAtMixin):
+    """Answers of earlier generation and judge calls, so that identical calls aren't paid twice."""
+
+    __tablename__ = "eval_cache"
+    __table_args__ = (
+        UniqueConstraint("project_id", "cache_key", name="uq_eval_cache_project_cache_key"),
+        CheckConstraint("kind IN ('generate', 'judge')", name="ck_eval_cache_kind"),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    # SHA-256 hex of (kind, model, prompt_hash, input_hash, grader_config_hash).
+    cache_key: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))
+    payload: Mapped[dict] = mapped_column(JSONB)
+    # Null when the provider reported no usage.
+    tokens_in: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tokens_out: Mapped[int | None] = mapped_column(Integer, nullable=True)

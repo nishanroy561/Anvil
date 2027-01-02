@@ -6,6 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { compareEvalRuns, getEvalResults, getEvalRun } from "@/lib/api";
 import { formatCost, formatDuration } from "@/lib/format";
 import type { EvalRun, RunComparison } from "@/lib/types";
+import { BiasWarnings } from "@/components/evals/BiasWarnings";
 import { GraderTable, verdictSentence } from "@/components/evals/CompareTable";
 import { ItemDiff, buildDiff, type DiffRow } from "@/components/evals/ItemDiff";
 import { TargetConfigComparison } from "@/components/evals/TargetConfigComparison";
@@ -130,6 +131,9 @@ function CompareView({ projectId }: { projectId: string }) {
           )}
         </div>
 
+        <BiasWarnings run={runs.a} label={`A · ${nameA}`} warnings={comparison.warnings} />
+        <BiasWarnings run={runs.b} label={`B · ${nameB}`} warnings={comparison.warnings} />
+
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-2xs text-ink-muted">
           <span>
             compared on {comparison.compared_items} of{" "}
@@ -162,7 +166,10 @@ function CompareView({ projectId }: { projectId: string }) {
             <input
               type="checkbox"
               checked={clusterBySession}
-              onChange={(e) => setClusterBySession(e.target.checked)}
+              onChange={(e) => {
+                setComparison(null);
+                setClusterBySession(e.target.checked);
+              }}
               className="h-3.5 w-3.5 accent-ember"
             />
             <span>

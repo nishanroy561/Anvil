@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 from anvil_worker import dogfood
-from anvil_worker.graders import GradeContext, get_grader, judges
+from anvil_worker.eval_runner import summarize
+from anvil_worker.graders import GradeContext, get_grader, judges, run_grader
 from anvil_worker.graders.judges import PairwiseVerdict, judge_pairwise
 
 
@@ -156,6 +157,99 @@ def test_both_calls_are_traced_with_the_winner_in_the_callers_terms(monkeypatch)
     assert traces[0].input != traces[1].input
 
 
+def grade_pairwise(choose, *, output="new", rubric="Be correct.", settings=None, **context):
+    """Runs the built-in through `run_grader`. Returns (result, error, model)."""
+    model = FakeJudge(choose)
+    context = GradeContext(input="question", model_factory=lambda _name: model, **context)
+    config = {"rubric": rubric, "model": "claude-sonnet-5", **(settings or {})}
+    result, error = asyncio.run(run_grader("pairwise_judge", output, context, config))
+    return result, error, model
+
+
+@pytest.mark.parametrize(
+    ("choose", "score", "inconsistent"),
+    [
+        (prefer("new"), 1.0, False),
+        (prefer("old"), 0.0, False),
+        (lambda _first, _second: "tie", 0.5, False),
+        (lambda _first, _second: "A", 0.5, True),
+    ],
+    ids=["candidate-wins", "baseline-wins", "tie", "inconsistent"],
+)
+def test_pairwise_judge_scores_the_output_against_the_baseline(choose, score, inconsistent):
+    result, error, model = grade_pairwise(choose, expected_output="old")
+    assert error is None
+    assert result.score == score
+    assert result.detail["position_inconsistent"] is inconsistent
+    assert [v["order"] for v in result.detail["verdicts"]] == ["AB", "BA"]
+    assert all(v["winner"] and v["reasoning"] for v in result.detail["verdicts"])
+    assert (result.tokens_in, result.tokens_out) == (22, 14)
+    assert all("Rubric:\nBe correct." in p and "Input:\nquestion" in p for p in model.prompts)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected_output", "baseline", "source"),
+    [
+        ({"baseline_output": "old"}, None, "old", "baseline_output"),
+        ({"baseline_output": "old"}, "reference", "old", "baseline_output"),
+        ({"baseline_output": ""}, "reference", "", "baseline_output"),
+        ({"baseline_output": None}, "reference", "reference", "expected_output"),
+        ({}, "reference", "reference", "expected_output"),
+        (None, "reference", "reference", "expected_output"),
+    ],
+    ids=["only-baseline", "both-set", "empty-string", "null", "no-key", "no-metadata"],
+)
+def test_pairwise_judge_picks_and_reports_the_baseline(metadata, expected_output, baseline, source):
+    result, error, model = grade_pairwise(
+        prefer("new"), metadata=metadata, expected_output=expected_output
+    )
+    assert error is None
+    assert result.detail["baseline"] == source
+    assert result.compares_expected is (source == "expected_output")
+    assert f"Answer A:\nnew\n\nAnswer B:\n{baseline}\n\n" in model.prompts[0]
+
+
+@pytest.mark.parametrize("metadata", [None, {}, {"baseline_output": None}])
+def test_pairwise_judge_without_a_baseline_is_an_error_and_calls_no_model(metadata):
+    result, error, model = grade_pairwise(prefer("new"), metadata=metadata)
+    assert result is None
+    assert "baseline_output" in error and "expected_output" in error
+    assert model.prompts == []
+
+
+@pytest.mark.parametrize("rubric", ["", "   ", None])
+def test_pairwise_judge_without_a_rubric_is_an_error_and_calls_no_model(rubric):
+    result, error, model = grade_pairwise(prefer("new"), rubric=rubric, expected_output="old")
+    assert result is None
+    assert "requires a rubric" in error
+    assert model.prompts == []
+
+
+@pytest.mark.parametrize(
+    ("winner", "settings", "score", "passed"),
+    [
+        ("tie", {}, 0.5, True),
+        ("tie", {"threshold": 1}, 0.5, False),
+        ("new", {"threshold": 1}, 1.0, True),
+        ("old", {}, 0.0, False),
+        ("old", {"threshold": 0}, 0.0, True),
+    ],
+    ids=["tie-default", "tie-at-1", "win-at-1", "loss-default", "loss-at-0"],
+)
+def test_pairwise_judge_passed_agrees_with_the_run_pass_rate(winner, settings, score, passed):
+    """The threshold decides what passes. It never changes the score."""
+    choose = (lambda _first, _second: "tie") if winner == "tie" else prefer(winner)
+    result, error, _ = grade_pairwise(choose, settings=settings, expected_output="old")
+    assert error is None
+    assert result.score == score
+    assert result.detail["threshold"] == settings.get("threshold", 0.5)
+    assert result.detail["passed"] is passed
+
+    row = {"scores": {"pairwise_judge": {"score": result.score, "detail": result.detail}}}
+    summary = summarize([row], [{"name": "pairwise_judge", "config": settings}])
+    assert summary["graders"]["pairwise_judge"]["pass_rate"] == float(passed)
+
+
 def span(step, **extra):
     return {"id": f"span-{step}", "name": f"step {step}", "type": "tool", **extra}
 
@@ -281,3 +375,185 @@ def test_trail_needs_spans():
 
 def test_trail_issue_localizer_is_registered_as_a_judge():
     assert get_grader("trail_issue_localizer").kind == "judge"
+
+
+class FakeScoreJudge:
+    """Returns scripted Verdict scores keyed by prompt substring or call order."""
+
+    def __init__(self, scores):
+        self.scores = scores
+        self.prompts = []
+
+    async def ainvoke(self, prompt):
+        idx = len(self.prompts)
+        self.prompts.append(prompt)
+        if isinstance(self.scores, dict):
+            outcome = next(
+                (val for key, val in self.scores.items() if key in prompt),
+                AssertionError(f"no matching rubric in prompt: {prompt!r}"),
+            )
+        else:
+            outcome = self.scores[idx]
+        if isinstance(outcome, Exception):
+            raise outcome
+        raw = type("Raw", (), {"usage_metadata": {"input_tokens": 10, "output_tokens": 5}})()
+        parsed = judges.Verdict(score=outcome, reasoning=f"variant-{idx}")
+        return {"raw": raw, "parsed": parsed, "parsing_error": None}
+
+
+def test_consistency_disabled_by_default_keeps_single_call():
+    model = FakeScoreJudge([0.8])
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer", context, {"model": "claude-sonnet-5", "rubric": "Be accurate."}
+        )
+    )
+    assert len(model.prompts) == 1
+    assert "Be accurate." in model.prompts[0]
+    assert result.score == 0.8
+    assert "variant_scores" not in result.detail
+    assert "consistency_warning" not in result.detail
+
+
+def test_consistency_consistent_rubric_variants_no_warning():
+    rubric = "Be accurate."
+    variants = ["Answer must be factually correct.", "Verify accuracy."]
+    model = FakeScoreJudge(
+        {
+            rubric: 0.8,
+            variants[0]: 0.75,
+            variants[1]: 0.85,
+        }
+    )
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer",
+            context,
+            {
+                "model": "claude-sonnet-5",
+                "rubric": rubric,
+                "rubric_variants": variants,
+            },
+        )
+    )
+    assert len(model.prompts) == 3
+    assert len(set(model.prompts)) == 3
+    for expected in (rubric, *variants):
+        assert any(expected in prompt for prompt in model.prompts)
+    assert result.score == 0.8
+    assert result.detail["variant_scores"] == [0.8, 0.75, 0.85]
+    assert result.detail["variant_std"] == pytest.approx((0.005 / 3) ** 0.5)
+    assert result.detail["consistency_warning"] is False
+    assert (result.tokens_in, result.tokens_out) == (30, 15)
+
+
+def test_consistency_sensitive_rubric_variants_flags_warning():
+    rubric = "Be concise."
+    variants = ["Keep it brief.", "Avoid unnecessary words."]
+    model = FakeScoreJudge(
+        {
+            rubric: 0.9,
+            variants[0]: 0.4,
+            variants[1]: 0.8,
+        }
+    )
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer",
+            context,
+            {
+                "model": "claude-sonnet-5",
+                "rubric": rubric,
+                "rubric_variants": variants,
+            },
+        )
+    )
+    assert len(set(model.prompts)) == 3
+    for expected in (rubric, *variants):
+        assert any(expected in prompt for prompt in model.prompts)
+    assert result.score == 0.9
+    assert result.detail["variant_scores"] == [0.9, 0.4, 0.8]
+    assert result.detail["consistency_warning"] is True
+    assert result.detail["variant_std"] > 0.2
+
+
+def test_consistency_caps_variants_at_max_and_supports_check_consistency_flag():
+    model = FakeScoreJudge([0.8, 0.7, 0.9, 0.1])
+    context = GradeContext(input="q", expected_output="ref", model_factory=lambda _name: model)
+    result = asyncio.run(
+        judges.AccuracyJudge().grade(
+            "answer",
+            context,
+            {
+                "model": "claude-sonnet-5",
+                "rubric_variants": ["v1", "v2", "v3", "v4"],
+            },
+        )
+    )
+    assert len(model.prompts) == judges.MAX_RUBRIC_VARIANTS
+    assert len(set(model.prompts)) == judges.MAX_RUBRIC_VARIANTS
+    assert any("same substance as the reference" in p for p in model.prompts)
+    assert any("v1" in p for p in model.prompts)
+    assert any("v2" in p for p in model.prompts)
+    assert not any("v3" in p or "v4" in p for p in model.prompts)
+    assert len(result.detail["variant_scores"]) == 3
+
+    auto_model = FakeScoreJudge([0.9, 0.9, 0.9])
+    auto_ctx = GradeContext(input="q", expected_output="ref", model_factory=lambda _name: auto_model)
+    auto_res = asyncio.run(
+        judges.AccuracyJudge().grade(
+            "answer",
+            auto_ctx,
+            {"model": "claude-sonnet-5", "check_consistency": True},
+        )
+    )
+    assert len(auto_model.prompts) == 3
+    assert len(set(auto_model.prompts)) == 3
+    assert auto_res.detail["consistency_warning"] is False
+    assert auto_res.detail["variant_std"] == 0.0
+
+
+def test_consistency_rejects_invalid_config_and_handles_variant_failure():
+    model = FakeScoreJudge([0.8])
+    context = GradeContext(input="q", model_factory=lambda _name: model)
+    with pytest.raises(ValueError, match="rubric_variants"):
+        asyncio.run(
+            judges.CustomJudge().grade(
+                "answer", context, {"rubric": "Be clear.", "rubric_variants": "not-a-list"}
+            )
+        )
+    with pytest.raises(ValueError, match="consistency_threshold"):
+        asyncio.run(
+            judges.CustomJudge().grade(
+                "answer",
+                context,
+                {
+                    "rubric": "Be clear.",
+                    "check_consistency": True,
+                    "consistency_threshold": 1.5,
+                },
+            )
+        )
+
+    partial_model = FakeScoreJudge([0.8, 0.3, ValueError("bad variant")])
+    partial_ctx = GradeContext(input="q", model_factory=lambda _name: partial_model)
+    partial_res = asyncio.run(
+        judges.CustomJudge().grade(
+            "answer", partial_ctx, {"rubric": "Be clear.", "check_consistency": True}
+        )
+    )
+    assert partial_res.detail["variant_scores"] == [0.8, 0.3]
+    assert partial_res.detail["consistency_warning"] is True
+    assert len(partial_res.detail["variant_errors"]) == 1
+
+    fail_model = FakeScoreJudge([0.8, ValueError("bad1"), ValueError("bad2")])
+    fail_ctx = GradeContext(input="q", model_factory=lambda _name: fail_model)
+    with pytest.raises(RuntimeError, match="all variant rubrics"):
+        asyncio.run(
+            judges.CustomJudge().grade(
+                "answer", fail_ctx, {"rubric": "Be clear.", "check_consistency": True}
+            )
+        )

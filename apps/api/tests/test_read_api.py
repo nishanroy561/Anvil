@@ -584,6 +584,9 @@ async def test_session_replay_orders_turns_chronologically_and_aggregates(tenant
     assert body["total_tokens_in"] == 300
     assert body["total_tokens_out"] == 120
     assert body["error_count"] == 1
+    assert body["error_cascade"] is False
+    assert body["total_tokens"] == 420
+    assert body["single_turn"] is False
 
 
 async def test_session_replay_empty_session_returns_zeroed_summary(tenant):
@@ -596,6 +599,10 @@ async def test_session_replay_empty_session_returns_zeroed_summary(tenant):
     assert body["turns"] == []
     assert body["total_cost_usd"] == 0.0
     assert body["total_latency_ms"] == 0
+    assert body["total_tokens"] == 0
+    assert body["error_count"] == 0
+    assert body["error_cascade"] is False
+    assert body["single_turn"] is False
 
 
 async def test_session_replay_enforces_tenancy_and_auth(client, tenant_factory):
@@ -611,6 +618,142 @@ async def test_session_replay_enforces_tenancy_and_auth(client, tenant_factory):
     )
     assert cross.status_code == 404
     assert cross.json()["error"]["code"] == "not_found"
+
+
+async def test_session_list_aggregates_complete_sessions_and_matches_detail(tenant):
+    for index, status in enumerate(["error", "error", "ok"]):
+        await insert_trace(
+            tenant.project_id,
+            session_id="cascade",
+            status=status,
+            started_at=ago(minutes=5 - index),
+            cost=None if index == 1 else 0.02,
+            tokens_in=None if index == 1 else 5,
+            tokens_out=3,
+        )
+    for index, status in enumerate(["error", "ok", "error"]):
+        await insert_trace(
+            tenant.project_id,
+            session_id="separated",
+            status=status,
+            started_at=ago(minutes=10 - index),
+        )
+    await insert_trace(
+        tenant.project_id, session_id="single", status="error", cost=None,
+        tokens_in=None, tokens_out=None, latency_ms=None,
+    )
+    await insert_trace(tenant.project_id, session_id=None, status="error")
+
+    base = f"/v1/projects/{tenant.project_id}/sessions"
+    result = await tenant.client.get(base)
+    assert result.status_code == 200, result.text
+    assert result.json()["next_cursor"] is None
+    rows = {row["session_id"]: row for row in result.json()["items"]}
+    assert set(rows) == {"cascade", "separated", "single"}
+    cascade = rows["cascade"]
+    assert cascade["turn_count"] == 3
+    assert cascade["error_count"] == 2
+    assert cascade["error_cascade"] is True
+    assert cascade["total_cost_usd"] == 0.04
+    assert cascade["total_tokens"] == 19
+    assert rows["separated"]["error_cascade"] is False
+    assert rows["single"]["single_turn"] is True
+    assert rows["single"]["error_cascade"] is False
+    assert rows["single"]["total_tokens"] == 0
+    assert rows["single"]["total_cost_usd"] == 0
+    assert rows["single"]["total_latency_ms"] == 0
+
+    detail = await tenant.client.get(base + "/cascade")
+    assert detail.status_code == 200
+    assert {key: detail.json()[key] for key in cascade} == cascade
+
+
+async def test_sessions_filter_and_paginate_whole_groups_with_tied_timestamps(tenant):
+    tied = ago(minutes=2)
+    for sid in ["a", "b|pipe", "c"]:
+        await insert_trace(tenant.project_id, session_id=sid, status="error", started_at=tied)
+        await insert_trace(tenant.project_id, session_id=sid, status="ok", started_at=ago(minutes=5))
+    await insert_trace(tenant.project_id, session_id="healthy", started_at=tied)
+    await insert_trace(tenant.project_id, session_id="one-error", status="error", started_at=tied)
+
+    base = f"/v1/projects/{tenant.project_id}/sessions"
+    filters = {"has_errors": True, "min_turns": 2, "limit": 1}
+    seen = []
+    cursor = None
+    for _ in range(3):
+        params = {**filters, **({"cursor": cursor} if cursor else {})}
+        response = await tenant.client.get(base, params=params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert len(body["items"]) == 1
+        row = body["items"][0]
+        assert row["turn_count"] == 2
+        assert row["error_count"] == 1
+        seen.append(row["session_id"])
+        cursor = body["next_cursor"]
+    assert seen == ["c", "b|pipe", "a"]
+    assert cursor is None
+
+    healthy = await tenant.client.get(base, params={"has_errors": False})
+    assert [r["session_id"] for r in healthy.json()["items"]] == ["healthy"]
+
+
+async def test_session_list_enforces_tenant_isolation_and_authentication(client, tenant_factory):
+    acme = await tenant_factory("Acme")
+    globex = await tenant_factory("Globex")
+    await insert_trace(acme.project_id, session_id="shared", status="ok")
+    await insert_trace(globex.project_id, session_id="shared", status="error", cost=1.0)
+    base = f"/v1/projects/{acme.project_id}/sessions"
+    assert (await client.get(base)).status_code == 401
+    cross = await globex.client.get(base)
+    assert cross.status_code == 404
+    assert cross.json()["error"]["code"] == "not_found"
+    own = await acme.client.get(base)
+    row = own.json()["items"][0]
+    assert row["turn_count"] == 1
+    assert row["error_count"] == 0
+    assert row["total_cost_usd"] == 0.01
+    detail = await acme.client.get(base + "/shared")
+    assert detail.json()["turn_count"] == 1
+
+
+async def test_sessions_empty_list_and_invalid_filters(tenant):
+    base = f"/v1/projects/{tenant.project_id}/sessions"
+    assert (await tenant.client.get(base)).json() == {"items": [], "next_cursor": None}
+    bad = await tenant.client.get(base, params={"cursor": "not-base64"})
+    assert bad.status_code == 400
+    assert bad.json()["error"]["code"] == "invalid_cursor"
+    assert (await tenant.client.get(base, params={"min_turns": 0})).status_code == 422
+    assert (await tenant.client.get(base, params={"has_errors": "maybe"})).status_code == 422
+
+
+async def test_session_health_counts_turns_beyond_replay_payload_limit(tenant):
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO traces (id, project_id, name, status, started_at, "
+                "session_id, total_tokens_in, total_tokens_out, total_cost_usd) "
+                "SELECT gen_random_uuid(), :project, 'turn', "
+                "CASE WHEN n >= 500 THEN 'error' ELSE 'ok' END, "
+                "now() + n * interval '1 second', 'long', 1, 2, 0.01 "
+                "FROM generate_series(1, 501) AS n"
+            ),
+            {"project": uuid.UUID(tenant.project_id)},
+        )
+    base = f"/v1/projects/{tenant.project_id}/sessions"
+    detail = await tenant.client.get(base + "/long")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert len(body["turns"]) == 500
+    assert body["turn_count"] == 501
+    assert body["error_count"] == 2
+    assert body["error_cascade"] is True
+    assert body["total_tokens"] == 1503
+    assert body["total_cost_usd"] == 5.01
+    listing = await tenant.client.get(base)
+    assert listing.status_code == 200
+    row = listing.json()["items"][0]
+    assert {key: body[key] for key in row} == row
 
 
 # ── trace deletion ──────────────────────────────────────────────────────

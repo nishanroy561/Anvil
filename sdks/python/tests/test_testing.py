@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import subprocess
 import sys
 
@@ -300,3 +301,30 @@ def test_mock_llm_replay_integrates_with_in_memory_collector(anvil_spans):
     assert seq_replay.call("ignored-2") == "resp-2"
     with pytest.raises(RuntimeError, match="exhausted"):
         seq_replay.call("ignored-3")
+
+
+def test_export_traces_writes_valid_batch_and_creates_dirs(tmp_path, validate_batch):
+    out_file = tmp_path / "artifacts" / "nested" / "failing.json"
+    with InMemorySpanCollector() as collector:
+        with anvil.trace("utf8-run", input={"q": "caf\u00e9"}) as t, anvil.span(
+            "lookup", type="tool"
+        ) as s:
+            s.end(output={"answer": "42"})
+            t.output = "done"
+
+        returned = collector.export_traces(out_file)
+
+    assert returned == out_file
+    assert out_file.exists()
+    payload = json.loads(out_file.read_text(encoding="utf-8"))
+    assert list(payload.keys()) == ["traces"]
+    assert len(payload["traces"]) == 1
+    assert payload["traces"][0]["input"] == {"q": "caf\u00e9"}
+    validate_batch(payload["traces"])
+
+
+def test_export_traces_empty_collector(tmp_path):
+    out_file = tmp_path / "empty.json"
+    collector = InMemorySpanCollector()
+    collector.export_traces(out_file)
+    assert json.loads(out_file.read_text(encoding="utf-8")) == {"traces": []}

@@ -1,5 +1,5 @@
 const MAX_OPEN_CLAIMS = 2;
-const STALE_DAYS = 7;
+const STALE_DAYS = 5;
 const DISCORD_URL = "https://discord.gg/H3UG2Uv9C";
 
 const CLAIM_CMD = /^\s*\/(?:claim|assign)\b/im;

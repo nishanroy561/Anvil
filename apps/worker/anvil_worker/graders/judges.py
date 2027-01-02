@@ -24,6 +24,10 @@ MAX_ATTEMPTS = 4
 BASE_BACKOFF_S = 1.0
 MAX_BACKOFF_S = 60.0
 
+# Bounds on prompt-sensitivity / rubric consistency perturbation checks.
+MAX_RUBRIC_VARIANTS = 3
+DEFAULT_CONSISTENCY_THRESHOLD = 0.25
+
 # Bounds on the span summary that trace judges put in their prompt.
 MAX_FIELD_CHARS = 500
 MAX_SUMMARY_CHARS = 24_000
@@ -264,6 +268,109 @@ def _sum_tokens(results: list[GradeResult], attr: str) -> int | None:
     return sum(values) if values else None
 
 
+def _default_rubric_paraphrases(base_rubric: str) -> list[str]:
+    """Deterministic lightweight rewordings for rubric sensitivity checks."""
+    return [
+        f"Evaluate carefully whether the response meets this criterion:\n{base_rubric}",
+        f"Apply the following grading standard strictly and objectively:\n{base_rubric}",
+    ]
+
+
+def _resolve_rubric_variants(base_rubric: str, config: dict) -> list[str]:
+    """Return `[base_rubric, ...]` capped at `MAX_RUBRIC_VARIANTS`, or `[]` when disabled."""
+    raw_variants = config.get("rubric_variants")
+    check_consistency = bool(config.get("check_consistency", False))
+
+    if raw_variants is not None:
+        if isinstance(raw_variants, (str, bytes)) or not isinstance(raw_variants, (list, tuple)):
+            raise ValueError("rubric_variants must be a list of non-empty strings")
+        extras: list[str] = []
+        seen = {base_rubric.strip()}
+        for item in raw_variants:
+            if not isinstance(item, str):
+                raise ValueError("rubric_variants entries must be strings")
+            cleaned = item.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                extras.append(cleaned)
+        if not extras and not check_consistency:
+            return []
+        if not extras:
+            extras = _default_rubric_paraphrases(base_rubric)
+        return [base_rubric, *extras][:MAX_RUBRIC_VARIANTS]
+
+    if not check_consistency:
+        return []
+    return [base_rubric, *_default_rubric_paraphrases(base_rubric)][:MAX_RUBRIC_VARIANTS]
+
+
+def _parse_consistency_threshold(config: dict) -> float:
+    raw = config.get("consistency_threshold", DEFAULT_CONSISTENCY_THRESHOLD)
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"consistency_threshold must be a number, got {raw!r}")
+    value = float(raw)
+    if not (0.0 <= value <= 1.0):
+        raise ValueError(f"consistency_threshold must be between 0.0 and 1.0, got {raw!r}")
+    return value
+
+
+async def _judge_with_consistency(
+    grader: str,
+    base_rubric: str,
+    prompt_for_rubric: Any,
+    config: dict,
+    context: GradeContext,
+) -> GradeResult:
+    """Run `_judge`, optionally checking sensitivity across up to `MAX_RUBRIC_VARIANTS` rubrics."""
+    variants = _resolve_rubric_variants(base_rubric, config)
+    if not variants:
+        return await _judge(grader, prompt_for_rubric(base_rubric), config, context)
+
+    threshold = _parse_consistency_threshold(config)
+    outcomes = await asyncio.gather(
+        *(_judge(grader, prompt_for_rubric(variant), config, context) for variant in variants),
+        return_exceptions=True,
+    )
+
+    if isinstance(outcomes[0], BaseException):
+        raise outcomes[0]
+    base_result = outcomes[0]
+
+    valid: list[GradeResult] = [base_result]
+    variant_errors: list[str] = []
+    for outcome in outcomes[1:]:
+        if isinstance(outcome, BaseException):
+            variant_errors.append(f"{type(outcome).__name__}: {outcome}"[:300])
+        else:
+            valid.append(outcome)
+
+    if len(valid) < 2:
+        raise RuntimeError(
+            f"consistency check failed for all variant rubrics: {variant_errors[0]}"
+        )
+
+    variant_scores = [r.score for r in valid]
+    variant_std = statistics.pstdev(variant_scores)
+    spread = max(variant_scores) - min(variant_scores)
+    detail = {
+        **base_result.detail,
+        "variant_scores": variant_scores,
+        "variant_std": variant_std,
+        "consistency_warning": spread > threshold,
+    }
+    if variant_errors:
+        detail["variant_errors"] = variant_errors
+
+    return GradeResult(
+        score=base_result.score,
+        detail=detail,
+        reasoning=base_result.reasoning,
+        tokens_in=_sum_tokens(valid, "tokens_in"),
+        tokens_out=_sum_tokens(valid, "tokens_out"),
+        model=base_result.model,
+    )
+
+
 async def _judge(grader: str, prompt: str, config: dict, context: GradeContext) -> GradeResult:
     """Run 1 or more judge calls and aggregate by majority vote when samples > 1."""
     samples = _parse_samples(config)
@@ -473,16 +580,22 @@ class AccuracyJudge:
     async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
         if context.expected_output is None:
             return GradeResult(0.0, {"reason": "item has no expected_output to judge against"})
-        prompt = (
-            "You are grading an AI system's answer against a reference answer.\n\n"
-            f"Question / input:\n{_text(context.input)}\n\n"
-            f"Reference answer:\n{_text(context.expected_output)}\n\n"
-            f"Answer to grade:\n{_text(output)}\n\n"
+        base_rubric = (
             "Score 1.0 if the answer conveys the same substance as the reference, "
             "0.0 if it contradicts it or misses the point, and a value in between "
             "for partial matches. Wording may differ; judge meaning, not phrasing."
         )
-        return await _judge(self.name, prompt, config, context)
+
+        def build_prompt(rubric: str) -> str:
+            return (
+                "You are grading an AI system's answer against a reference answer.\n\n"
+                f"Question / input:\n{_text(context.input)}\n\n"
+                f"Reference answer:\n{_text(context.expected_output)}\n\n"
+                f"Answer to grade:\n{_text(output)}\n\n"
+                f"{rubric}"
+            )
+
+        return await _judge_with_consistency(self.name, base_rubric, build_prompt, config, context)
 
 
 class HallucinationJudge:
@@ -493,16 +606,22 @@ class HallucinationJudge:
         chunks = context.chunks or []
         if not chunks:
             return GradeResult(0.0, {"reason": "no retrieved context supplied to judge against"})
-        prompt = (
-            "You are checking whether an AI answer is grounded in the provided context.\n\n"
-            f"Context:\n{_text(chunks)}\n\n"
-            f"Answer:\n{_text(output)}\n\n"
+        base_rubric = (
             "Score 1.0 if every claim in the answer is supported by the context, "
             "0.0 if the answer asserts things the context does not support, and a "
             "value in between when only some claims are grounded. Do not penalize "
             "the answer for omitting context."
         )
-        return await _judge(self.name, prompt, config, context)
+
+        def build_prompt(rubric: str) -> str:
+            return (
+                "You are checking whether an AI answer is grounded in the provided context.\n\n"
+                f"Context:\n{_text(chunks)}\n\n"
+                f"Answer:\n{_text(output)}\n\n"
+                f"{rubric}"
+            )
+
+        return await _judge_with_consistency(self.name, base_rubric, build_prompt, config, context)
 
 
 class ToneJudge:
@@ -511,15 +630,21 @@ class ToneJudge:
 
     async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
         desired = config.get("tone", "professional and helpful")
-        prompt = (
-            f"You are judging whether a piece of text matches a requested tone.\n\n"
-            f"Requested tone: {desired}\n\n"
-            f"Text:\n{_text(output)}\n\n"
+        base_rubric = (
             "Score 1.0 if the text fully matches the requested tone, 0.0 if it "
             "clearly does not, and a value in between for a partial match. Judge "
             "tone only — not factual accuracy."
         )
-        return await _judge(self.name, prompt, config, context)
+
+        def build_prompt(rubric: str) -> str:
+            return (
+                f"You are judging whether a piece of text matches a requested tone.\n\n"
+                f"Requested tone: {desired}\n\n"
+                f"Text:\n{_text(output)}\n\n"
+                f"{rubric}"
+            )
+
+        return await _judge_with_consistency(self.name, base_rubric, build_prompt, config, context)
 
 
 class CustomJudge:
@@ -530,15 +655,18 @@ class CustomJudge:
         rubric = (config.get("rubric") or "").strip()
         if not rubric:
             return GradeResult(0.0, {"reason": "custom judge requires a rubric"})
-        prompt = (
-            "You are grading an AI system's output against a rubric.\n\n"
-            f"Rubric:\n{rubric}\n\n"
-            f"Input:\n{_text(context.input)}\n\n"
-            f"Output to grade:\n{_text(output)}\n\n"
-            "Score 1.0 if the output fully satisfies the rubric, 0.0 if it fails "
-            "it entirely, and a value in between for partial satisfaction."
-        )
-        return await _judge(self.name, prompt, config, context)
+
+        def build_prompt(active_rubric: str) -> str:
+            return (
+                "You are grading an AI system's output against a rubric.\n\n"
+                f"Rubric:\n{active_rubric}\n\n"
+                f"Input:\n{_text(context.input)}\n\n"
+                f"Output to grade:\n{_text(output)}\n\n"
+                "Score 1.0 if the output fully satisfies the rubric, 0.0 if it fails "
+                "it entirely, and a value in between for partial satisfaction."
+            )
+
+        return await _judge_with_consistency(self.name, rubric, build_prompt, config, context)
 
 
 class MastFailureClassifier:
@@ -615,6 +743,30 @@ class TrailIssueLocalizer:
         )
 
 
+class PairwiseJudge:
+    name = "pairwise_judge"
+    kind = "judge"
+    compares_expected = True
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        baseline, source = (context.metadata or {}).get("baseline_output"), "baseline_output"
+        if baseline is None:
+            baseline, source = context.expected_output, "expected_output"
+        if baseline is None:
+            raise ValueError("pairwise_judge needs metadata.baseline_output or an expected_output")
+        # Same default as `summarize`, so `passed` agrees with the run's pass rate.
+        threshold = float(config.get("threshold", 0.5))
+        result = await judge_pairwise(
+            context.input, output, baseline, config.get("rubric"), config, context
+        )
+        result.detail.update(
+            baseline=source, threshold=threshold, passed=result.score >= threshold
+        )
+        # Matching expected_output means nothing unless that is what it was compared with.
+        result.compares_expected = source == "expected_output"
+        return result
+
+
 BUILTINS = (
     AccuracyJudge(),
     HallucinationJudge(),
@@ -622,4 +774,5 @@ BUILTINS = (
     CustomJudge(),
     MastFailureClassifier(),
     TrailIssueLocalizer(),
+    PairwiseJudge(),
 )

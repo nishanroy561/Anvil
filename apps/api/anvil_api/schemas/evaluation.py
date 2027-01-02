@@ -91,6 +91,11 @@ class PromoteResult(BaseModel):
     skipped: int  # traces not found in this project, or already promoted here
 
 
+class SessionPromoteRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=256)
+    expected_output: Any | None = None
+
+
 # Shared with `schemas/prompts.py`, so a saved prompt always fits an eval target.
 Temperature = Annotated[float, Field(ge=0, le=2)]
 MaxTokens = Annotated[int, Field(ge=1, le=32_000)]
@@ -269,6 +274,8 @@ class GraderComparison(BaseModel):
     delta: float | None
     ci: list[float] | None
     p_value: float | None
+    p_adjusted_holm: float | None = None
+    p_adjusted_bh: float | None = None
     significant: bool
     verdict: Literal["improved", "regressed", "inconclusive"]
     reason: str | None
@@ -314,6 +321,7 @@ class RunComparison(BaseModel):
     compared_items: int
     partial: bool
     graders: list[GraderComparison]
+    multiple_testing: str | None = None
     latency: LatencyComparison
     cost: CostComparison
     warnings: list[RunWarning] = Field(default_factory=list)
@@ -330,3 +338,14 @@ class PowerEstimateOut(BaseModel):
     power: float
     correlation: float | None = None
     note: str
+
+
+class ParetoRunOut(BaseModel):
+    """Completed eval run annotated with Pareto optimality on quality, latency, and cost."""
+
+    id: uuid.UUID
+    name: str | None
+    quality: float | None
+    p95_latency_ms: float | None
+    mean_cost_usd: float | None
+    is_pareto_optimal: bool

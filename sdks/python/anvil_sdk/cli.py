@@ -24,6 +24,8 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
+from ._client import MAX_BATCH
+
 DEFAULT_BASE_URL = "http://localhost:8000"
 POLL_INTERVAL_S = 3.0
 DEFAULT_TIMEOUT_S = 1800.0
@@ -114,7 +116,13 @@ def validate_config(config: dict, path: str) -> None:
             raise CliError(f"{path}: unknown limit {key!r}; use one of {known}")
 
 
-def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
+def build_run_body(
+    config: dict,
+    dataset_id: str,
+    name: str | None,
+    *,
+    prompt_version_id: str | None = None,
+) -> dict:
     """Turn the config file into a `POST /v1/eval-runs` body."""
     target = dict(config.get("target") or {})
     prompt_file = target.pop("prompt_file", None)
@@ -128,7 +136,21 @@ def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
             raise CliError(f"couldn't read prompt_file {prompt_file!r}: {exc}") from exc
 
     target.setdefault("mode", "generate")
-    if target["mode"] == "generate" and not target.get("model"):
+    if prompt_version_id is not None:
+        try:
+            prompt_version_id = str(uuid.UUID(prompt_version_id))
+        except ValueError as exc:
+            raise CliError("--prompt-version-id must be a valid UUID") from exc
+        if target["mode"] == "rescore":
+            raise CliError("--prompt-version-id cannot be used in rescore mode")
+        if target.get("prompt") is not None:
+            raise CliError("use either --prompt-version-id or target.prompt, not both")
+
+    if (
+        target["mode"] == "generate"
+        and not target.get("model")
+        and prompt_version_id is None
+    ):
         raise CliError("target.mode is 'generate' but no target.model is set")
 
     graders = config.get("graders") or []
@@ -148,6 +170,7 @@ def build_run_body(config: dict, dataset_id: str, name: str | None) -> dict:
         "name": name or config.get("name") or f"ci-{int(time.time())}",
         "target": target,
         "graders": normalised,
+        **({"prompt_version_id": prompt_version_id} if prompt_version_id is not None else {}),
     }
 
 
@@ -249,6 +272,9 @@ class Api:
         return self._check(
             self._client.get(f"/v1/projects/{project_id}/eval-runs", params=params or None)
         )
+
+    def ingest_traces(self, traces: list[dict]) -> dict:
+        return self._check(self._client.post("/v1/ingest/traces", json={"traces": traces}))
 
     def close(self) -> None:
         self._client.close()
@@ -529,6 +555,8 @@ def print_markdown_results(
         g["grader"]: g["verdict"] for g in (comparison or {}).get("graders", [])
     }
     print(f"## Anvil evaluation - {verdict}\n", file=out)
+    if run.get("prompt_version_id"):
+        print(f"Prompt version ID: `{run['prompt_version_id']}`\n", file=out)
     print("| Grader | Mean score | Gate | Run p95 (ms) | Run cost (USD) | Run |", file=out)
     print("| --- | ---: | --- | ---: | ---: | --- |", file=out)
     for name, grader in sorted(graders.items()):
@@ -565,7 +593,9 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
     dataset_id = args.dataset or config.get("dataset")
     if not dataset_id:
         raise CliError("no dataset: pass --dataset or set 'dataset' in the config")
-    body = build_run_body(config, dataset_id, args.name)
+    body = build_run_body(
+        config, dataset_id, args.name, prompt_version_id=args.prompt_version_id
+    )
     # Flags win one by one, so overriding one limit keeps the others from the file.
     thresholds = {**(config.get("min_score") or {}), **parse_thresholds(args.min_score or [])}
     limits = {
@@ -589,6 +619,8 @@ def cmd_eval_run(args: argparse.Namespace, out) -> int:
 
         if not quiet:
             print(f"run {run['id']} created ({run['total']} items)", file=out)
+            if run.get("prompt_version_id"):
+                print(f"Prompt version ID: {run['prompt_version_id']}", file=out)
         if not args.wait:
             if args.json:
                 _emit_json(
@@ -895,6 +927,45 @@ def cmd_evals_list(args: argparse.Namespace, out) -> int:
     return EXIT_OK
 
 
+def _load_trace_batch(path: str) -> list[dict]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            payload = json.load(fh)
+    except OSError as exc:
+        raise CliError(f"couldn't read trace file {path!r}: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise CliError(f"{path!r} is not valid JSON: {exc}") from exc
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("traces"), list):
+        raise CliError(f"{path!r} must be a JSON object with a 'traces' array")
+    traces = payload["traces"]
+    if not all(isinstance(item, dict) for item in traces):
+        raise CliError(f"{path!r} 'traces' entries must be JSON objects")
+    return traces
+
+
+def cmd_test_upload_traces(args: argparse.Namespace, out) -> int:
+    traces = _load_trace_batch(args.file)
+    if not traces:
+        print("no traces to upload", file=out)
+        return EXIT_OK
+
+    base_url, api_key = _resolve_api_config(args)
+    api = Api(base_url, api_key)
+    batches = 0
+    try:
+        for start in range(0, len(traces), MAX_BATCH):
+            api.ingest_traces(traces[start : start + MAX_BATCH])
+            batches += 1
+    finally:
+        api.close()
+
+    trace_word = "trace" if len(traces) == 1 else "traces"
+    batch_word = "batch" if batches == 1 else "batches"
+    print(f"uploaded {len(traces)} {trace_word} in {batches} {batch_word}", file=out)
+    return EXIT_OK
+
+
 def _add_connection_args(subparser: argparse.ArgumentParser) -> None:
     subparser.add_argument("--api-key", help="defaults to $ANVIL_API_KEY")
     subparser.add_argument("--base-url", help="defaults to $ANVIL_BASE_URL, else localhost:8000")
@@ -995,6 +1066,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="eval config file (default: ./anvil.yml if it exists, else ./eval.yaml)",
     )
     run.add_argument("--name", help="run name (default: from config, else ci-<timestamp>)")
+    run.add_argument("--prompt-version-id", help="saved prompt version UUID")
     run.add_argument("--wait", action="store_true", help="poll to completion and apply the gate")
     run.add_argument(
         "--min-score",
@@ -1070,6 +1142,17 @@ def build_parser() -> argparse.ArgumentParser:
     evals_list.add_argument("--json", action="store_true", help="output raw JSON")
     _add_connection_args(evals_list)
     evals_list.set_defaults(func=cmd_evals_list)
+
+    test_cmds = sub.add_parser("test", help="local test trace commands").add_subparsers(
+        dest="command", required=True
+    )
+    upload = test_cmds.add_parser(
+        "upload-traces",
+        help="upload exported InMemorySpanCollector traces to /v1/ingest/traces",
+    )
+    upload.add_argument("file", help="path to trace batch JSON file")
+    _add_connection_args(upload)
+    upload.set_defaults(func=cmd_test_upload_traces)
     return parser
 
 

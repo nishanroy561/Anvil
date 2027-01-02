@@ -1,5 +1,7 @@
 "use client";
 
+import { Fragment } from "react";
+
 import type { GraderComparison, RunComparison } from "@/lib/types";
 
 function pct(value: number | null): string {
@@ -30,6 +32,27 @@ export function verdictSentence(g: GraderComparison, nameA: string, nameB: strin
   }
   const direction = g.verdict === "improved" ? "raised" : "lowered";
   return `${nameB} ${direction} ${g.grader} ${pct(g.mean_a)} → ${pct(g.mean_b)} vs ${nameA} — significant, CI ${signed(g.ci?.[0] ?? null)} to ${signed(g.ci?.[1] ?? null)}.`;
+}
+
+/** How much more data an inconclusive comparison needs, or null when more data isn't the answer. */
+export function resolutionCallout(g: GraderComparison): string | null {
+  if (g.verdict !== "inconclusive") return null;
+  if (g.reason !== "insufficient_data" && g.reason !== "ci_contains_zero") return null;
+  const have = `This comparison has ${g.n}.`;
+  if (g.required_n != null && g.resolution_ratio != null && g.resolution_ratio < 1) {
+    // No verdict is given below 30 items, however small the spread is.
+    const needed = Math.max(g.required_n, 30).toLocaleString("en-US");
+    return `Need ~${needed} paired items to detect a 5% shift at 80% power. ${have}`;
+  }
+  return g.reason === "insufficient_data"
+    ? `Need at least 30 paired items before a difference can be called. ${have}`
+    : null;
+}
+
+/** Rounds down, so that an under-resolved 0.996 is never shown as 1.00. */
+function ratio(value: number | null | undefined): string {
+  if (value == null) return "—";
+  return value < 0.01 ? "<0.01" : (Math.floor(value * 100) / 100).toFixed(2);
 }
 
 const VERDICT_STYLE: Record<GraderComparison["verdict"], string> = {
@@ -73,58 +96,90 @@ export function GraderTable({ comparison }: { comparison: RunComparison }) {
                 Clusters
               </th>
             )}
+            <th
+              className="px-3 py-2 text-right font-medium"
+              title="Minimum detectable effect: the smallest true delta that this many items find 80% of the time"
+            >
+              MDE
+            </th>
+            <th
+              className="px-3 py-2 text-right font-medium"
+              title="Resolution ratio q = n / items needed to detect a 5% shift at 80% power. Below 1 there is too little data."
+            >
+              q
+            </th>
             <th className="px-3 py-2 font-medium">Verdict</th>
           </tr>
         </thead>
         <tbody>
-          {comparison.graders.map((g) => (
-            <tr key={g.grader} className="border-b border-line/50 align-top">
-              <td className="px-4 py-2.5">
-                <span className="font-mono text-2xs text-ink">{g.grader}</span>
-                {g.tautological_pairs > 0 && (
-                  <p className="mt-0.5 font-mono text-2xs text-status-warn">
-                    {g.tautological_pairs} of {g.n} graded against itself
-                  </p>
+          {comparison.graders.map((g) => {
+            const callout = resolutionCallout(g);
+            return (
+              <Fragment key={g.grader}>
+                <tr className={`align-top ${callout ? "" : "border-b border-line/50"}`}>
+                  <td className="px-4 py-2.5">
+                    <span className="font-mono text-2xs text-ink">{g.grader}</span>
+                    {g.tautological_pairs > 0 && (
+                      <p className="mt-0.5 font-mono text-2xs text-status-warn">
+                        {g.tautological_pairs} of {g.n} graded against itself
+                      </p>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {g.mean_a === null ? "—" : g.mean_a.toFixed(2)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {g.mean_b === null ? "—" : g.mean_b.toFixed(2)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums">
+                    <span
+                      className={
+                        g.delta === null || g.delta === 0
+                          ? "text-ink-muted"
+                          : g.delta > 0
+                            ? "text-status-ok"
+                            : "text-status-error"
+                      }
+                    >
+                      {signed(g.delta)}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {g.ci ? `${signed(g.ci[0])} … ${signed(g.ci[1])}` : "—"}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {g.p_value === null ? "—" : g.p_value < 0.001 ? g.p_value.toExponential(1) : g.p_value.toFixed(3)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {g.n}
+                  </td>
+                  {hasClusters && (
+                    <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                      {g.cluster_count ?? "—"}
+                    </td>
+                  )}
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {g.mde_80 == null ? "—" : g.mde_80.toFixed(2)}
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
+                    {ratio(g.resolution_ratio)}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    <VerdictChip g={g} />
+                  </td>
+                </tr>
+                {callout && (
+                  <tr className="border-b border-line/50">
+                    <td colSpan={hasClusters ? 11 : 10} className="px-4 pb-2.5">
+                      <p className="rounded border border-status-warn/30 bg-status-warn/5 px-2.5 py-1.5 text-xs text-status-warn">
+                        {callout}
+                      </p>
+                    </td>
+                  </tr>
                 )}
-              </td>
-              <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
-                {g.mean_a === null ? "—" : g.mean_a.toFixed(2)}
-              </td>
-              <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
-                {g.mean_b === null ? "—" : g.mean_b.toFixed(2)}
-              </td>
-              <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums">
-                <span
-                  className={
-                    g.delta === null || g.delta === 0
-                      ? "text-ink-muted"
-                      : g.delta > 0
-                        ? "text-status-ok"
-                        : "text-status-error"
-                  }
-                >
-                  {signed(g.delta)}
-                </span>
-              </td>
-              <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
-                {g.ci ? `${signed(g.ci[0])} … ${signed(g.ci[1])}` : "—"}
-              </td>
-              <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
-                {g.p_value === null ? "—" : g.p_value < 0.001 ? g.p_value.toExponential(1) : g.p_value.toFixed(3)}
-              </td>
-              <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
-                {g.n}
-              </td>
-              {hasClusters && (
-                <td className="px-3 py-2.5 text-right font-mono text-2xs tabular-nums text-ink-muted">
-                  {g.cluster_count ?? "—"}
-                </td>
-              )}
-              <td className="px-3 py-2.5">
-                <VerdictChip g={g} />
-              </td>
-            </tr>
-          ))}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>

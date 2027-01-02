@@ -1577,3 +1577,194 @@ def test_a_flag_does_not_hide_a_malformed_file(tmp_path, monkeypatch):
     config = {**GATED, "max_cost_usd": "cheap"}
     code, out, body = gate(tmp_path, monkeypatch, config, "--max-cost-usd", "1")
     assert (code, body) == (cli.EXIT_USAGE, None), out
+
+
+@pytest.mark.parametrize("output_args", [
+    [],
+    ["--format", "markdown"],
+    ["--json"],
+])
+@respx.mock
+def test_prompt_version_id_forwarded(tmp_path, output_args):
+    version_id = "44444444-4444-4444-4444-444444444444"
+    row = dict(run_row(), prompt_version_id=version_id)
+
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(
+        return_value=httpx.Response(201, json=row)
+    )
+
+    config = write_config(tmp_path, target={"mode": "generate"})
+    code, out = invoke(
+        base_args(config, "--prompt-version-id", version_id, *output_args)
+    )
+
+    assert code == cli.EXIT_OK, out
+    assert route.called
+    assert json.loads(route.calls.last.request.content)["prompt_version_id"] == version_id
+    if "--json" in output_args:
+        assert json.loads(out)["run"]["prompt_version_id"] == version_id
+    else:
+        assert version_id in out
+
+
+@pytest.mark.parametrize("version_id", ["invalid", "", "1234"])
+@respx.mock
+def test_invalid_prompt_version_id(tmp_path, version_id):
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(
+        return_value=httpx.Response(201, json=run_row())
+    )
+    config = write_config(tmp_path, target={"mode": "generate"})
+
+    code, out = invoke(base_args(config, "--prompt-version-id", version_id))
+
+    assert code == cli.EXIT_USAGE
+    assert "valid UUID" in out
+    assert not route.called
+
+
+@respx.mock
+def test_prompt_version_id_is_optional(tmp_path):
+    route = respx.post(f"{BASE}/v1/eval-runs").mock(
+        return_value=httpx.Response(201, json=run_row())
+    )
+
+    code, out = invoke(base_args(write_config(tmp_path)))
+
+    assert code == cli.EXIT_OK, out
+    assert "prompt_version_id" not in json.loads(route.calls.last.request.content)
+
+
+# ------------------------------------------------------- test upload-traces
+
+
+def _sample_trace(index=0):
+    return {
+        "id": f"00000000-0000-0000-0000-{index:012d}",
+        "name": f"test-run-{index}",
+        "status": "ok",
+        "started_at": "2027-01-02T00:00:00+00:00",
+        "ended_at": "2027-01-02T00:00:01+00:00",
+        "spans": [],
+    }
+
+
+def _write_batch(tmp_path, traces, name="traces.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"traces": traces}), encoding="utf-8")
+    return path
+
+
+@respx.mock
+def test_upload_traces_happy_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANVIL_API_KEY", KEY)
+    monkeypatch.setenv("ANVIL_BASE_URL", BASE)
+    traces = [_sample_trace(1)]
+    batch_file = _write_batch(tmp_path, traces)
+    route = respx.post(f"{BASE}/v1/ingest/traces").mock(
+        return_value=httpx.Response(202, json={"accepted": 1})
+    )
+
+    code, text = invoke(["test", "upload-traces", str(batch_file)])
+
+    assert code == cli.EXIT_OK, text
+    assert "uploaded 1 trace in 1 batch" in text
+    assert route.call_count == 1
+    assert route.calls[0].request.headers["authorization"] == f"Bearer {KEY}"
+    assert json.loads(route.calls[0].request.content) == {"traces": traces}
+
+
+@respx.mock
+def test_upload_traces_chunks_large_batches(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANVIL_API_KEY", KEY)
+    monkeypatch.setenv("ANVIL_BASE_URL", BASE)
+    traces = [_sample_trace(i) for i in range(501)]
+    batch_file = _write_batch(tmp_path, traces)
+    route = respx.post(f"{BASE}/v1/ingest/traces").mock(
+        return_value=httpx.Response(202, json={"accepted": 500})
+    )
+
+    code, text = invoke(["test", "upload-traces", str(batch_file)])
+
+    assert code == cli.EXIT_OK, text
+    assert "uploaded 501 traces in 2 batches" in text
+    assert route.call_count == 2
+    assert len(json.loads(route.calls[0].request.content)["traces"]) == 500
+    assert len(json.loads(route.calls[1].request.content)["traces"]) == 1
+
+
+@respx.mock
+def test_upload_traces_empty_batch_exits_zero_without_http_call(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    batch_file = _write_batch(tmp_path, [])
+    route = respx.post(f"{BASE}/v1/ingest/traces").mock(
+        return_value=httpx.Response(202, json={"accepted": 0})
+    )
+
+    code, text = invoke(["test", "upload-traces", str(batch_file)])
+
+    assert code == cli.EXIT_OK, text
+    assert "no traces to upload" in text
+    assert route.call_count == 0
+
+
+def test_upload_traces_missing_api_key_exits_usage(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    batch_file = _write_batch(tmp_path, [_sample_trace(1)])
+
+    code, text = invoke(["test", "upload-traces", str(batch_file), "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in text
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("{bad json", "not valid JSON"),
+        ("[]", "with a 'traces' array"),
+        ('{"traces": "nope"}', "with a 'traces' array"),
+        ('{"traces": ["not-an-object"]}', "must be JSON objects"),
+    ],
+)
+def test_upload_traces_rejects_invalid_files(tmp_path, monkeypatch, content, expected):
+    monkeypatch.setenv("ANVIL_API_KEY", KEY)
+    bad = tmp_path / "bad.json"
+    bad.write_text(content, encoding="utf-8")
+
+    code, text = invoke(["test", "upload-traces", str(bad), "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert expected in text
+
+
+def test_upload_traces_missing_file_exits_usage(monkeypatch):
+    monkeypatch.setenv("ANVIL_API_KEY", KEY)
+
+    code, text = invoke(["test", "upload-traces", "missing-traces.json", "--base-url", BASE])
+
+    assert code == cli.EXIT_USAGE
+    assert "couldn't read trace file" in text
+
+
+@respx.mock
+def test_upload_traces_http_and_network_errors_exit_usage(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANVIL_API_KEY", KEY)
+    monkeypatch.setenv("ANVIL_BASE_URL", BASE)
+    batch_file = _write_batch(tmp_path, [_sample_trace(1)])
+
+    respx.post(f"{BASE}/v1/ingest/traces").mock(
+        return_value=httpx.Response(401, json={"error": {"message": "Invalid API key"}})
+    )
+    code, text = invoke(["test", "upload-traces", str(batch_file)])
+    assert code == cli.EXIT_USAGE
+    assert "Invalid API key" in text
+    assert KEY not in text
+    assert "Traceback" not in text
+
+    respx.post(f"{BASE}/v1/ingest/traces").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
+    code, text = invoke(["test", "upload-traces", str(batch_file)])
+    assert code == cli.EXIT_USAGE
+    assert "ConnectError" in text
+    assert "Traceback" not in text

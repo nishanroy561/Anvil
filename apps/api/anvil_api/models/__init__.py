@@ -5,6 +5,7 @@ from .evaluation import (
     DatasetItem,
     DatasetSnapshot,
     DatasetSnapshotItem,
+    EvalCache,
     EvalResult,
     EvalRun,
     EvalSchedule,
@@ -18,6 +19,7 @@ __all__ = [
     "Organization", "User", "Project", "ApiKey", "OrgUsage",
     "Trace", "Span", "Feedback",
     "Dataset", "DatasetItem", "DatasetSnapshot", "DatasetSnapshotItem", "EvalRun", "EvalSchedule", "EvalResult",
+    "EvalCache",
     "PromptTemplate", "PromptVersion",
     "AlertRule", "AlertEvent", "AlertDelivery", "MonitorConfig", "MonitorScore",
 ]

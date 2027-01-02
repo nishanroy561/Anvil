@@ -18,11 +18,12 @@ from anvil_worker.sampler import Sampler, is_due, run_monitor, sample
 from anvil_worker.tables import (
     alert_events,
     alert_rules,
+    datasets,
     monitor_configs,
     monitor_scores,
     traces,
 )
-from sqlalchemy import insert, select, text
+from sqlalchemy import insert, select, text, update
 
 from .conftest import requires_services
 
@@ -111,6 +112,41 @@ async def events_for(rule_id):
         return [dict(r) for r in rows.mappings()]
 
 
+# ---- pairwise judge ---------------------------------------------------------
+
+
+async def test_pairwise_judge_needs_a_baseline_in_the_trace_metadata(project_factory):
+    """Live traffic has no expected_output, so only `baseline_output` can be used."""
+    project_id = await project_factory()
+    with_baseline, without = await make_traces(project_id, n=2)
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(traces)
+            .where(traces.c.id == with_baseline)
+            .values(metadata={"baseline_output": "old"})
+        )
+    monitor = await make_monitor(
+        project_id, graders=[{"name": "pairwise_judge", "config": {"rubric": "Be correct."}}]
+    )
+    prompts = []
+
+    class CandidateWins:
+        async def ainvoke(self, prompt):
+            prompts.append(prompt)
+            winner = "A" if "Answer A:\nfine" in prompt else "B"
+            return {"winner": winner, "reasoning": "better"}
+
+    assert await run_monitor(monitor, lambda _m: CandidateWins()) == 2
+
+    async with engine.begin() as conn:
+        rows = (await conn.execute(select(monitor_scores.c.trace_id, monitor_scores.c.scores))).all()
+    scores = {r.trace_id: r.scores["pairwise_judge"] for r in rows}
+    assert scores[with_baseline]["score"] == 1.0
+    assert scores[with_baseline]["detail"]["baseline"] == "baseline_output"
+    assert "baseline_output" in scores[without]["error"]
+    assert len(prompts) == 2, "the trace without a baseline must not cost a judge call"
+
+
 # ---- scheduling -------------------------------------------------------------
 
 
@@ -154,6 +190,42 @@ def test_sampling_is_capped_per_run():
     """A traffic spike must not become a judge bill."""
     rows = [{"id": i} for i in range(10_000)]
     assert len(sample(rows, 1.0)) == sampler_mod.MAX_PER_RUN
+
+
+async def test_monitor_config_exposes_anchor_and_drift_fields(project_factory):
+    project_id = await project_factory()
+    monitor = await make_monitor(project_id)
+    assert monitor["anchor_dataset_id"] is None
+    assert monitor["anchor_cadence_minutes"] is None
+    assert monitor["drift_mode"] == "threshold"
+
+    dataset_id = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            insert(datasets).values(
+                id=dataset_id,
+                project_id=project_id,
+                name="anchors",
+                created_at=now(),
+            )
+        )
+        await conn.execute(
+            update(monitor_configs)
+            .where(monitor_configs.c.id == monitor["id"])
+            .values(
+                anchor_dataset_id=dataset_id,
+                anchor_cadence_minutes=15,
+                drift_mode="e_process",
+            )
+        )
+        row = (
+            await conn.execute(
+                select(monitor_configs).where(monitor_configs.c.id == monitor["id"])
+            )
+        ).mappings().one()
+    assert row["anchor_dataset_id"] == dataset_id
+    assert row["anchor_cadence_minutes"] == 15
+    assert row["drift_mode"] == "e_process"
 
 
 async def test_a_monitor_scores_recent_traces(project_factory):

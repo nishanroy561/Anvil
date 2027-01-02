@@ -52,6 +52,10 @@ Set it correctly and Anvil will tell operators when your grader is measuring
 nothing. Leave it off and an unaware plugin is simply never flagged, which is the
 safe default but also a missed warning.
 
+If what you compare against changes per item, set `compares_expected` on the result
+to `True` or `False` to override the grader's setting for that item. Leave it out or
+`None` to keep the grader's setting.
+
 **`context`** carries `input`, `expected_output`, `chunks`, `metadata`, `spans`,
 and `model_factory`. Use `model_factory` for anything LLM-backed — it hands you a
 configured LangChain model, so a plugin never manages credentials or has to know
