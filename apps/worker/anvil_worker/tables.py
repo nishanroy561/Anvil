@@ -201,6 +201,9 @@ monitor_configs = Table(
     Column("enabled", Boolean, nullable=False),
     Column("last_run_at", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True)),
+    Column("anchor_dataset_id", Uuid),
+    Column("anchor_cadence_minutes", Integer),
+    Column("drift_mode", String(16), nullable=False, server_default="threshold"),
 )
 
 monitor_scores = Table(
