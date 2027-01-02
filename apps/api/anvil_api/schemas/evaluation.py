@@ -91,6 +91,11 @@ class PromoteResult(BaseModel):
     skipped: int  # traces not found in this project, or already promoted here
 
 
+class SessionPromoteRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=256)
+    expected_output: Any | None = None
+
+
 # Shared with `schemas/prompts.py`, so a saved prompt always fits an eval target.
 Temperature = Annotated[float, Field(ge=0, le=2)]
 MaxTokens = Annotated[int, Field(ge=1, le=32_000)]

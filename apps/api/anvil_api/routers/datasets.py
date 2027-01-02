@@ -47,6 +47,7 @@ from ..schemas.evaluation import (
     DatasetUpdate,
     PromoteRequest,
     PromoteResult,
+    SessionPromoteRequest,
 )
 from ..services.dataset_import import ImportFormat, parse_import, read_import
 
@@ -512,6 +513,66 @@ async def import_items(
     session.add_all(new_items)
     await session.commit()
     return DatasetImportResult(imported=len(new_items), duplicates=len(duplicates), errors=errors)
+
+
+@router.post(
+    "/datasets/{dataset_id}/items/from-session",
+    response_model=DatasetItemOut,
+    status_code=201,
+)
+async def promote_session(
+    dataset_id: uuid.UUID,
+    body: SessionPromoteRequest,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """Promote one project-owned session into a single dataset item."""
+    dataset = await owned_dataset(dataset_id, caller, session)
+    traces = list(
+        (
+            await session.scalars(
+                select(Trace)
+                .where(
+                    Trace.project_id == dataset.project_id,
+                    Trace.session_id == body.session_id,
+                )
+                .order_by(Trace.started_at.asc(), Trace.id.asc())
+            )
+        ).all()
+    )
+    if not traces:
+        raise NOT_FOUND
+
+    final = traces[-1]
+    provided_reference = "expected_output" in body.model_fields_set
+    item = DatasetItem(
+        dataset_id=dataset.id,
+        input={
+            "turns": [
+                {"input": trace.input, "output": trace.output} for trace in traces
+            ]
+        },
+        expected_output=body.expected_output if provided_reference else final.output,
+        meta={
+            "promoted_from_session": body.session_id,
+            "promoted_from_trace": str(final.id),
+            "trace_name": final.name,
+            "recorded_output": final.output,
+            "expected_output_edited": provided_reference,
+        },
+        source_trace_id=final.id,
+    )
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return DatasetItemOut(
+        id=item.id,
+        dataset_id=item.dataset_id,
+        input=item.input,
+        expected_output=item.expected_output,
+        metadata=item.meta,
+        source_trace_id=item.source_trace_id,
+    )
 
 
 @router.patch("/dataset-items/{item_id}", response_model=DatasetItemOut)
