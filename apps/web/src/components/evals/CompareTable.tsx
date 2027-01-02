@@ -21,7 +21,7 @@ export function verdictSentence(g: GraderComparison, nameA: string, nameB: strin
         return `${g.grader}: both runs graded each output against itself, so neither number measured anything. Edit the dataset's expected outputs, or run against a target model.`;
       case "insufficient_data": {
         const unitCount = g.cluster_count ?? g.n;
-        const unitLabel = g.cluster_count !== undefined ? "cluster" : "item";
+        const unitLabel = g.cluster_count != null ? "cluster" : "item";
         return `${g.grader}: not enough data to call it — ${unitCount} ${unitLabel}${unitCount === 1 ? "" : "s"} compared, and it takes at least 30 before a difference this size can be told apart from chance.`;
       }
       default:
@@ -51,7 +51,7 @@ function VerdictChip({ g }: { g: GraderComparison }) {
 }
 
 export function GraderTable({ comparison }: { comparison: RunComparison }) {
-  const hasClusters = comparison.graders.some((g) => g.cluster_count !== undefined);
+  const hasClusters = comparison.graders.some((g) => g.cluster_count != null);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[820px] border-collapse">

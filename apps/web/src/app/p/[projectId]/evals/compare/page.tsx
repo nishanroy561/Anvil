@@ -20,33 +20,52 @@ function CompareView({ projectId }: { projectId: string }) {
   const [runs, setRuns] = useState<{ a: EvalRun; b: EvalRun } | null>(null);
   const [diff, setDiff] = useState<DiffRow[] | null>(null);
   const [clusterBySession, setClusterBySession] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const load = () => {
+  useEffect(() => {
     if (!a || !b) return;
+    let cancelled = false;
     setError(null);
-    const clusterBy = clusterBySession ? "session_id" : undefined;
-    Promise.all([
-      compareEvalRuns(a, b, clusterBy),
-      getEvalRun(a),
-      getEvalRun(b),
-      getEvalResults(a),
-      getEvalResults(b),
-    ])
-      .then(([cmp, runA, runB, resA, resB]) => {
-        setComparison(cmp);
+    Promise.all([getEvalRun(a), getEvalRun(b), getEvalResults(a), getEvalResults(b)])
+      .then(([runA, runB, resA, resB]) => {
+        if (cancelled) return;
         setRuns({ a: runA, b: runB });
         setDiff(buildDiff(resA.items, resB.items));
       })
-      .catch((e) =>
+      .catch((e) => {
+        if (cancelled) return;
         setError(
           e?.message ??
             "Couldn't load the comparison. Both runs must exist and score the same dataset.",
-        ),
-      );
-  };
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [a, b, reloadKey]);
 
-  useEffect(load, [a, b, clusterBySession]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!a || !b) return;
+    let cancelled = false;
+    setError(null);
+    const clusterBy = clusterBySession ? "session_id" : undefined;
+    compareEvalRuns(a, b, clusterBy)
+      .then((cmp) => {
+        if (cancelled) return;
+        setComparison(cmp);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(
+          e?.message ??
+            "Couldn't load the comparison. Both runs must exist and score the same dataset.",
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [a, b, clusterBySession, reloadKey]);
 
   if (!a || !b) {
     return (
@@ -65,7 +84,7 @@ function CompareView({ projectId }: { projectId: string }) {
   if (error) {
     return (
       <div className="px-4 pt-3">
-        <ErrorNote message={error} onRetry={load} />
+        <ErrorNote message={error} onRetry={() => setReloadKey((k) => k + 1)} />
       </div>
     );
   }
