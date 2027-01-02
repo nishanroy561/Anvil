@@ -890,3 +890,19 @@ async def test_anchor_cadence_minutes_is_validated_on_update(tenant):
         )
         assert res.status_code == 200, res.text
         assert res.json()["anchor_cadence_minutes"] == valid
+
+
+async def test_anchor_scores_are_no_part_of_the_live_scores(tenant):
+    monitor = await make_monitor(tenant)
+    trace_id = await insert_trace(tenant.project_id)
+    await insert_score(monitor["id"], trace_id, {"tone": {"score": 1.0}})
+    await insert_score(
+        monitor["id"], trace_id, {"$anchor": {"item_id": "i", "scores": {"tone": {"score": 0.0}}}}
+    )
+
+    series = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/scores")).json()
+    assert series["graders"] == ["tone"]
+    assert [(b["mean_score"], b["sample_count"]) for b in series["buckets"]] == [(1.0, 1)]
+
+    samples = (await tenant.client.get(f"/v1/monitors/{monitor['id']}/samples")).json()
+    assert [s["scores"] for s in samples] == [{"tone": {"score": 1.0}}]

@@ -20,6 +20,7 @@ from .tables import (
     alert_deliveries,
     alert_events,
     alert_rules,
+    is_anchor_score,
     monitor_configs,
     monitor_scores,
     projects,
@@ -69,6 +70,7 @@ async def measure(rule: dict, now: datetime | None = None) -> float | None:
                 select(monitor_scores.c.scores).where(
                     monitor_scores.c.created_at >= since,
                     monitor_scores.c.monitor_id.in_(project_monitors),
+                    ~is_anchor_score(),
                 )
             )
             values: list[float] = []
@@ -146,6 +148,7 @@ async def eval_score_context(
             .where(
                 monitor_configs.c.project_id == rule["project_id"],
                 monitor_scores.c.created_at >= since,
+                ~is_anchor_score(),
             )
         )
 
