@@ -210,6 +210,74 @@ async def test_dataset_in_another_org_is_404_never_403(tenant_factory):
     assert (await theirs.client.get(f"/v1/datasets/{dataset['id']}")).status_code == 404
 
 
+async def test_clone_keeps_edited_reference_separate_from_recorded_output(tenant):
+    original = await make_dataset_with_items(tenant, 2)
+    source = original["id"]
+    trace_id = await insert_trace(tenant.project_id)
+    await tenant.client.post(f"/v1/datasets/{source}/promote", json={"trace_ids": [trace_id]})
+    url = f"/v1/datasets/{source}/items"
+    rows = (await tenant.client.get(url)).json()["items"]
+    promoted = next(row for row in rows if row["source_trace_id"])
+    await tenant.client.patch(
+        f"/v1/dataset-items/{promoted['id']}", json={"expected_output": "corrected"}
+    )
+    response = await tenant.client.post(f"/v1/projects/{tenant.project_id}/datasets/{source}/clone")
+    assert response.status_code == 201
+    clone = response.json()
+    assert clone["name"] == "Golden set (copy)"
+    assert clone["item_count"] == 3
+    copies = (await tenant.client.get(f"/v1/datasets/{clone['id']}/items")).json()["items"]
+    assert {row["id"] for row in rows}.isdisjoint(row["id"] for row in copies)
+    copied = next(row for row in copies if row["source_trace_id"] == trace_id)
+    assert copied["expected_output"] == "corrected"
+    assert copied["metadata"]["recorded_output"] == "because"
+    assert copied["input"] == promoted["input"]
+    assert (await tenant.client.delete(f"/v1/dataset-items/{copied['id']}")).status_code == 204
+    assert (await tenant.client.get(url)).json()["total"] == 3
+
+
+@pytest.mark.parametrize("name", ["Experiment", "  eXPERIMENT  "], ids=["same", "case-and-padding"])
+async def test_clone_rejects_taken_name(tenant, name):
+    source = await make_dataset(tenant)
+    await make_dataset(tenant, name="Experiment")
+    url = f"/v1/projects/{tenant.project_id}/datasets"
+    before = (await tenant.client.get(url)).json()
+
+    response = await tenant.client.post(f"{url}/{source['id']}/clone", json={"name": name})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "conflict"
+    assert (await tenant.client.get(url)).json() == before
+
+
+async def test_clone_rejects_repeated_default_name(tenant):
+    source = await make_dataset(tenant)
+    path = f"/v1/projects/{tenant.project_id}/datasets/{source['id']}/clone"
+    first = await tenant.client.post(path)
+    assert first.status_code == 201
+    assert first.json()["name"] == "Golden set (copy)"
+
+    repeated = await tenant.client.post(path)
+    assert repeated.status_code == 409, repeated.text
+    assert repeated.json()["error"]["code"] == "conflict"
+    renamed = await tenant.client.post(path, json={"name": "Second experiment"})
+    assert renamed.status_code == 201
+
+
+async def test_clone_empty_dataset_and_isolate_projects(tenant_factory):
+    mine, theirs = await tenant_factory(), await tenant_factory()
+    dataset = await make_dataset(mine)
+    path = f"/v1/projects/{mine.project_id}/datasets/{dataset['id']}/clone"
+    assert (await theirs.client.post(path)).status_code == 404
+    wrong = f"/v1/projects/{theirs.project_id}/datasets/{dataset['id']}/clone"
+    assert (await theirs.client.post(wrong)).status_code == 404
+    assert (await mine.client.post(path, json={"name": ""})).status_code == 422
+    res = await mine.client.post(path, json={"name": "Experiment"})
+    assert res.status_code == 201
+    assert res.json()["name"] == "Experiment"
+    assert res.json()["item_count"] == 0
+
+
 async def test_unknown_dataset_is_404(tenant):
     assert (await tenant.client.get(f"/v1/datasets/{uuid.uuid4()}")).status_code == 404
 
