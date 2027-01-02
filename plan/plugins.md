@@ -12,7 +12,7 @@
 | **Alert channels** | `anvil.alert_channels` | `name: str`, `config_schema: type[BaseModel]`, `async send(event, rule, config) -> None` | Phase 8 ([evaluation.md](evaluation.md) §6) |
 | **Model pricing** | `anvil.pricing` | `resolve(model: str) -> Pricing(in_per_mtok, out_per_mtok) \| None` | Phase 2 ([ingestion.md](ingestion.md) §4) |
 
-`context` for graders carries what judges need: expected_output, retrieved chunks, dataset-item metadata, and (for LLM-backed plugins) a configured LangChain model handle so plugins don't manage their own keys.
+`context` for graders carries what judges need: expected_output, retrieved chunks, dataset-item metadata, the trace's spans, and (for LLM-backed plugins) a configured LangChain model handle so plugins don't manage their own keys.
 
 ## 2. Registry & discovery
 

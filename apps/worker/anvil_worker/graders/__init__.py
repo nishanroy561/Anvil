@@ -41,6 +41,7 @@ class GradeContext:
     metadata: dict | None = None
     model_factory: Any = None
     cost_usd: float | None = None
+    # None when the steps are unknown, [] when there were none (trace_spans.py).
     spans: list[dict[str, Any]] | None = None
 
 
