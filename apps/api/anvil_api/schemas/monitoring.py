@@ -1,10 +1,13 @@
 """Monitor and alert schemas (plan/evaluation.md §6)."""
 
+import json
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+from ..services.dataset_import import check_json
 
 # Kept in sync with `anvil_worker/alerter.py`.
 Metric = Literal["error_rate", "cost", "latency_p95", "eval_score"]
@@ -158,6 +161,29 @@ class AlertDeliveryOut(BaseModel):
 
 class WebhookUpdate(BaseModel):
     alert_webhook_url: str | None = None
+
+
+# `alert_deliveries.channel` holds 64 characters.
+ChannelName = Annotated[str, Field(min_length=1, max_length=64)]
+MAX_CHANNELS_JSON = 16_384
+
+
+class AlertChannels(BaseModel):
+    """Plugin channel name -> the config its `send` receives."""
+
+    alert_channels: dict[ChannelName, dict[str, Any]] = Field(max_length=20)
+
+    # Messages here must not quote the config: it holds tokens.
+    @field_validator("alert_channels")
+    @classmethod
+    def _storable(cls, channels: dict) -> dict:
+        if "webhook" in channels:
+            raise ValueError("'webhook' is the built-in channel; set it with alert-webhook")
+        # If Postgres refused the value instead, the error it logs would hold the config.
+        check_json(channels)
+        if len(json.dumps(channels)) > MAX_CHANNELS_JSON:
+            raise ValueError(f"channel configs are limited to {MAX_CHANNELS_JSON} characters")
+        return channels
 
 
 class ChannelTestResult(BaseModel):

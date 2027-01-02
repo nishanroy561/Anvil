@@ -118,6 +118,29 @@ class MyChannel:
 `metric`, `comparison`, `threshold`, `window_minutes`, `project_id`. A
 `resolved_at` of `None` means the alert is firing; set means it recovered.
 
+#### Configuring a channel
+
+An installed channel receives a project's alerts once that project has a config for
+it, saved under the channel's `name`:
+
+```bash
+curl -X PUT "$ANVIL_URL/v1/projects/$PROJECT_ID/alert-channels" \
+  -H "Authorization: Bearer $ANVIL_API_KEY" -H "Content-Type: application/json" \
+  -d '{"alert_channels": {"my_channel": {"url": "https://alerts.example.com/hook"}}}'
+```
+
+- `send` gets that inner object as `config`, both when an alert fires and when it
+  resolves.
+- `PUT` replaces every plugin channel's config, and `{}` clears them. The built-in
+  `webhook` is separate: it is set with `PATCH /v1/projects/{id}/alert-webhook`.
+- Reading or changing the configs needs a session or a `full` API key, because they
+  can hold tokens.
+- A value is treated as a URL if its key ends in `url` or it contains `://`. It must
+  then be an `http(s)` URL for a public host, checked when saved and again before
+  each send, unless `ALLOW_PRIVATE_WEBHOOKS` is set.
+- The API cannot see which plugins the worker has installed. An alert for a name with
+  no installed channel is logged and marked as not notified.
+
 ### Pricing resolver
 
 ```python

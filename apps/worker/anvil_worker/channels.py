@@ -10,8 +10,8 @@ import asyncio
 import ipaddress
 import logging
 import socket
-from collections.abc import Awaitable, Callable
-from contextlib import contextmanager
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import urlparse
@@ -27,6 +27,8 @@ MAX_ATTEMPTS = 3
 RETRY_BACKOFF_S = (1.0, 2.0)
 TRANSIENT_STATUSES = frozenset({408, 429})
 SLACK_WEBHOOK_HOST = "hooks.slack.com"
+# Shorter config values are ordinary words, not secrets worth dropping log lines for.
+MIN_SECRET_LENGTH = 8
 
 
 class DeliveryError(RuntimeError):
@@ -54,16 +56,19 @@ class AlertChannel(Protocol):
 
 
 @contextmanager
-def _url_kept_out_of_logs(url: str):
-    def without_url(record: logging.LogRecord) -> bool:
-        return url not in record.getMessage()
+def _kept_out_of_logs(*secrets: str):
+    """httpx logs every request URL at INFO, and that URL can hold a token."""
+
+    def without_secrets(record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not any(secret in message for secret in secrets)
 
     httpx_logger = logging.getLogger("httpx")
-    httpx_logger.addFilter(without_url)
+    httpx_logger.addFilter(without_secrets)
     try:
         yield
     finally:
-        httpx_logger.removeFilter(without_url)
+        httpx_logger.removeFilter(without_secrets)
 
 
 def _validate_webhook_target(url: str, *, allow_private: bool = False) -> None:
@@ -275,7 +280,7 @@ class WebhookChannel:
             payload = _generic_webhook_payload(event, rule)
 
         try:
-            with _url_kept_out_of_logs(url):
+            with _kept_out_of_logs(url):
                 async with httpx.AsyncClient(
                     timeout=DEFAULT_TIMEOUT_S,
                     follow_redirects=False,
@@ -345,6 +350,39 @@ def get_channel(name: str) -> AlertChannel | None:
     return _channels.get(name)
 
 
+def _config_strings(config: dict) -> Iterator[tuple[str, str]]:
+    """Every string in a channel config, with the key it sits under."""
+    stack: list[tuple[str, object]] = [("", config)]
+    while stack:
+        key, value = stack.pop()
+        if isinstance(value, str):
+            yield key, value
+        elif isinstance(value, dict):
+            stack.extend(value.items())
+        elif isinstance(value, list):
+            stack.extend((key, item) for item in value)
+
+
+async def _send_to_plugin(channel: AlertChannel, event: dict, rule: dict, config: dict):
+    """A plugin's `send`, with the protection `WebhookChannel` applies to itself.
+
+    The API checked these URLs when they were saved, but a hostname can point
+    somewhere private by the time an alert fires.
+    """
+    strings = list(_config_strings(config))
+    for key, value in strings:
+        if key.lower().endswith("url") or "://" in value:
+            # An unresolvable host is the channel's own delivery error to report.
+            with suppress(socket.gaierror):
+                await asyncio.to_thread(
+                    _validate_webhook_target,
+                    value,
+                    allow_private=get_settings().allow_private_webhooks,
+                )
+    with _kept_out_of_logs(*(value for _, value in strings if len(value) >= MIN_SECRET_LENGTH)):
+        return await channel.send(event, rule, config)
+
+
 async def _attempt(
     channel: AlertChannel,
     event: dict,
@@ -353,10 +391,11 @@ async def _attempt(
 ) -> tuple[bool, int | None, str | None, bool]:
     """One send: (ok, status_code, sanitized error, worth retrying)."""
     try:
-        status = await asyncio.wait_for(
-            channel.send(event, rule, config),
-            timeout=DEFAULT_TIMEOUT_S,
-        )
+        if channel.name == WebhookChannel.name:
+            send = channel.send(event, rule, config)
+        else:
+            send = _send_to_plugin(channel, event, rule, config)
+        status = await asyncio.wait_for(send, timeout=DEFAULT_TIMEOUT_S)
     except TimeoutError:
         return False, None, "timed out", True
     except DeliveryError as exc:

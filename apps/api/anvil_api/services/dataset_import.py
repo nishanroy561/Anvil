@@ -37,7 +37,7 @@ async def read_import(request: Request) -> str:
         raise _invalid("Use a UTF-8 encoded file") from None
 
 
-def _check_json(value, depth: int = 0) -> None:
+def check_json(value, depth: int = 0) -> None:
     # JSONB rejects NUL, unpaired surrogate escapes and non-finite numbers.
     # Check a row before writing anything, so one bad row can't abort the batch.
     if depth > _MAX_JSON_DEPTH:
@@ -49,17 +49,17 @@ def _check_json(value, depth: int = 0) -> None:
         raise ValueError("JSON numbers must be finite")
     elif isinstance(value, list):
         for child in value:
-            _check_json(child, depth + 1)
+            check_json(child, depth + 1)
     elif isinstance(value, dict):
         for key, child in value.items():
-            _check_json(key, depth + 1)
-            _check_json(child, depth + 1)
+            check_json(key, depth + 1)
+            check_json(child, depth + 1)
 
 
 def _item(data: object) -> DatasetItemIn:
     if not isinstance(data, dict) or "input" not in data or data.keys() - _FIELDS:
         raise ValueError("Each row needs input and may include expected_output and metadata")
-    _check_json(data)
+    check_json(data)
     try:
         return DatasetItemIn.model_validate(data)
     except ValidationError:
