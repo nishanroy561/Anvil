@@ -100,7 +100,7 @@ class SessionTurn(TraceSummary):
     output: Any | None
 
 
-class SessionReplay(BaseModel):
+class SessionSummary(BaseModel):
     project_id: uuid.UUID
     session_id: str
     turn_count: int
@@ -109,10 +109,21 @@ class SessionReplay(BaseModel):
     total_tokens_in: int
     total_tokens_out: int
     error_count: int
-    feedback_negative: int = 0
-    feedback_positive: int = 0
+    error_cascade: bool
+    total_tokens: int
+    single_turn: bool = Field(description="One recorded turn; not proof of abandonment.")
     started_at: datetime | None = None
     ended_at: datetime | None = None
+
+
+class SessionListPage(BaseModel):
+    items: list[SessionSummary]
+    next_cursor: str | None
+
+
+class SessionReplay(SessionSummary):
+    feedback_negative: int = 0
+    feedback_positive: int = 0
     turns: list[SessionTurn]
 
 
