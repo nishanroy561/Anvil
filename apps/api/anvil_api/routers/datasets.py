@@ -542,6 +542,8 @@ async def import_items(
             input=item.input,
             expected_output=item.expected_output,
             meta=item.metadata,
+            human_verdict=item.human_verdict,
+            human_score=item.human_score,
         )
         for index, item in enumerate(items)
         if index not in duplicates

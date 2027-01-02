@@ -405,6 +405,7 @@ KEY_ROUTES = {
     "POST /v1/datasets/{dataset_id}/items/from-session": FULL,
     "POST /v1/projects/{project_id}/datasets/{dataset_id}/clone": FULL,
     "POST /v1/projects/{project_id}/datasets/{dataset_id}/items/import": FULL,
+    "PATCH /v1/datasets/{dataset_id}/items/{item_id}": FULL,
     "PATCH /v1/dataset-items/{item_id}": FULL,
     "DELETE /v1/dataset-items/{item_id}": FULL,
     "POST /v1/datasets/{dataset_id}/promote": FULL,
