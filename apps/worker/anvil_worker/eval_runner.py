@@ -8,6 +8,7 @@ excludes grader errors from grader means.
 import asyncio
 import json
 import logging
+import math
 import random
 import time
 import uuid
@@ -211,6 +212,40 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     }
 
 
+def _output_length(row: dict) -> int:
+    output = row.get("output")
+    if isinstance(output, dict) and set(output) == {"value"}:
+        output = output["value"]
+    return len(_as_text(output))
+
+
+def _average_ranks(values: list[float]) -> list[float]:
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        average = (i + j) / 2 + 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = average
+        i = j + 1
+    return ranks
+
+
+def _spearman(xs: list[float], ys: list[float]) -> float | None:
+    """Spearman correlation, or None for short lists and constant series."""
+    if len(xs) < 10:
+        return None
+    rx, ry = _average_ranks(xs), _average_ranks(ys)
+    mx = sum(rx) / len(rx)
+    my = sum(ry) / len(ry)
+    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
+    den = math.sqrt(sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry))
+    return num / den if den else None
+
+
 def summarize(rows: list[dict], graders: list[dict]) -> dict:
     """Compute per-grader means/pass-rates and run totals.
 
@@ -221,7 +256,7 @@ def summarize(rows: list[dict], graders: list[dict]) -> dict:
     for spec in graders:
         name = spec.get("name", "")
         threshold = float((spec.get("config") or {}).get("threshold", 0.5))
-        values, errored, tautological = [], 0, 0
+        values, lengths, errored, tautological = [], [], 0, 0
         for row in rows:
             entry = (row.get("scores") or {}).get(name)
             if entry is None:
@@ -232,12 +267,16 @@ def summarize(rows: list[dict], graders: list[dict]) -> dict:
             if entry.get("tautological"):
                 tautological += 1
             values.append(float(entry.get("score", 0.0)))
+            lengths.append(_output_length(row))
+        correlation = _spearman([float(n) for n in lengths], values)
         per_grader[name] = {
             "mean": (sum(values) / len(values)) if values else None,
             "pass_rate": (sum(1 for v in values if v >= threshold) / len(values)) if values else None,
             "scored_items": len(values),
             "errored_items": errored,
             "tautological_items": tautological,
+            "length_score_correlation": correlation,
+            "verbosity_bias": correlation is not None and correlation >= 0.5,
         }
 
     latencies = sorted(r["latency_ms"] for r in rows if r.get("latency_ms") is not None)
