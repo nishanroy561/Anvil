@@ -465,8 +465,14 @@ def check_composite_gates(
     return failures
 
 
-def check_regressions(comparison: dict, out, *, quiet: bool = False) -> list[str]:
-    """Fail only on a significant regression; inconclusive verdicts do not block."""
+def check_regressions(
+    comparison: dict,
+    out,
+    *,
+    quiet: bool = False,
+    allow_inconclusive: bool = True,
+) -> list[str]:
+    """Check paired comparison verdicts; optionally fail on inconclusive verdicts too."""
     failures = []
     if not quiet:
         partial_note = (
@@ -489,9 +495,245 @@ def check_regressions(comparison: dict, out, *, quiet: bool = False) -> list[str
                 print(f"  {g['grader']}: improved {detail}", file=out)
         else:
             reason = g.get("reason") or "inconclusive"
+            if not allow_inconclusive:
+                failures.append(
+                    f"{g['grader']} inconclusive ({reason}) {detail}; "
+                    "pass --allow-inconclusive to permit"
+                )
             if not quiet:
-                print(f"  {g['grader']}: inconclusive ({reason}) {detail}", file=out)
+                status = "inconclusive" if allow_inconclusive else "INCONCLUSIVE"
+                print(f"  {g['grader']}: {status} ({reason}) {detail}", file=out)
     return failures
+
+
+def _fmt_signed(value: float | None, digits: int = 3, *, prefix: str = "", suffix: str = "") -> str:
+    if value is None:
+        return "-"
+    sign = "+" if value >= 0 else "-"
+    return f"{sign}{prefix}{abs(value):.{digits}f}{suffix}"
+
+
+def _effective_gate_run(run: dict, comparison: dict) -> dict:
+    """Fill missing latency/cost summary metrics from comparison response when available."""
+    summary = dict(run.get("summary") or {})
+    latency = comparison.get("latency") or {}
+    cost = comparison.get("cost") or {}
+    if summary.get("p95_latency_ms") is None and latency.get("p95_b") is not None:
+        summary["p95_latency_ms"] = latency["p95_b"]
+    if summary.get("total_cost_usd") is None and cost.get("b") is not None:
+        summary["total_cost_usd"] = cost["b"]
+    return {**run, "summary": summary}
+
+
+def _print_gate_summary_table(
+    run: dict,
+    comparison: dict,
+    out,
+    *,
+    thresholds: dict[str, float],
+    max_p95_latency_ms: float | None,
+    max_cost_usd: float | None,
+    max_error_rate: float | None,
+    allow_inconclusive: bool,
+) -> None:
+    """Render an ASCII pass/fail summary table for `anvil eval gate`."""
+    partial_note = (
+        " (partial - the dataset changed between runs)" if comparison.get("partial") else ""
+    )
+    print(
+        f"comparing run {run['id']} against baseline "
+        f"{(comparison.get('run_a') or {}).get('id', '-')} "
+        f"({comparison.get('compared_items', 0)} items{partial_note})\n",
+        file=out,
+    )
+
+    rows: list[list[str]] = []
+    for g in comparison.get("graders", []):
+        verdict = g["verdict"]
+        reason = g.get("reason")
+        if verdict == "regressed":
+            status = "FAIL"
+            verdict_text = "regressed"
+        elif verdict == "improved":
+            status = "PASS"
+            verdict_text = "improved"
+        else:
+            status = "PASS" if allow_inconclusive else "FAIL"
+            verdict_text = f"inconclusive ({reason})" if reason else "inconclusive"
+            if allow_inconclusive:
+                verdict_text += " [allowed]"
+        rows.append(
+            [
+                f"grader:{g['grader']}",
+                _fmt(g.get("mean_a")),
+                _fmt(g.get("mean_b")),
+                _fmt_signed(g.get("delta")),
+                verdict_text,
+                status,
+            ]
+        )
+
+    summary = run.get("summary") or {}
+    graders = summary.get("graders") or {}
+    for grader, minimum in thresholds.items():
+        entry = graders.get(grader) or {}
+        mean = entry.get("mean")
+        failed = bool(check_thresholds(run, {grader: minimum}, out))
+        rows.append(
+            [
+                f"min_score:{grader}",
+                "-",
+                _fmt(mean),
+                "-",
+                f">= {minimum:.3f}",
+                "FAIL" if failed else "PASS",
+            ]
+        )
+
+    latency = comparison.get("latency") or {}
+    cost = comparison.get("cost") or {}
+
+    if max_p95_latency_ms is not None:
+        p95 = summary.get("p95_latency_ms")
+        p95_a = latency.get("p95_a")
+        p95_delta = latency.get("p95_delta")
+        failed = p95 is None or float(p95) > max_p95_latency_ms
+        rows.append(
+            [
+                "budget:p95_latency_ms",
+                "-" if p95_a is None else f"{float(p95_a):.2f}ms",
+                "missing" if p95 is None else f"{float(p95):.2f}ms",
+                _fmt_signed(p95_delta, 2, suffix="ms"),
+                f"<= {max_p95_latency_ms:.2f}ms",
+                "FAIL" if failed else "PASS",
+            ]
+        )
+
+    if max_cost_usd is not None:
+        total_cost = summary.get("total_cost_usd")
+        cost_a = cost.get("a")
+        cost_delta = cost.get("delta")
+        failed = total_cost is None or float(total_cost) > max_cost_usd
+        rows.append(
+            [
+                "budget:total_cost_usd",
+                "-" if cost_a is None else f"${float(cost_a):.6f}",
+                "missing" if total_cost is None else f"${float(total_cost):.6f}",
+                _fmt_signed(cost_delta, 6, prefix="$"),
+                f"<= ${max_cost_usd:.6f}",
+                "FAIL" if failed else "PASS",
+            ]
+        )
+
+    if max_error_rate is not None:
+        error_rate = _summary_error_rate(summary)
+        failed = error_rate is None or error_rate > max_error_rate
+        rows.append(
+            [
+                "budget:error_rate",
+                "-",
+                "missing" if error_rate is None else f"{error_rate:.3f}",
+                "-",
+                f"<= {max_error_rate:.3f}",
+                "FAIL" if failed else "PASS",
+            ]
+        )
+
+    if rows:
+        _print_table(
+            ["check", "baseline", "candidate", "delta", "verdict", "status"],
+            rows,
+            out,
+        )
+    else:
+        print("  (no grader results or budget checks)", file=out)
+
+
+def cmd_eval_gate(args: argparse.Namespace, out) -> int:
+    _validate_composite_limits(args)
+    thresholds = parse_thresholds(args.min_score or [])
+    base_url, api_key = _resolve_api_config(args)
+
+    api = Api(base_url, api_key)
+    try:
+        run = api.get_run(args.run)
+        if run.get("status") != "completed":
+            failure = f"run {run.get('status', 'unknown')}"
+            if args.json:
+                _emit_json(
+                    {
+                        "run_id": args.run,
+                        "baseline_run_id": args.compare,
+                        "run": run,
+                        "comparison": None,
+                        "allow_inconclusive": bool(args.allow_inconclusive),
+                        "passed": False,
+                        "exit_code": EXIT_RUN_INCOMPLETE,
+                        "failures": [failure],
+                    },
+                    out,
+                )
+            else:
+                print(f"FAIL: {failure}", file=out)
+            return EXIT_RUN_INCOMPLETE
+
+        comparison = api.compare(args.compare, args.run)
+    finally:
+        api.close()
+
+    effective_run = _effective_gate_run(run, comparison)
+    failures = check_regressions(
+        comparison,
+        out,
+        quiet=True,
+        allow_inconclusive=bool(args.allow_inconclusive),
+    )
+    failures += check_thresholds(effective_run, thresholds, out)
+    failures += check_composite_gates(
+        effective_run,
+        max_p95_latency_ms=args.max_p95_latency_ms,
+        max_cost_usd=args.max_cost_usd,
+        max_error_rate=args.max_error_rate,
+    )
+
+    passed = len(failures) == 0
+    exit_code = EXIT_OK if passed else EXIT_GATE_FAILED
+
+    if args.json:
+        _emit_json(
+            {
+                "run_id": args.run,
+                "baseline_run_id": args.compare,
+                "run": run,
+                "comparison": comparison,
+                "allow_inconclusive": bool(args.allow_inconclusive),
+                "passed": passed,
+                "exit_code": exit_code,
+                "failures": failures,
+            },
+            out,
+        )
+        return exit_code
+
+    _print_gate_summary_table(
+        effective_run,
+        comparison,
+        out,
+        thresholds=thresholds,
+        max_p95_latency_ms=args.max_p95_latency_ms,
+        max_cost_usd=args.max_cost_usd,
+        max_error_rate=args.max_error_rate,
+        allow_inconclusive=bool(args.allow_inconclusive),
+    )
+
+    if failures:
+        print("\nFAILED:", file=out)
+        for failure in failures:
+            print(f"  - {failure}", file=out)
+        return EXIT_GATE_FAILED
+
+    print("\nPASSED", file=out)
+    return EXIT_OK
 
 
 def _eval_run_payload(
@@ -1103,6 +1345,43 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--web-url", help="dashboard URL for Markdown links (or $ANVIL_WEB_URL)")
     _add_connection_args(run)
     run.set_defaults(func=cmd_eval_run)
+
+    gate = ev.add_parser(
+        "gate",
+        help="gate an existing eval run against a baseline run and latency/cost/error budgets",
+    )
+    gate.add_argument("--run", required=True, help="candidate eval run id to gate")
+    gate.add_argument("--compare", required=True, help="baseline eval run id to compare against")
+    gate.add_argument(
+        "--min-score",
+        action="append",
+        metavar="GRADER=VALUE",
+        help="fail if the candidate grader's mean is below VALUE; repeatable",
+    )
+    gate.add_argument(
+        "--max-p95-latency-ms",
+        type=float,
+        help="fail if candidate run p95_latency_ms exceeds VALUE",
+    )
+    gate.add_argument(
+        "--max-cost-usd",
+        type=float,
+        help="fail if candidate run total_cost_usd exceeds VALUE",
+    )
+    gate.add_argument(
+        "--max-error-rate",
+        type=float,
+        help="fail if candidate run error rate (0..1) exceeds VALUE",
+    )
+    gate.add_argument(
+        "--allow-inconclusive",
+        action="store_true",
+        help="allow inconclusive paired comparison verdicts without failing the gate",
+    )
+    gate.add_argument("--json", action="store_true", help="output raw JSON")
+    _add_connection_args(gate)
+    gate.set_defaults(func=cmd_eval_gate)
+
     traces = sub.add_parser("traces", help="trace commands").add_subparsers(
         dest="command", required=True
     )

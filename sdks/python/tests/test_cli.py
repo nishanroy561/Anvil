@@ -1768,3 +1768,304 @@ def test_upload_traces_http_and_network_errors_exit_usage(tmp_path, monkeypatch)
     assert code == cli.EXIT_USAGE
     assert "ConnectError" in text
     assert "Traceback" not in text
+
+
+# ------------------------------------------------------- eval gate --compare
+
+
+def _gate_comparison(
+    verdict="improved",
+    *,
+    reason=None,
+    mean_a=0.8,
+    mean_b=0.9,
+    p95_a=300.0,
+    p95_b=320.0,
+    cost_a=0.004,
+    cost_b=0.005,
+    partial=False,
+):
+    return {
+        "run_a": {"id": BASELINE_ID, "name": "baseline", "total_items": 40},
+        "run_b": {"id": RUN_ID, "name": "candidate", "total_items": 40},
+        "compared_items": 40,
+        "partial": partial,
+        "graders": [
+            {
+                "grader": "accuracy",
+                "n": 40,
+                "mean_a": mean_a,
+                "mean_b": mean_b,
+                "delta": mean_b - mean_a,
+                "ci": [mean_b - mean_a - 0.05, mean_b - mean_a + 0.05],
+                "p_value": 0.002 if verdict != "inconclusive" else 0.42,
+                "significant": verdict != "inconclusive",
+                "verdict": verdict,
+                "reason": reason,
+                "tautological_pairs": 0,
+            }
+        ],
+        "latency": {
+            "a": 200.0,
+            "b": 210.0,
+            "delta": 10.0,
+            "p95_a": p95_a,
+            "p95_b": p95_b,
+            "p95_delta": (p95_b - p95_a) if (p95_a is not None and p95_b is not None) else None,
+        },
+        "cost": {
+            "a": cost_a,
+            "b": cost_b,
+            "delta": cost_b - cost_a,
+            "mean_a": cost_a / 40,
+            "mean_b": cost_b / 40,
+        },
+    }
+
+
+def _gate_args(*extra):
+    return [
+        "eval",
+        "gate",
+        "--run",
+        RUN_ID,
+        "--compare",
+        BASELINE_ID,
+        "--api-key",
+        KEY,
+        "--base-url",
+        BASE,
+        *extra,
+    ]
+
+
+@respx.mock
+def test_eval_gate_improved_within_budgets_passes():
+    run_route = respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(
+            200, json=_composite_row(p95=320.0, cost=0.005, error_rate=0.02)
+        )
+    )
+    cmp_route = respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(200, json=_gate_comparison("improved"))
+    )
+
+    code, out = invoke(
+        _gate_args(
+            "--max-p95-latency-ms",
+            "500",
+            "--max-cost-usd",
+            "0.01",
+            "--max-error-rate",
+            "0.05",
+        )
+    )
+
+    assert code == cli.EXIT_OK, out
+    assert run_route.called
+    assert cmp_route.calls[0].request.url.params["a"] == BASELINE_ID
+    assert cmp_route.calls[0].request.url.params["b"] == RUN_ID
+    assert "grader:accuracy" in out
+    assert "improved" in out
+    assert "budget:p95_latency_ms" in out
+    assert "budget:total_cost_usd" in out
+    assert "budget:error_rate" in out
+    assert "PASSED" in out
+
+
+@respx.mock
+def test_eval_gate_regressed_fails_even_with_allow_inconclusive():
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(200, json=_composite_row())
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(
+            200, json=_gate_comparison("regressed", mean_a=0.9, mean_b=0.4)
+        )
+    )
+
+    code, out = invoke(_gate_args("--allow-inconclusive"))
+
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "regressed" in out
+    assert "FAIL" in out
+    assert "FAILED:" in out
+
+
+@respx.mock
+def test_eval_gate_inconclusive_fails_by_default_and_passes_when_allowed():
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(200, json=_composite_row())
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(
+            200,
+            json=_gate_comparison(
+                "inconclusive", reason="insufficient_data", mean_a=0.85, mean_b=0.84
+            ),
+        )
+    )
+
+    code_strict, out_strict = invoke(_gate_args())
+    assert code_strict == cli.EXIT_GATE_FAILED, out_strict
+    assert "inconclusive (insufficient_data)" in out_strict
+    assert "--allow-inconclusive" in out_strict
+    assert "FAILED:" in out_strict
+
+    code_allowed, out_allowed = invoke(_gate_args("--allow-inconclusive"))
+    assert code_allowed == cli.EXIT_OK, out_allowed
+    assert "inconclusive (insufficient_data) [allowed]" in out_allowed
+    assert "PASSED" in out_allowed
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "expected"),
+    [
+        ("--max-p95-latency-ms", "200", "p95_latency_ms: 500.00ms > 200.00ms"),
+        ("--max-cost-usd", "0.001", "total_cost_usd: $0.005000 > $0.001000"),
+        ("--max-error-rate", "0.01", "error_rate: 0.050 > 0.010"),
+    ],
+)
+@respx.mock
+def test_eval_gate_fails_on_budget_breach(flag, value, expected):
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(
+            200, json=_composite_row(p95=500.0, cost=0.005, error_rate=0.05)
+        )
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(200, json=_gate_comparison("improved"))
+    )
+
+    code, out = invoke(_gate_args(flag, value))
+
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert expected in out
+    assert "FAILED:" in out
+
+
+@respx.mock
+def test_eval_gate_uses_comparison_latency_and_cost_when_summary_omits_them():
+    bare_run = run_row()
+    bare_run["summary"].pop("total_cost_usd", None)
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(200, json=bare_run)
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(
+            200, json=_gate_comparison("improved", p95_b=650.0, cost_b=0.025)
+        )
+    )
+
+    code, out = invoke(_gate_args("--max-p95-latency-ms", "500", "--max-cost-usd", "0.01"))
+
+    assert code == cli.EXIT_GATE_FAILED, out
+    assert "p95_latency_ms: 650.00ms > 500.00ms" in out
+    assert "total_cost_usd: $0.025000 > $0.010000" in out
+
+
+@respx.mock
+def test_eval_gate_incomplete_run_exits_two():
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(200, json=run_row(status="running", progress=1, total=3))
+    )
+    cmp_route = respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(200, json=_gate_comparison("improved"))
+    )
+
+    code, out = invoke(_gate_args())
+
+    assert code == cli.EXIT_RUN_INCOMPLETE, out
+    assert "run running" in out
+    assert not cmp_route.called
+
+
+@respx.mock
+def test_eval_gate_json_output_includes_verdict_and_failures():
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(
+            200, json=_composite_row(p95=600.0, cost=0.005, error_rate=0.02)
+        )
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(
+            200, json=_gate_comparison("regressed", mean_a=0.9, mean_b=0.5)
+        )
+    )
+
+    code, out = invoke(_gate_args("--max-p95-latency-ms", "500", "--json"))
+
+    assert code == cli.EXIT_GATE_FAILED
+    payload = json.loads(out)
+    assert payload["passed"] is False
+    assert payload["exit_code"] == cli.EXIT_GATE_FAILED
+    assert payload["run_id"] == RUN_ID
+    assert payload["baseline_run_id"] == BASELINE_ID
+    assert len(payload["failures"]) == 2
+
+
+@respx.mock
+def test_eval_gate_output_encodes_on_cp1252():
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(
+            200, json=_composite_row(p95=600.0, cost=0.02, error_rate=0.2)
+        )
+    )
+    respx.get(f"{BASE}/v1/eval-runs/compare").mock(
+        return_value=httpx.Response(
+            200,
+            json=_gate_comparison("regressed", mean_a=0.9, mean_b=0.4, partial=True),
+        )
+    )
+
+    out = cp1252_stream()
+    code = cli.main(
+        _gate_args(
+            "--max-p95-latency-ms",
+            "500",
+            "--max-cost-usd",
+            "0.01",
+            "--max-error-rate",
+            "0.1",
+        ),
+        out=out,
+    )
+    out.flush()
+    written = out.buffer.getvalue().decode("cp1252")
+    assert code == cli.EXIT_GATE_FAILED
+    assert "partial" in written
+    assert "FAILED:" in written
+
+
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--max-p95-latency-ms", "-1"),
+        ("--max-cost-usd", "-0.5"),
+        ("--max-error-rate", "1.5"),
+    ],
+)
+def test_eval_gate_rejects_invalid_budget_flags(flag, value):
+    code, out = invoke(_gate_args(flag, value))
+    assert code == cli.EXIT_USAGE
+    assert flag in out
+
+
+def test_eval_gate_missing_api_key_exits_usage(monkeypatch):
+    monkeypatch.delenv("ANVIL_API_KEY", raising=False)
+    code, out = invoke(
+        ["eval", "gate", "--run", RUN_ID, "--compare", BASELINE_ID, "--base-url", BASE]
+    )
+    assert code == cli.EXIT_USAGE
+    assert "ANVIL_API_KEY" in out
+
+
+@respx.mock
+def test_eval_gate_api_error_exits_usage():
+    respx.get(f"{BASE}/v1/eval-runs/{RUN_ID}").mock(
+        return_value=httpx.Response(404, json={"error": {"message": "Eval run not found"}})
+    )
+    code, out = invoke(_gate_args())
+    assert code == cli.EXIT_USAGE
+    assert "Eval run not found" in out
+    assert "Traceback" not in out
