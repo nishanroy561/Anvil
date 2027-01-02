@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Hashable, Iterable, Sequence
+from statistics import NormalDist
 from typing import Any, Literal
 
 import numpy as np
@@ -174,6 +175,28 @@ def _mean(values: list[float]) -> float | None:
 
 def _delta(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else b - a
+
+
+def estimate_required_n(
+    *,
+    mde: float,
+    baseline_std: float,
+    alpha: float = 0.05,
+    power: float = 0.8,
+    correlation: float | None = None,
+) -> int:
+    """Items needed to detect `mde` at the given alpha/power, with the MIN_N floor.
+
+    Without `correlation` this is the per-group size for two independent sets;
+    with it, the number of paired items, using the standard deviation of the
+    paired difference, `baseline_std * sqrt(2 * (1 - correlation))`.
+    """
+    z = NormalDist().inv_cdf(1 - alpha / 2) + NormalDist().inv_cdf(power)
+    if correlation is None:
+        raw = 2 * ((z * baseline_std) / mde) ** 2
+    else:
+        raw = ((z * baseline_std * math.sqrt(2 * (1 - correlation))) / mde) ** 2
+    return max(MIN_N, math.ceil(raw))
 
 
 def compare_grader(

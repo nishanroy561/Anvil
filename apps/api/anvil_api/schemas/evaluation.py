@@ -288,3 +288,16 @@ class RunComparison(BaseModel):
     graders: list[GraderComparison]
     latency: LatencyComparison
     cost: CostComparison
+
+
+class PowerEstimateOut(BaseModel):
+    """Stateless sample-size estimate for detecting a target quality shift."""
+
+    required_n: int
+    mode: Literal["paired", "unpaired"]
+    mde: float
+    baseline_std: float
+    alpha: float
+    power: float
+    correlation: float | None = None
+    note: str
