@@ -1,14 +1,22 @@
 """Monitor and alert schemas (plan/evaluation.md §6)."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # Kept in sync with `anvil_worker/alerter.py`.
 Metric = Literal["error_rate", "cost", "latency_p95", "eval_score"]
 Comparison = Literal["gt", "lt", "gte", "lte"]
+
+
+def require_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("muted_until must include a timezone")
+    return value.astimezone(UTC)
 
 
 class GraderSpec(BaseModel):
@@ -86,6 +94,9 @@ class AlertRuleCreate(BaseModel):
     threshold: float
     window_minutes: int = Field(default=15, ge=1, le=10_080)
     enabled: bool = True
+    muted_until: datetime | None = None
+
+    _require_muted_until_utc = field_validator("muted_until")(require_utc)
 
 
 class AlertRuleUpdate(BaseModel):
@@ -95,6 +106,9 @@ class AlertRuleUpdate(BaseModel):
     threshold: float | None = None
     window_minutes: int | None = Field(default=None, ge=1, le=10_080)
     enabled: bool | None = None
+    muted_until: datetime | None = None
+
+    _require_muted_until_utc = field_validator("muted_until")(require_utc)
 
 
 class AlertRuleOut(BaseModel):
@@ -106,6 +120,7 @@ class AlertRuleOut(BaseModel):
     threshold: float
     window_minutes: int
     enabled: bool
+    muted_until: datetime | None
     created_at: datetime
 
     model_config = {"from_attributes": True}

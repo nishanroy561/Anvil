@@ -208,6 +208,7 @@ alert_rules = Table(
     Column("threshold", Numeric(14, 6), nullable=False),
     Column("window_minutes", Integer, nullable=False),
     Column("enabled", Boolean, nullable=False),
+    Column("muted_until", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True)),
 )
 

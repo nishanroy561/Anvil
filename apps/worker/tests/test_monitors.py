@@ -79,7 +79,7 @@ async def make_monitor(project_id, *, graders=None, rate=1.0, cron="*/10 * * * *
 
 
 async def make_rule(project_id, *, metric="error_rate", comparison="gt", threshold=0.5,
-                    window=60, enabled=True):
+                    window=60, enabled=True, muted_until=None):
     rule_id = uuid.uuid4()
     async with engine.begin() as conn:
         await conn.execute(
@@ -92,6 +92,7 @@ async def make_rule(project_id, *, metric="error_rate", comparison="gt", thresho
                 threshold=threshold,
                 window_minutes=window,
                 enabled=enabled,
+                muted_until=muted_until,
                 created_at=now(),
             )
         )
@@ -411,6 +412,46 @@ async def test_a_disabled_rule_is_not_evaluated(project_factory):
     await make_rule(project_id, metric="error_rate", enabled=False)
 
     assert await Alerter().tick() == {"fired": 0, "resolved": 0}
+
+
+async def test_an_active_mute_suppresses_evaluation(project_factory):
+    project_id = await project_factory()
+    await make_traces(project_id, n=10, status="error")
+    rule = await make_rule(
+        project_id,
+        muted_until=datetime.now(UTC) + timedelta(hours=1),
+    )
+
+    assert await Alerter().tick() == {"fired": 0, "resolved": 0}
+    assert await events_for(rule["id"]) == []
+
+
+async def test_an_expired_mute_allows_evaluation(project_factory):
+    project_id = await project_factory()
+    await make_traces(project_id, n=10, status="error")
+    rule = await make_rule(
+        project_id,
+        muted_until=datetime.now(UTC) - timedelta(hours=1),
+    )
+
+    assert await Alerter().tick() == {"fired": 1, "resolved": 0}
+    assert len(await events_for(rule["id"])) == 1
+
+
+async def test_a_mute_does_not_affect_another_projects_rule(project_factory):
+    muted_project = await project_factory()
+    active_project = await project_factory()
+    await make_traces(muted_project, n=10, status="error")
+    await make_traces(active_project, n=10, status="error")
+    muted_rule = await make_rule(
+        muted_project,
+        muted_until=datetime.now(UTC) + timedelta(hours=1),
+    )
+    active_rule = await make_rule(active_project)
+
+    assert await Alerter().tick() == {"fired": 1, "resolved": 0}
+    assert await events_for(muted_rule["id"]) == []
+    assert len(await events_for(active_rule["id"])) == 1
 
 
 async def test_one_bad_rule_does_not_stop_the_others(project_factory, monkeypatch):
