@@ -88,6 +88,25 @@ class MastVerdict(BaseModel):
         return self
 
 
+class TrailVerdict(BaseModel):
+    """Where an agent run first went wrong (TRAIL, arXiv:2505.08638)."""
+
+    score: float = Field(ge=0.0, le=1.0, description="1.0 if no issue, 0.0 if there is one.")
+    root_cause_span_id: str | None = Field(
+        default=None, description="Id of the first step that went wrong, or null."
+    )
+    error_class: Literal["reasoning", "planning_coordination", "system_execution", "none"] = Field(
+        description="Class of the root-cause error, or none."
+    )
+    reasoning: str = Field(description="One or two sentences justifying the choice.")
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "TrailVerdict":
+        if self.score != (1.0 if self.error_class == "none" else 0.0):
+            raise ValueError("score must be 1.0 for error_class none and 0.0 otherwise")
+        return self
+
+
 def _text(value: Any) -> str:
     if value is None:
         return ""
@@ -547,6 +566,46 @@ class MastFailureClassifier:
                 "category": verdict.category,
                 "failure_mode": verdict.failure_mode,
                 "passed": verdict.category == "none",
+                "spans_omitted": omitted,
+            },
+            reasoning=verdict.reasoning,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            model=model,
+        )
+
+
+class TrailIssueLocalizer:
+    name = "trail_issue_localizer"
+    kind = "judge"
+
+    async def grade(self, output: Any, context: GradeContext, config: dict) -> GradeResult:
+        section, omitted = _trace_section(output, context)
+        prompt = (
+            "You are localizing the root cause of a problem in an AI agent run.\n\n"
+            "Error classes:\n"
+            "- reasoning: hallucination, misread information, or a wrong decision\n"
+            "- planning_coordination: bad task breakdown, ignored goals, or poor handoffs\n"
+            "- system_execution: tool, API, configuration or resource failures\n\n"
+            "Find the first step where the run went wrong, not a later symptom. Give that "
+            "step's id exactly as written, its error class, and score 0.0. If nothing went "
+            "wrong, answer null and none, and score 1.0.\n\n"
+            f"{section}"
+        )
+        verdict, tokens_in, tokens_out, model = await _structured_judge(
+            self.name, prompt, config, context, TrailVerdict
+        )
+        # Only report an id that is really in the trace: judges can invent one.
+        known = {span["id"] for span in context.spans or [] if span.get("id")}
+        span_id = verdict.root_cause_span_id
+        if verdict.error_class == "none" or span_id not in known:
+            span_id = None
+        return GradeResult(
+            score=verdict.score,
+            detail={
+                "root_cause_span_id": span_id,
+                "error_class": verdict.error_class,
+                "passed": verdict.error_class == "none",
                 "spans_omitted": omitted,
             },
             reasoning=verdict.reasoning,

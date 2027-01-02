@@ -242,3 +242,38 @@ def test_mast_needs_spans(spans):
 
 def test_mast_failure_classifier_is_registered_as_a_judge():
     assert get_grader("mast_failure_classifier").kind == "judge"
+
+
+def trail_reply(span_id=None, error_class="none", score=1.0):
+    return {
+        "score": score,
+        "root_cause_span_id": span_id,
+        "error_class": error_class,
+        "reasoning": "r",
+    }
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected_id"),
+    [
+        (trail_reply("span-2", "system_execution", 0.0), "span-2"),
+        (trail_reply("made-up", "reasoning", 0.0), None),
+        (trail_reply(None, "planning_coordination", 0.0), None),
+        (trail_reply("span-1"), None),
+    ],
+)
+def test_trail_only_reports_a_span_id_from_the_trace(reply, expected_id):
+    result, _ = grade_trace(judges.TrailIssueLocalizer(), reply, [span(1), span(2)])
+    assert result.detail["root_cause_span_id"] == expected_id
+    assert result.detail["error_class"] == reply["error_class"]
+    assert result.score == reply["score"]
+
+
+def test_trail_rejects_a_contradictory_verdict():
+    with pytest.raises(ValueError):
+        grade_trace(judges.TrailIssueLocalizer(), trail_reply("span-1", "reasoning", 1.0), [span(1)])
+
+
+def test_trail_needs_spans():
+    with pytest.raises(ValueError, match="spans"):
+        grade_trace(judges.TrailIssueLocalizer(), trail_reply(), None)
