@@ -181,3 +181,60 @@ def test_span_summary_keeps_failed_steps_and_both_ends(monkeypatch):
     assert omitted > 0
     assert all(f"id=span-{n} " in summary for n in (1, 10, 20))
     assert "steps omitted]" in summary
+
+
+class FakeStructured:
+    """Returns one fixed structured reply and remembers the prompt."""
+
+    def __init__(self, reply):
+        self.reply = reply
+        self.prompts = []
+
+    async def ainvoke(self, prompt):
+        self.prompts.append(prompt)
+        return self.reply
+
+
+def grade_trace(grader, reply, spans):
+    model = FakeStructured(reply)
+    context = GradeContext(input="book a flight", spans=spans, model_factory=lambda _name: model)
+    result = asyncio.run(grader.grade("done", context, {"model": "claude-sonnet-5"}))
+    return result, model
+
+
+def mast_reply(category="none", failure_mode="none", score=1.0):
+    return {"score": score, "category": category, "failure_mode": failure_mode, "reasoning": "r"}
+
+
+@pytest.mark.parametrize(
+    ("reply", "passed"),
+    [
+        (mast_reply(), True),
+        (mast_reply("task_verification", "premature_termination", 0.0), False),
+    ],
+)
+def test_mast_reports_the_category_and_mode(reply, passed):
+    result, model = grade_trace(judges.MastFailureClassifier(), reply, [span(1)])
+    assert result.score == reply["score"]
+    assert result.detail["category"] == reply["category"]
+    assert result.detail["failure_mode"] == reply["failure_mode"]
+    assert result.detail["passed"] is passed
+    assert "id=span-1" in model.prompts[0]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        mast_reply("system_design", "step_repetition", 1.0),
+        mast_reply("system_design", "premature_termination", 0.0),
+    ],
+)
+def test_mast_rejects_a_contradictory_verdict(reply):
+    with pytest.raises(ValueError):
+        grade_trace(judges.MastFailureClassifier(), reply, [span(1)])
+
+
+@pytest.mark.parametrize("spans", [None, []])
+def test_mast_needs_spans(spans):
+    with pytest.raises(ValueError, match="spans"):
+        grade_trace(judges.MastFailureClassifier(), mast_reply(), spans)
