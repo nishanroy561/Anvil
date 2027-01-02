@@ -140,6 +140,22 @@ eval_results = Table(
     Column("created_at", DateTime(timezone=True)),
 )
 
+# One row per (project_id, cache_key), by a UNIQUE constraint.
+eval_cache = Table(
+    "eval_cache",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("project_id", Uuid, nullable=False),
+    # SHA-256 hex of (kind, model, prompt_hash, input_hash, grader_config_hash).
+    Column("cache_key", String(64), nullable=False),
+    # "generate" | "judge" (CHECK constraint).
+    Column("kind", String(16), nullable=False),
+    Column("payload", JSONB, nullable=False),
+    Column("tokens_in", Integer),
+    Column("tokens_out", Integer),
+    Column("created_at", DateTime(timezone=True)),
+)
+
 spans = Table(
     "spans",
     metadata,
