@@ -137,9 +137,9 @@ def calibrate_risk_threshold(
     _check_scores("calibration_scores", calibration_scores)
     n = len(calibration_scores)
     # The small term undoes float rounding, as in 0.29 * 100 == 28.999999999999996.
-    rank = math.floor(target_fpr * (n + 1) + 1e-9)
+    rank = min(n, math.floor(target_fpr * (n + 1) + 1e-9))
     if rank < 1:
-        needed = math.ceil(1.0 / target_fpr - 1e-9) - 1
+        needed = max(1, math.ceil(1.0 / target_fpr - 1e-9) - 1)
         raise ValueError(
             f"calibration_scores needs at least {needed} scores for target_fpr={target_fpr}, got {n}"
         )

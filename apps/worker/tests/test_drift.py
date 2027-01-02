@@ -195,6 +195,20 @@ def test_too_few_calibration_scores_are_refused(target_fpr, needed):
         calibrate_risk_threshold([0.5] * (needed - 1), target_fpr)
 
 
+@pytest.mark.parametrize("target_fpr", [0.05, 0.99, 1 - 1e-12, math.nextafter(1.0, 0.0)])
+def test_the_rank_stays_inside_the_calibration_scores(target_fpr):
+    """Just below 1 the rounding term used to push the rank past the last score."""
+    with pytest.raises(ValueError, match=r"at least [1-9]\d* scores"):
+        calibrate_risk_threshold([], target_fpr)
+    scores = [i / 100 for i in range(1, 51)]
+    assert calibrate_risk_threshold(scores, target_fpr) in scores
+
+
+def test_a_target_just_below_one_uses_the_highest_score():
+    assert calibrate_risk_threshold([0.3, 0.1, 0.2], math.nextafter(1.0, 0.0)) == 0.3
+    assert calibrate_risk_threshold([0.4], math.nextafter(1.0, 0.0)) == 0.4
+
+
 @pytest.mark.parametrize("target_fpr", [0, 1, -0.1, math.nan])
 def test_a_bad_target_fpr_is_refused(target_fpr):
     with pytest.raises(ValueError, match="target_fpr"):
