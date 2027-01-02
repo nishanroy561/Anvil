@@ -4,6 +4,7 @@ import asyncio
 import logging
 import math
 import uuid
+from collections import defaultdict
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -319,11 +320,46 @@ async def create_eval_run(
     return await run_out(run, session)
 
 
+async def matrix_grader_means(
+    run_ids: list[uuid.UUID], session: AsyncSession
+) -> dict[uuid.UUID, float]:
+    """Equal-weight mean of per-grader means, excluding unusable item scores."""
+    if not run_ids:
+        return {}
+    # Stream one project-scoped batch rather than loading all result rows or
+    # making a request/query for each cell.
+    totals: dict[uuid.UUID, dict[str, tuple[float, int]]] = defaultdict(dict)
+    rows = await session.stream(
+        select(EvalResult.run_id, EvalResult.scores)
+        .where(EvalResult.run_id.in_(run_ids))
+        .execution_options(yield_per=500)
+    )
+    try:
+        async for run_id, scores in rows:
+            for name, entry in (scores or {}).items():
+                if not isinstance(entry, dict) or "error" in entry or entry.get("tautological"):
+                    continue
+                score = entry.get("score")
+                if type(score) not in (int, float) or not math.isfinite(score):
+                    continue
+                total, count = totals[run_id].get(name, (0.0, 0))
+                totals[run_id][name] = (total + score, count + 1)
+    finally:
+        await rows.close()
+    return {
+        run_id: sum(total / count for total, count in graders.values()) / len(graders)
+        for run_id, graders in totals.items()
+    }
+
+
 @router.get("/projects/{project_id}/eval-runs", response_model=list[EvalRunOut])
 async def list_eval_runs(
     project_id: uuid.UUID,
     dataset_id: uuid.UUID | None = None,
     limit: int = Query(50, ge=1, le=200),
+    completed_only: bool = Query(False),
+    include_readiness: bool = Query(False),
+    include_grader_mean: bool = Query(False),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
@@ -331,10 +367,30 @@ async def list_eval_runs(
     filters = [EvalRun.project_id == project.id]
     if dataset_id is not None:
         filters.append(EvalRun.dataset_id == dataset_id)
-    rows = await session.execute(
-        select(EvalRun).where(*filters).order_by(EvalRun.created_at.desc()).limit(limit)
+    if completed_only:
+        filters.append(EvalRun.status == "completed")
+    ordering = (
+        (func.coalesce(EvalRun.completed_at, EvalRun.created_at).desc(), EvalRun.id.asc())
+        if completed_only
+        else (EvalRun.created_at.desc(),)
     )
-    return await run_outs(list(rows.scalars()), session)
+    rows = await session.execute(
+        select(EvalRun).where(*filters).order_by(*ordering).limit(limit)
+    )
+    outs = await run_outs(list(rows.scalars()), session)
+    if include_grader_mean:
+        means = await matrix_grader_means(
+            [out.id for out in outs if out.status == "completed"], session
+        )
+        for out in outs:
+            out.grader_mean = means.get(out.id)
+    if include_readiness:
+        # The default readiness score depends only on the stored summary.
+        # Avoid per-item CI computation and a detail request for every matrix cell.
+        for out in outs:
+            if out.status == "completed" and out.summary:
+                out.readiness = ReadinessOut(**run_readiness(out.summary))
+    return outs
 
 
 @router.get("/projects/{project_id}/evals/pareto", response_model=list[ParetoRunOut])

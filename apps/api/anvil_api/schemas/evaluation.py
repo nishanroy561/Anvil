@@ -174,7 +174,8 @@ class EvalRunOut(BaseModel):
     progress: int
     total: int
     summary: dict | None
-    readiness: ReadinessOut | None = None  # not a column: only the detail endpoint computes it
+    readiness: ReadinessOut | None = None  # computed on detail or opted-in list reads
+    grader_mean: float | None = None  # opted-in mean excluding tautological item scores
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None

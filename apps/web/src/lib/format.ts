@@ -15,6 +15,13 @@ export function formatCost(usd: number | null | undefined): string {
   return `$${usd.toFixed(2)}`;
 }
 
+// Per-item costs may be much smaller than the usual total-cost display.
+export function formatPerItemCost(usd: number | null | undefined): string {
+  if (usd == null || !Number.isFinite(usd)) return "—";
+  if (usd > 0 && usd < 0.00001) return `$${usd.toPrecision(3)}`;
+  return formatCost(usd);
+}
+
 export function formatTokens(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n < 10_000) return String(n);

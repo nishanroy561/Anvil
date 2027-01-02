@@ -336,6 +336,13 @@ export const compareEvalRuns = (a: string, b: string, clusterBy?: ClusterBy) => 
   return request<RunComparison>(`/v1/eval-runs/compare?${params}`);
 };
 
+export const listEvalMatrixRuns = (projectId: string, datasetId: string, signal?: AbortSignal) => {
+  const params = new URLSearchParams({
+    dataset_id: datasetId, completed_only: "true", include_readiness: "true", include_grader_mean: "true", limit: "200",
+  });
+  return request<EvalRun[]>(`/v1/projects/${projectId}/eval-runs?${params}`, { signal });
+};
+
 export const modelUsageBreakdown = (
   projectId: string,
   opts: { since?: string; until?: string } = {},
