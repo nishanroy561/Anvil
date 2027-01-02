@@ -278,6 +278,31 @@
       }
     },
     {
+      "name": "tool_sequence",
+      "kind": "deterministic",
+      "description": "Scores 1 when the expected tools were called in the given order. Other calls may come in between, unless the exact sequence is required.",
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "expected_tools": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "title": "Expected tools",
+            "description": "Tool span names in the order they should be called. List a tool twice if it should be called twice."
+          },
+          "strict": {
+            "type": "boolean",
+            "title": "Exact sequence",
+            "description": "Allow no other tool calls before, between or after.",
+            "default": false
+          }
+        },
+        "required": ["expected_tools"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "accuracy",
       "kind": "judge",
       "description": "LLM judge: how well does the output match the item's expected output?",

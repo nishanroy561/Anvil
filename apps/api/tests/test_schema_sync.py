@@ -125,3 +125,26 @@ def test_allowed_tools_config_validation():
         {"allowed": ["search"], "extra": True},
     ):
         assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_tool_sequence_config_validation():
+    from anvil_api.services.graders_catalog import builtin_names, validate_grader_config
+
+    name = "tool_sequence"
+    assert name in builtin_names()
+    for valid_config in (
+        {"expected_tools": ["search", "book"]},
+        {"expected_tools": ["search", "search"], "strict": True},
+    ):
+        assert validate_grader_config(name, valid_config) is None
+
+    for invalid_config in (
+        {},
+        {"expected_tools": []},
+        {"expected_tools": "search"},
+        {"expected_tools": ["search", ""]},
+        {"expected_tools": ["search", 1]},
+        {"expected_tools": ["search"], "strict": "yes"},
+        {"expected_tools": ["search"], "extra": True},
+    ):
+        assert validate_grader_config(name, invalid_config) is not None
