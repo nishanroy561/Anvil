@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from types import SimpleNamespace as NS
 
 import anvil_sdk as anvil
@@ -219,4 +220,78 @@ def test_gemini_stream(client, validate_batch, is_async):
     span = only_trace(client, validate_batch)["spans"][0]
     assert (span["output"], span["tokens_in"], span["tokens_out"]) == ("Hi there", 3, 4)
     assert span["attributes"]["model"] == "gemini-test"
+    assert "ttft_ms" in span["attributes"]
+
+
+@pytest.mark.parametrize("how", ["close", "with"])
+def test_a_failing_cleanup_marks_the_span_as_an_error(client, validate_batch, how):
+    class BadClose(SyncOnly):
+        def __init__(self):
+            super().__init__(FakeStream(CHUNKS))
+
+            def close():
+                raise OSError("close failed")
+
+            self.close = close
+
+        def __exit__(self, *exc_info):
+            self.close()
+
+    stream = call(openai_client(BadClose()))
+
+    with pytest.raises(OSError, match="close failed"):
+        if how == "close":
+            stream.close()
+        else:
+            with stream:
+                pass
+
+    assert only_trace(client, validate_batch)["spans"][0]["status"] == "error"
+
+
+def test_late_stream_goes_to_the_client_that_sent_its_trace(client, monkeypatch):
+    with anvil.trace("ask"):
+        stream = call(openai_client(SyncOnly(FakeStream(CHUNKS))))
+    monkeypatch.setattr(anvil, "get_client", lambda: None)
+
+    list(stream)
+
+    assert [t["spans"][0]["status"] for t in client._queue] == ["in_progress", "ok"]
+
+
+def test_late_stream_survives_a_redact_hook_that_copies(client, monkeypatch):
+    monkeypatch.setattr(client, "redact", copy.deepcopy)
+    with anvil.trace("ask"):
+        stream = call(openai_client(SyncOnly(FakeStream(CHUNKS))))
+
+    list(stream)
+
+    assert [t["spans"][0]["output"] for t in client._queue] == [None, "Hello"]
+
+
+def test_refusal_chunks_are_recorded_as_output(client, validate_batch):
+    delta = NS(content=None, refusal="I can't help with that")
+    refusal = NS(model="gpt-test", choices=[NS(index=0, delta=delta)], usage=None)
+
+    list(call(openai_client(SyncOnly(FakeStream([refusal])))))
+
+    assert only_trace(client, validate_batch)["spans"][0]["output"] == delta.refusal
+
+
+def test_gemini_chunk_whose_text_raises_keeps_the_other_fields(client, validate_batch):
+    class FunctionCallChunk:
+        function_calls = [NS(name="lookup")]
+        usage_metadata = NS(prompt_token_count=3, candidates_token_count=1)
+
+        @property
+        def text(self):
+            raise ValueError("non-text part")
+
+    models = NS(generate_content_stream=lambda **_: iter([FunctionCallChunk()]))
+    wrapped = wrap_gemini(NS(models=models))
+
+    list(wrapped.models.generate_content_stream(model="gemini-test", contents="q"))
+
+    span = only_trace(client, validate_batch)["spans"][0]
+    assert (span["tokens_in"], span["tokens_out"]) == (3, 1)
     assert "ttft_ms" in span["attributes"]

@@ -55,6 +55,13 @@ def _capture_otel_metadata(obj: Trace) -> None:
         pass
 
 
+def _remember_target(obj: Trace, target: Any) -> None:
+    """So a stream that finishes late re-sends the trace to the same client."""
+    # A function, not the client itself: a redact hook may deepcopy the trace,
+    # and the client's lock can't be copied.
+    obj._resend = lambda finished: target.submit(finished)
+
+
 @contextmanager
 def trace(
     name: str,
@@ -77,8 +84,6 @@ def trace(
         session_id=session_id,
         user_ref=user_ref,
     )
-    # A stream finishing after this block re-sends the trace to the same client.
-    obj._client = client
     token = _current_trace.set(obj)
     span_token = _current_span.set(None)
     try:
@@ -97,6 +102,7 @@ def trace(
             target = client or get_client()
             if target is not None:
                 target.submit(obj)
+                _remember_target(obj, target)
         except Exception:  # noqa: BLE001
             log.debug("anvil: failed to submit trace", exc_info=True)
 
@@ -165,6 +171,7 @@ def start_trace(name: str, **kwargs: Any) -> Trace:
         target = get_client()
         if target is not None:
             target.submit(obj)
+            _remember_target(obj, target)
 
     obj._on_end = finish
     return obj

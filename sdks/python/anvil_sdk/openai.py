@@ -241,10 +241,10 @@ def _stream_delta(chunk: Any) -> Delta:
             continue
         delta = getattr(choice, "delta", None)
         content = getattr(delta, "content", None)
+        if not isinstance(content, str):
+            content = getattr(delta, "refusal", None)
         text = content if isinstance(content, str) else None
-        started = bool(
-            text or getattr(delta, "tool_calls", None) or getattr(delta, "refusal", None)
-        )
+        started = bool(text or getattr(delta, "tool_calls", None))
     # Usage arrives in a last chunk, only with stream_options={"include_usage": True}.
     usage = getattr(chunk, "usage", None)
     return Delta(

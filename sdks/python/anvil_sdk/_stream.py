@@ -110,9 +110,16 @@ class StreamSpan:
         # and fills in spans that were stored while still open.
         from . import get_client
 
-        target = getattr(self._trace, "_client", None) or get_client()
-        if target is not None:
-            target.submit(self._trace)
+        # A redact hook may have swapped our open span for a copy on first send.
+        spans = self._trace.spans
+        for index, sent in enumerate(spans):
+            if sent.id == self._span.id:
+                spans[index] = self._span
+        resend = getattr(self._trace, "_resend", None)
+        if resend is not None:
+            resend(self._trace)
+        elif (client := get_client()) is not None:
+            client.submit(self._trace)
 
 
 class TracedStream:
@@ -157,17 +164,24 @@ class TracedStream:
         return self
 
     def __exit__(self, exc_type: Any, exc: BaseException | None, tb: Any) -> Any:
-        self._recorder.finish(exc)
         leave = getattr(self._stream, "__exit__", None)
-        return leave(exc_type, exc, tb) if leave is not None else None
+        try:
+            result = leave(exc_type, exc, tb) if leave is not None else None
+        except BaseException as cleanup:
+            self._recorder.finish(exc or cleanup)
+            raise
+        self._recorder.finish(exc)
+        return result
 
     def close(self) -> None:
         try:
             close = getattr(self._stream, "close", None)
             if close is not None:
                 close()
-        finally:
-            self._recorder.finish()
+        except BaseException as exc:
+            self._recorder.finish(exc)
+            raise
+        self._recorder.finish()
 
 
 class TracedAsyncStream:
@@ -211,16 +225,23 @@ class TracedAsyncStream:
         return self
 
     async def __aexit__(self, exc_type: Any, exc: BaseException | None, tb: Any) -> Any:
-        self._recorder.finish(exc)
         leave = getattr(self._stream, "__aexit__", None)
-        return await leave(exc_type, exc, tb) if leave is not None else None
+        try:
+            result = await leave(exc_type, exc, tb) if leave is not None else None
+        except BaseException as cleanup:
+            self._recorder.finish(exc or cleanup)
+            raise
+        self._recorder.finish(exc)
+        return result
 
     async def close(self) -> None:
         try:
             close = getattr(self._stream, "close", None) or getattr(self._stream, "aclose", None)
             if close is not None:
                 await close()
-        finally:
-            self._recorder.finish()
+        except BaseException as exc:
+            self._recorder.finish(exc)
+            raise
+        self._recorder.finish()
 
     aclose = close

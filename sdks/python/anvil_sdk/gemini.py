@@ -96,7 +96,10 @@ def _record_safely(active: Any, model: Any, response: Any) -> None:
 
 
 def _stream_delta(chunk: Any) -> Delta:
-    text = getattr(chunk, "text", None)
+    try:
+        text = getattr(chunk, "text", None)
+    except ValueError:  # some google-genai versions raise on non-text parts
+        text = None
     text = text if isinstance(text, str) else None
     # Usage on Gemini chunks is cumulative, so the latest value wins.
     usage = getattr(chunk, "usage_metadata", None)
