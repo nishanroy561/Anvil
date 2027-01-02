@@ -4,7 +4,19 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import Integer, Text, cast, column, delete, func, literal, or_, select, values
+from sqlalchemy import (
+    Integer,
+    Text,
+    cast,
+    column,
+    delete,
+    func,
+    insert,
+    literal,
+    or_,
+    select,
+    values,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +34,7 @@ from ..models import (
     Trace,
 )
 from ..schemas.evaluation import (
+    DatasetClone,
     DatasetCreate,
     DatasetImportResult,
     DatasetItemIn,
@@ -204,6 +217,51 @@ async def create_dataset(
     await session.commit()
     await session.refresh(dataset)
     return _out(dataset, 0)
+
+
+@router.post(
+    "/projects/{project_id}/datasets/{dataset_id}/clone", response_model=DatasetOut, status_code=201
+)
+async def clone_dataset(
+    project_id: uuid.UUID,
+    dataset_id: uuid.UUID,
+    body: DatasetClone | None = None,
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    project = await owned_project(project_id, caller, session)
+    source = await session.scalar(
+        select(Dataset).where(Dataset.id == dataset_id, Dataset.project_id == project.id)
+    )
+    if source is None:
+        raise NOT_FOUND
+
+    suffix = " (copy)"
+    name = body.name if body and body.name else source.name[: 256 - len(suffix)] + suffix
+    await _refuse_taken_name(name, project.id, session)
+    clone = Dataset(project_id=project.id, name=name, description=source.description)
+    session.add(clone)
+    await session.flush()
+
+    # Generate each item ID in PostgreSQL. Copy the reference and recorded output independently.
+    items = DatasetItem.__table__
+    await session.execute(
+        insert(items).from_select(
+            ["id", "dataset_id", "input", "expected_output", "metadata", "source_trace_id"],
+            select(
+                func.gen_random_uuid(),
+                literal(clone.id),
+                items.c.input,
+                items.c.expected_output,
+                items.c.metadata,
+                items.c.source_trace_id,
+            ).where(items.c.dataset_id == source.id),
+        )
+    )
+    counts = await _item_counts(session, [clone.id])
+    result = _out(clone, counts.get(clone.id, 0))
+    await session.commit()
+    return result
 
 
 @router.get("/datasets/{dataset_id}", response_model=DatasetOut)

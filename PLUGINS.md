@@ -52,10 +52,48 @@ Set it correctly and Anvil will tell operators when your grader is measuring
 nothing. Leave it off and an unaware plugin is simply never flagged, which is the
 safe default but also a missed warning.
 
-**`context`** carries `input`, `expected_output`, `chunks`, `metadata`, and
-`model_factory`. Use `model_factory` for anything LLM-backed — it hands you a
+**`context`** carries `input`, `expected_output`, `chunks`, `metadata`, `spans`,
+and `model_factory`. Use `model_factory` for anything LLM-backed — it hands you a
 configured LangChain model, so a plugin never manages credentials or has to know
 which provider is in play.
+
+**`context.spans`** is the list of steps behind the output, for graders that check
+tool calls or step counts. Every entry is a plain dict with the same keys:
+
+`id`, `parent_span_id`, `name`, `type`, `status`, `input`, `output`, `attributes`,
+`tokens_in`, `tokens_out`, `cost_usd`, `error`, `started_at`, `ended_at`
+
+Ids and times are strings (ISO 8601, UTC), so any value is safe to copy into
+`detail`. Spans from a trace are ordered by `started_at`, then `id`. The `id` only
+keeps ties stable; it does not say which of two spans that started together ran
+first.
+
+`None` and `[]` mean different things:
+
+- `[]`: the steps are known, and there were none.
+- `None`: the steps are unknown. Raise if your grader needs them, so the item is
+  recorded as a grader error and not as a pass.
+
+```python
+if context.spans is None:
+    raise ValueError("this grader needs spans")
+tools = [s["name"] for s in context.spans if s["type"] == "tool"]
+```
+
+Where the spans come from:
+
+- **Monitors** use the live trace.
+- **Rescore runs** use the item's source trace. If that trace was deleted,
+  `spans` is `None`, even if the item has a `metadata.spans`.
+- **Hand-made items**, which never had a source trace, use `metadata.spans`. Each
+  entry needs a non-empty string `name` and `type`. Other keys are optional, are
+  not checked, and are `None` when missing; unknown keys are dropped. The list
+  keeps the order you wrote. One bad entry makes the whole list `None`.
+- **Generate runs** always get `None`, because the new output did not come from
+  the source trace.
+
+A trace with more than 5,000 spans, or more than 10 MB of span data, also gives
+`None`. It is never cut short, since a missing step could turn a fail into a pass.
 
 **Return value** is read by attribute: `.score` (always 0..1), `.detail`,
 `.reasoning`, `.tokens_in`, `.tokens_out`, `.model`. Populate the token fields on

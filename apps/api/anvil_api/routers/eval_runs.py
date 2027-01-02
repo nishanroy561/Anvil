@@ -1,6 +1,7 @@
 """Eval run APIs and job-queue producer (plan/evaluation.md §3)."""
 
 import logging
+import math
 import uuid
 from datetime import UTC, datetime
 
@@ -33,15 +34,26 @@ from ..schemas.evaluation import (
     EvalRunOut,
     GraderConfig,
     GraderInfo,
+    PowerEstimateOut,
     PromptVersionRef,
+    ReadinessOut,
     RunComparison,
     TargetConfig,
 )
-from ..services.analysis import ClusterBy, compare_runs
+from ..services.analysis import (
+    READINESS_WEIGHTS,
+    ClusterBy,
+    add_grader_cis,
+    compare_runs,
+    estimate_required_n,
+    run_readiness,
+    self_enhancement_warnings,
+)
 from ..services.graders_catalog import (
     announced_judges_available,
     announced_plugins,
     builtin_graders,
+    builtin_judge_names,
     builtin_names,
     validate_grader_config,
 )
@@ -322,6 +334,71 @@ async def list_eval_runs(
     return await run_outs(list(rows.scalars()), session)
 
 
+@router.get("/projects/{project_id}/evals/power-estimate", response_model=PowerEstimateOut)
+async def estimate_eval_power(
+    project_id: uuid.UUID,
+    mde: float = Query(gt=0, le=1),
+    baseline_std: float | None = Query(default=None, gt=0),
+    baseline_rate: float | None = Query(default=None, gt=0, lt=1),
+    alpha: float = Query(default=0.05, gt=0, lt=1),
+    power: float = Query(default=0.8, gt=0, lt=1),
+    correlation: float | None = Query(default=None, ge=-1, le=1),
+    caller: Caller = Depends(current_caller),
+    session: AsyncSession = Depends(get_session),
+):
+    """How many items a dataset needs to detect an `mde` shift at the given power."""
+    await owned_project(project_id, caller, session)
+
+    def invalid(message: str) -> HTTPException:
+        return HTTPException(
+            422, detail={"code": "invalid_power_params", "message": message}
+        )
+
+    numbers = [mde, alpha, power]
+    if baseline_std is not None:
+        numbers.append(baseline_std)
+    if baseline_rate is not None:
+        numbers.append(baseline_rate)
+    if correlation is not None:
+        numbers.append(correlation)
+    if not all(math.isfinite(value) for value in numbers):
+        raise invalid("Power-estimate parameters must be finite numbers")
+    if (baseline_std is None) == (baseline_rate is None):
+        raise invalid("Provide exactly one of baseline_std or baseline_rate")
+    if correlation is not None and correlation >= 1:
+        raise invalid("correlation must be less than 1 for a paired estimate")
+
+    std = (
+        baseline_std
+        if baseline_std is not None
+        else math.sqrt(baseline_rate * (1 - baseline_rate))
+    )
+    paired = correlation is not None
+    note = (
+        "Paired estimate: required_n is the number of paired items, using the "
+        "assumed correlation between paired scores."
+        if paired
+        else "Unpaired estimate: required_n is the sample size per group for two "
+        "independent sets of items."
+    )
+    return PowerEstimateOut(
+        required_n=estimate_required_n(
+            mde=mde,
+            baseline_std=std,
+            alpha=alpha,
+            power=power,
+            correlation=correlation,
+        ),
+        mode="paired" if paired else "unpaired",
+        mde=mde,
+        baseline_std=std,
+        alpha=alpha,
+        power=power,
+        correlation=correlation,
+        note=note,
+    )
+
+
 @router.delete("/projects/{project_id}/eval-runs/{run_id}", status_code=204)
 async def delete_eval_run(
     project_id: uuid.UUID,
@@ -427,16 +504,66 @@ async def compare_eval_runs(
         rows_b,
         cluster_by=cluster_by,
     )
-    return RunComparison(**comparison)
+    warnings = [
+        {**warning, "run_id": run.id}
+        for run in (run_a, run_b)
+        for warning in self_enhancement_warnings(
+            run.target_config, run.grader_config, builtin_judge_names()
+        )
+    ]
+    return RunComparison(**comparison, warnings=warnings)
 
 
 @router.get("/eval-runs/{run_id}", response_model=EvalRunOut)
 async def get_eval_run(
     run_id: uuid.UUID,
+    weight_quality: float = Query(READINESS_WEIGHTS["quality"], gt=0, le=1000),
+    weight_latency: float = Query(READINESS_WEIGHTS["latency"], ge=0, le=1000),
+    weight_cost: float = Query(READINESS_WEIGHTS["cost"], ge=0, le=1000),
+    weight_reliability: float = Query(READINESS_WEIGHTS["reliability"], ge=0, le=1000),
+    budget_p95_latency_ms: float | None = Query(None, gt=0, allow_inf_nan=False),
+    budget_mean_cost_usd: float | None = Query(None, gt=0, allow_inf_nan=False),
+    budget_error_rate: float = Query(0.0, ge=0, lt=1),
     caller: Caller = Depends(current_caller),
     session: AsyncSession = Depends(get_session),
 ):
-    return await run_out(await owned_run(run_id, caller, session), session)
+    """One run. A completed one has a `readiness` score in `[0, 1]`.
+
+    Readiness weighs quality against latency, cost and reliability. The weights
+    are relative. Latency and cost are only scored with a budget, and a run over
+    a budget loses score in proportion. See `compute_readiness_score`.
+    """
+    out = await run_out(await owned_run(run_id, caller, session), session)
+    if out.status == "completed" and out.summary:
+        # Computed on read, so runs finished before this existed have it too.
+        rows = await session.scalars(
+            select(EvalResult.scores)
+            .where(EvalResult.run_id == out.id)
+            .order_by(EvalResult.created_at, EvalResult.id)
+        )
+        out.summary = add_grader_cis(out.summary, list(rows))
+        out.readiness = ReadinessOut(
+            **run_readiness(
+                out.summary,
+                weights={
+                    "quality": weight_quality,
+                    "latency": weight_latency,
+                    "cost": weight_cost,
+                    "reliability": weight_reliability,
+                },
+                budgets={
+                    "latency": budget_p95_latency_ms,
+                    "cost": budget_mean_cost_usd,
+                    "reliability": budget_error_rate,
+                },
+            )
+        )
+    warnings = self_enhancement_warnings(
+        out.target_config, out.grader_config, builtin_judge_names()
+    )
+    if warnings and out.summary is not None:
+        out.summary = {**out.summary, "warnings": warnings}
+    return out
 
 
 @router.get("/eval-runs/{run_id}/results", response_model=EvalResultPage)

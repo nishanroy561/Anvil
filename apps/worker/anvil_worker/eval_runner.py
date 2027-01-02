@@ -8,6 +8,7 @@ excludes grader errors from grader means.
 import asyncio
 import json
 import logging
+import math
 import random
 import time
 import uuid
@@ -27,6 +28,7 @@ from .providers import build_chat_model
 from .registry import resolve_price
 from .streams import EVAL_JOBS_STREAM, EVAL_RUNNERS_GROUP, StreamGroup, make_consumer_name
 from .tables import dataset_items, dataset_snapshot_items, eval_results, eval_runs
+from .trace_spans import spans_for_items
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +93,13 @@ async def _generate(target: dict, item: dict, model_factory: Any) -> tuple[Any, 
     return output, usage.get("input_tokens"), usage.get("output_tokens")
 
 
+async def _batch_spans(run: dict, items: list[dict]) -> dict[uuid.UUID, list[dict] | None]:
+    """Spans by item id. Empty in generate mode: that output came from no trace."""
+    if (run["target_config"] or {}).get("mode", "generate") == "generate":
+        return {}
+    return await spans_for_items(run["project_id"], items)
+
+
 async def _grade(
     item: dict,
     output: Any,
@@ -98,6 +107,7 @@ async def _grade(
     generating: bool,
     model_factory: Any,
     cost_usd: float | None = None,
+    spans: list[dict] | None = None,
 ) -> tuple[dict[str, Any], dict[str, str], float]:
     """Run `graders` over one output. Returns (scores, reasoning, judge cost)."""
     scores: dict[str, Any] = {}
@@ -114,6 +124,7 @@ async def _grade(
         metadata=meta,
         model_factory=model_factory,
         cost_usd=cost_usd,
+        spans=spans,
     )
     for spec in graders:
         name = spec.get("name", "")
@@ -137,7 +148,14 @@ async def _grade(
     return scores, reasoning, judge_cost
 
 
-async def _regrade(run: dict, item: dict, row: dict, missing: list[dict], model_factory: Any) -> dict:
+async def _regrade(
+    run: dict,
+    item: dict,
+    row: dict,
+    missing: list[dict],
+    model_factory: Any,
+    spans: list[dict] | None = None,
+) -> dict:
     """Run only the graders `row` has no result for, on the output it already has."""
     generating = (run["target_config"] or {}).get("mode", "generate") == "generate"
     if generating:
@@ -148,7 +166,9 @@ async def _regrade(run: dict, item: dict, row: dict, missing: list[dict], model_
     else:
         output = (item.get("metadata") or {}).get("recorded_output", item["expected_output"])
 
-    scores, reasoning, judge_cost = await _grade(item, output, missing, generating, model_factory)
+    scores, reasoning, judge_cost = await _grade(
+        item, output, missing, generating, model_factory, spans=spans
+    )
     cost = float(row["cost_usd"]) if row["cost_usd"] is not None else None
     if judge_cost > 0:
         cost = (cost or 0.0) + judge_cost
@@ -159,7 +179,9 @@ async def _regrade(run: dict, item: dict, row: dict, missing: list[dict], model_
     }
 
 
-async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
+async def _run_item(
+    run: dict, item: dict, model_factory: Any, spans: list[dict] | None = None
+) -> dict:
     """Score one item. Never raises — failures become the row's `error`."""
     started = time.perf_counter()
     target = run["target_config"] or {}
@@ -190,7 +212,7 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
 
     if error is None:
         scores, reasoning, judge_cost = await _grade(
-            item, output, graders, generating, model_factory, cost_usd=target_cost
+            item, output, graders, generating, model_factory, cost_usd=target_cost, spans=spans
         )
 
     cost = target_cost
@@ -211,6 +233,40 @@ async def _run_item(run: dict, item: dict, model_factory: Any) -> dict:
     }
 
 
+def _output_length(row: dict) -> int:
+    output = row.get("output")
+    if isinstance(output, dict) and set(output) == {"value"}:
+        output = output["value"]
+    return len(_as_text(output))
+
+
+def _average_ranks(values: list[float]) -> list[float]:
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        average = (i + j) / 2 + 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = average
+        i = j + 1
+    return ranks
+
+
+def _spearman(xs: list[float], ys: list[float]) -> float | None:
+    """Spearman correlation, or None for short lists and constant series."""
+    if len(xs) < 10:
+        return None
+    rx, ry = _average_ranks(xs), _average_ranks(ys)
+    mx = sum(rx) / len(rx)
+    my = sum(ry) / len(ry)
+    num = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
+    den = math.sqrt(sum((a - mx) ** 2 for a in rx) * sum((b - my) ** 2 for b in ry))
+    return num / den if den else None
+
+
 def summarize(rows: list[dict], graders: list[dict]) -> dict:
     """Compute per-grader means/pass-rates and run totals.
 
@@ -221,7 +277,7 @@ def summarize(rows: list[dict], graders: list[dict]) -> dict:
     for spec in graders:
         name = spec.get("name", "")
         threshold = float((spec.get("config") or {}).get("threshold", 0.5))
-        values, errored, tautological = [], 0, 0
+        values, lengths, errored, tautological = [], [], 0, 0
         for row in rows:
             entry = (row.get("scores") or {}).get(name)
             if entry is None:
@@ -232,12 +288,16 @@ def summarize(rows: list[dict], graders: list[dict]) -> dict:
             if entry.get("tautological"):
                 tautological += 1
             values.append(float(entry.get("score", 0.0)))
+            lengths.append(_output_length(row))
+        correlation = _spearman([float(n) for n in lengths], values)
         per_grader[name] = {
             "mean": (sum(values) / len(values)) if values else None,
             "pass_rate": (sum(1 for v in values if v >= threshold) / len(values)) if values else None,
             "scored_items": len(values),
             "errored_items": errored,
             "tautological_items": tautological,
+            "length_score_correlation": correlation,
+            "verbosity_bias": correlation is not None and correlation >= 0.5,
         }
 
     latencies = sorted(r["latency_ms"] for r in rows if r.get("latency_ms") is not None)
@@ -342,11 +402,13 @@ class EvalRunner:
 
                 chunk = pending[chunk_start : chunk_start + settings.eval_item_concurrency]
 
-                async def guarded(item: dict) -> dict:
-                    async with semaphore:
-                        return await _run_item(run, item, self.model_factory)
+                spans = await _batch_spans(run, chunk)
 
-                rows = await asyncio.gather(*(guarded(i) for i in chunk))
+                async def guarded(item: dict, item_spans: list[dict] | None) -> dict:
+                    async with semaphore:
+                        return await _run_item(run, item, self.model_factory, item_spans)
+
+                rows = await asyncio.gather(*(guarded(i, spans.get(i["id"])) for i in chunk))
                 await self._persist(run_id, rows)
                 EVAL_ITEMS.inc(len(rows))
 
@@ -483,15 +545,23 @@ class EvalRunner:
                 ).mappings()
             ]
         by_id = {i["id"]: i for i in items}
+        todo = []
         for row in rows:
             missing = [g for g in graders if g.get("name", "") not in (row["scores"] or {})]
             item = by_id.get(row["item_id"])
-            if not missing or item is None:
-                continue
+            if missing and item is not None:
+                todo.append((row, item, missing))
+
+        batch_size = get_settings().eval_item_concurrency
+        for n, (row, item, missing) in enumerate(todo):
             if await self._is_cancelled(run["id"]):
                 log.info("eval run %s cancelled; stopping", run["id"])
                 return
-            values = await _regrade(run, item, row, missing, self.model_factory)
+            if n % batch_size == 0:
+                spans = await _batch_spans(run, [i for _, i, _ in todo[n : n + batch_size]])
+            values = await _regrade(
+                run, item, row, missing, self.model_factory, spans.get(item["id"])
+            )
             async with transaction() as conn:
                 await conn.execute(
                     update(eval_results).where(eval_results.c.id == row["id"]).values(**values)

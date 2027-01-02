@@ -58,10 +58,20 @@ class MonitorScoreOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class GraderScoreBucket(BaseModel):
+    mean_score: float | None
+    sample_count: int
+    error_count: int
+
+
 class ScoreBucket(BaseModel):
     bucket: datetime
     mean_score: float | None
+    # Legacy alias for sample_count, kept so existing drift-chart clients keep working.
     samples: int
+    sample_count: int
+    error_count: int
+    graders: dict[str, GraderScoreBucket]
 
 
 class MonitorScoreSeries(BaseModel):

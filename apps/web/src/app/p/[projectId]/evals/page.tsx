@@ -71,14 +71,33 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
           <Spinner />
         </div>
       ) : runs.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <div className="max-w-md text-center">
-            <h2 className="font-display text-base font-semibold">No runs yet</h2>
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-lg rounded-lg border border-line bg-iron-900 p-6 text-center">
+            <h2 className="font-display text-base font-semibold">
+              Start evaluating your AI application
+            </h2>
+
             <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
-              An eval run scores a dataset with the graders you pick — from
-              exact-match checks to LLM judges. Build a dataset first, then
-              start a run here.
+              Evaluation runs score your datasets using graders such as
+              exact-match checks and LLM judges. Compare results to understand
+              how your application performs and identify areas for improvement.
             </p>
+
+            {datasets.size === 0 ? (
+              <Link
+                href={`/p/${projectId}/datasets`}
+                className="btn-ember mt-5 inline-block"
+              >
+                Create your first dataset
+              </Link>
+            ) : (
+              <Link
+                href={`/p/${projectId}/evals/new`}
+                className="btn-ember mt-5 inline-block"
+              >
+                Start your first evaluation
+              </Link>
+            )}
           </div>
         </div>
       ) : (

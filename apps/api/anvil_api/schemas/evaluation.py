@@ -10,6 +10,10 @@ class DatasetCreate(BaseModel):
     description: str | None = None
 
 
+class DatasetClone(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+
+
 class DatasetUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=256)
     description: str | None = None
@@ -136,6 +140,19 @@ class PromptVersionRef(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ReadinessDimension(BaseModel):
+    value: float | None
+    budget: float | None
+    score: float | None  # None when it was not measured or has no budget
+    weight: float  # the share it really had, after leaving out unscored dimensions
+    over_budget: bool
+
+
+class ReadinessOut(BaseModel):
+    score: float | None
+    dimensions: dict[Literal["quality", "latency", "cost", "reliability"], ReadinessDimension]
+
+
 class EvalRunOut(BaseModel):
     id: uuid.UUID
     project_id: uuid.UUID
@@ -150,6 +167,7 @@ class EvalRunOut(BaseModel):
     progress: int
     total: int
     summary: dict | None
+    readiness: ReadinessOut | None = None  # not a column: only the detail endpoint computes it
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
@@ -255,6 +273,9 @@ class GraderComparison(BaseModel):
     verdict: Literal["improved", "regressed", "inconclusive"]
     reason: str | None
     tautological_pairs: int
+    mde_80: float | None = None
+    required_n: int | None = None
+    resolution_ratio: float | None = None
 
 
 class RunRef(BaseModel):
@@ -280,6 +301,13 @@ class CostComparison(BaseModel):
     mean_b: float | None
 
 
+class RunWarning(BaseModel):
+    code: str
+    grader: str
+    message: str
+    run_id: uuid.UUID
+
+
 class RunComparison(BaseModel):
     run_a: RunRef
     run_b: RunRef
@@ -288,3 +316,17 @@ class RunComparison(BaseModel):
     graders: list[GraderComparison]
     latency: LatencyComparison
     cost: CostComparison
+    warnings: list[RunWarning] = Field(default_factory=list)
+
+
+class PowerEstimateOut(BaseModel):
+    """Stateless sample-size estimate for detecting a target quality shift."""
+
+    required_n: int
+    mode: Literal["paired", "unpaired"]
+    mde: float
+    baseline_std: float
+    alpha: float
+    power: float
+    correlation: float | None = None
+    note: str

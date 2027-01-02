@@ -1,0 +1,364 @@
+"""Single-run CIs, self-enhancement warnings, and composite readiness score."""
+
+import json
+import uuid
+
+import pytest
+from anvil_api.db import engine
+from anvil_api.services.analysis import (
+    add_grader_cis,
+    compute_readiness_score,
+    model_family,
+    run_readiness,
+    self_enhancement_warnings,
+)
+from anvil_api.services.graders_catalog import builtin_judge_names
+from sqlalchemy import text
+
+from .conftest import requires_services
+from .test_compare import make_dataset, make_items, seed_run
+
+
+def test_add_grader_cis_skips_errors_and_keeps_existing_fields():
+    rows = [
+        {"accuracy": {"score": 1.0}},
+        {"accuracy": {"score": 0.0}},
+        {"accuracy": {"score": 1.0}},
+        {"accuracy": {"error": "judge timed out"}},
+        {"accuracy": {"score": None}},
+        {"other": {"score": 1.0}},
+        None,
+    ]
+    summary = {"graders": {"accuracy": {"mean": 2 / 3, "scored_items": 3}}, "total_items": 7}
+
+    out = add_grader_cis(summary, rows)
+
+    assert out["total_items"] == 7
+    assert out["graders"]["accuracy"]["mean"] == 2 / 3
+    lo, hi = out["graders"]["accuracy"]["ci"]
+    assert 0.0 <= lo < 2 / 3 < hi <= 1.0
+    # Seeded, so the same scores always give the same interval.
+    assert add_grader_cis(summary, rows) == out
+    # The input is left alone.
+    assert "ci" not in summary["graders"]["accuracy"]
+
+
+def test_add_grader_cis_is_null_below_two_scores():
+    summary = {"graders": {"accuracy": {"mean": 1.0}}}
+    out = add_grader_cis(summary, [{"accuracy": {"score": 1.0}}])
+    assert out["graders"]["accuracy"]["ci"] is None
+
+
+@requires_services
+async def test_get_run_includes_the_interval_without_storing_it(tenant):
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 4)
+    run_id = await seed_run(tenant.project_id, dataset["id"], items, [1.0, 0.0, 1.0, None])
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_runs SET summary = CAST(:s AS jsonb) WHERE id = :id"),
+            {"id": run_id, "s": json.dumps({"graders": {"accuracy": {"mean": 2 / 3}}})},
+        )
+
+    res = await tenant.client.get(f"/v1/eval-runs/{run_id}")
+
+    assert res.status_code == 200, res.text
+    stats = res.json()["summary"]["graders"]["accuracy"]
+    assert stats["mean"] == 2 / 3
+    lo, hi = stats["ci"]
+    assert lo < stats["mean"] < hi
+    async with engine.connect() as conn:
+        stored = await conn.scalar(
+            text("SELECT summary FROM eval_runs WHERE id = :id"), {"id": run_id}
+        )
+    assert "ci" not in stored["graders"]["accuracy"]
+
+
+@pytest.mark.parametrize(
+    ("model", "family"),
+    [
+        ("gpt-4o-mini", "openai"),
+        ("groq/openai/gpt-oss-20b", "openai"),
+        ("claude-haiku-4-5", "anthropic"),
+        ("anthropic/claude-sonnet-5", "anthropic"),
+        ("gemini/gemini-2.5-flash", "google"),
+        ("groq/llama-3.3-70b-versatile", "meta"),
+        ("groq/something-new", None),
+        ("my-finetune", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_model_family(model, family):
+    assert model_family(model) == family
+
+
+def _graders(name, judge):
+    return {"graders": [{"name": name, "config": {"model": judge} if judge else {}}]}
+
+
+def test_warns_only_for_a_judge_of_the_same_family():
+    judge = sorted(builtin_judge_names())[0]
+    names = builtin_judge_names()
+    target = {"mode": "generate", "model": "gpt-4o"}
+
+    [warning] = self_enhancement_warnings(target, _graders(judge, "gpt-4o-mini"), names)
+    assert warning["code"] == "self_enhancement_bias"
+    assert warning["grader"] == judge
+
+    # Another family, an unnamed judge model, and a grader that is not a judge.
+    assert self_enhancement_warnings(target, _graders(judge, "claude-haiku-4-5"), names) == []
+    assert self_enhancement_warnings(target, _graders(judge, None), names) == []
+    assert self_enhancement_warnings(target, _graders("valid_json", "gpt-4o"), names) == []
+    # Nothing is generated in a rescore run, so there is no evaluated model.
+    rescore = {"mode": "rescore", "model": "gpt-4o"}
+    assert self_enhancement_warnings(rescore, _graders(judge, "gpt-4o"), names) == []
+
+
+@requires_services
+async def test_run_and_comparison_responses_carry_the_warning(tenant):
+    judge = sorted(builtin_judge_names())[0]
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 2)
+    runs = [
+        await seed_run(tenant.project_id, dataset["id"], items, [1.0, 0.0], grader=judge)
+        for _ in range(2)
+    ]
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE eval_runs SET summary = CAST(:s AS jsonb), "
+                "target_config = CAST(:t AS jsonb), grader_config = CAST(:g AS jsonb) "
+                "WHERE id = :id"
+            ),
+            {
+                "id": runs[1],
+                "s": json.dumps({"graders": {}}),
+                "t": json.dumps({"mode": "generate", "model": "gpt-4o"}),
+                "g": json.dumps(_graders(judge, "gpt-4o-mini")),
+            },
+        )
+
+    run = (await tenant.client.get(f"/v1/eval-runs/{runs[1]}")).json()
+    [warning] = run["summary"]["warnings"]
+    assert warning["code"] == "self_enhancement_bias"
+
+    res = await tenant.client.get("/v1/eval-runs/compare", params={"a": runs[0], "b": runs[1]})
+    assert res.status_code == 200, res.text
+    [warning] = res.json()["warnings"]
+    assert warning["run_id"] == runs[1]
+BUDGETS = {"latency": 1000, "cost": 0.01}
+
+
+def scores(result):
+    return {name: d["score"] for name, d in result["dimensions"].items()}
+
+
+def weights(result):
+    return {name: pytest.approx(d["weight"]) for name, d in result["dimensions"].items()}
+
+
+def grader(mean=0.8, scored=10, errored=0, tautological=0):
+    return {
+        "mean": mean,
+        "scored_items": scored,
+        "errored_items": errored,
+        "tautological_items": tautological,
+    }
+
+
+def summary(graders, **values):
+    return {"graders": graders, "total_items": 10, "p95_latency_ms": 500, "total_cost_usd": 0.05, **values}
+
+
+# ---- the score ----------------------------------------------------------------
+
+
+def test_within_every_budget_only_quality_can_lower_the_score():
+    result = compute_readiness_score(0.9, 1000, 0.01, 0.0, budgets=BUDGETS)
+    assert scores(result) == {"quality": 0.9, "latency": 1, "cost": 1, "reliability": 1}
+    assert result["score"] == pytest.approx(0.4 * 0.9 + 0.6)
+    assert not any(d["over_budget"] for d in result["dimensions"].values())
+
+
+@pytest.mark.parametrize(
+    ("measured", "dimension", "score"),
+    [
+        ({"p95_latency_ms": 2000}, "latency", 0.5),
+        ({"mean_cost_usd": 0.04}, "cost", 0.25),
+        ({"error_rate": 0.28}, "reliability", 0.8),
+        ({"error_rate": 1.0}, "reliability", 0),
+    ],
+)
+def test_a_breached_budget_costs_score_in_proportion(measured, dimension, score):
+    run = {"quality": 1.0, "p95_latency_ms": 900, "mean_cost_usd": 0.01, "error_rate": 0.1, **measured}
+    result = compute_readiness_score(**run, budgets={**BUDGETS, "reliability": 0.1})
+    assert scores(result) == {
+        **{"quality": 1, "latency": 1, "cost": 1, "reliability": 1},
+        dimension: pytest.approx(score),
+    }
+    assert [name for name, d in result["dimensions"].items() if d["over_budget"]] == [dimension]
+    assert result["score"] == pytest.approx(1 - 0.2 * (1 - score))
+
+
+def test_a_missing_measurement_gives_its_weight_to_the_others():
+    result = compute_readiness_score(0.5, None, 0.02, 0.0, budgets=BUDGETS)
+    assert scores(result) == {"quality": 0.5, "latency": None, "cost": 0.5, "reliability": 1}
+    assert weights(result) == {"quality": 0.5, "latency": 0, "cost": 0.25, "reliability": 0.25}
+    assert result["score"] == pytest.approx(0.625)
+
+
+def test_latency_and_cost_are_not_scored_without_a_budget():
+    result = compute_readiness_score(0.5, 9000, 5.0, 0.0)
+    assert scores(result) == {"quality": 0.5, "latency": None, "cost": None, "reliability": 1}
+    assert result["dimensions"]["latency"]["value"] == 9000
+    assert result["score"] == pytest.approx((0.4 * 0.5 + 0.2) / 0.6)
+
+
+def test_without_a_quality_score_there_is_no_composite():
+    result = compute_readiness_score(None, 10, 0.001, 0.0, budgets=BUDGETS)
+    assert result["score"] is None
+    assert scores(result)["latency"] == 1
+
+
+def test_weights_are_relative_and_override_one_by_one():
+    given = {"quality": 3, "latency": 1, "cost": 0, "reliability": 0}
+    result = compute_readiness_score(0.8, 2000, 0.05, 0.5, weights=given, budgets=BUDGETS)
+    assert weights(result) == {"quality": 0.75, "latency": 0.25, "cost": 0, "reliability": 0}
+    assert result["score"] == pytest.approx(0.75 * 0.8 + 0.25 * 0.5)
+    partial = compute_readiness_score(0.8, None, None, 0.5, weights={"quality": 0.2})
+    assert partial["score"] == pytest.approx(0.65)
+
+
+@pytest.mark.parametrize("quality", [-0.5, 0, 1, 7])
+@pytest.mark.parametrize("budget", [0, 1, 1000])
+@pytest.mark.parametrize("measured", [0, 1, 1e9])
+def test_the_score_always_stays_between_0_and_1(quality, budget, measured):
+    budgets = {"latency": budget, "cost": budget, "reliability": min(budget, 1)}
+    result = compute_readiness_score(quality, measured, measured, min(measured, 1), budgets=budgets)
+    for score in [result["score"], *scores(result).values()]:
+        assert 0 <= score <= 1
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"weights": {"speed": 1}},
+        {"budgets": {"quality": 1}},
+        {"weights": {"latency": -1}},
+        {"weights": {"cost": float("nan")}},
+        {"weights": {"quality": 0}},
+        {"budgets": {"latency": -1}},
+        {"budgets": {"cost": float("inf")}},
+    ],
+)
+def test_bad_weights_and_budgets_are_refused(options):
+    with pytest.raises(ValueError, match="readiness|quality weight"):
+        compute_readiness_score(1, 1, 1, 0, **options)
+
+
+# ---- reading it from a stored summary -------------------------------------------
+
+
+def test_quality_is_the_mean_of_the_graders_that_measured_something():
+    graders = {
+        "accuracy": grader(0.6),
+        "valid_json": grader(1.0),
+        "broken": grader(None, scored=0, errored=10),
+        "against_itself": grader(1.0, tautological=10),
+    }
+    result = run_readiness(summary(graders))
+    assert result["dimensions"]["quality"]["value"] == pytest.approx(0.8)
+    assert result["dimensions"]["reliability"]["value"] == pytest.approx(0.25)
+
+
+def test_items_whose_target_call_failed_count_as_errors():
+    """They have no grades, so no grader reports them in `errored_items`."""
+    result = run_readiness(summary({"accuracy": grader(scored=6, errored=1)}, failed_items=3))
+    assert result["dimensions"]["reliability"]["value"] == pytest.approx(0.4)
+
+
+def test_cost_is_per_item_and_an_unknown_price_is_not_free():
+    known = run_readiness(summary({"accuracy": grader()}), budgets=BUDGETS)
+    assert known["dimensions"]["cost"]["value"] == pytest.approx(0.005)
+    unknown = run_readiness(summary({"accuracy": grader()}, total_cost_usd=0.0), budgets=BUDGETS)
+    assert unknown["dimensions"]["cost"]["value"] is None
+    assert unknown["dimensions"]["cost"]["score"] is None
+
+
+@pytest.mark.parametrize("stored", [{}, {"graders": {}, "total_items": 0}])
+def test_an_empty_summary_scores_nothing(stored):
+    result = run_readiness(stored)
+    assert result["score"] is None
+    assert set(scores(result).values()) == {None}
+
+
+# ---- the endpoint -----------------------------------------------------------------
+
+
+async def seeded(tenant, stored=None, status="completed"):
+    dataset = await make_dataset(tenant)
+    items = await make_items(tenant, dataset["id"], 2)
+    run_id = await seed_run(tenant.project_id, dataset["id"], items, [1.0, 1.0])
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE eval_runs SET summary = CAST(:summary AS jsonb), status = :status WHERE id = :id"),
+            {
+                "summary": None if stored is None else json.dumps(stored),
+                "status": status,
+                "id": uuid.UUID(run_id),
+            },
+        )
+    return run_id
+
+
+@requires_services
+async def test_detail_scores_a_run_with_the_given_budgets_and_weights(tenant):
+    run_id = await seeded(tenant, summary({"accuracy": grader(0.8)}))
+    url = f"/v1/eval-runs/{run_id}"
+
+    plain = (await tenant.client.get(url)).json()["readiness"]
+    assert plain["score"] == pytest.approx((0.4 * 0.8 + 0.2) / 0.6)
+    assert plain["dimensions"]["latency"] == {
+        "value": 500,
+        "budget": None,
+        "score": None,
+        "weight": 0,
+        "over_budget": False,
+    }
+
+    budgets = {"budget_p95_latency_ms": 250, "budget_mean_cost_usd": 0.01, "budget_error_rate": 0.1}
+    strict = (await tenant.client.get(url, params=budgets)).json()["readiness"]
+    assert strict["dimensions"]["latency"]["over_budget"] is True
+    assert strict["dimensions"]["reliability"]["budget"] == 0.1
+    assert strict["score"] == pytest.approx(0.4 * 0.8 + 0.2 * 0.5 + 0.2 + 0.2)
+
+    only = {"weight_quality": 1, "weight_latency": 0, "weight_cost": 0, "weight_reliability": 0}
+    quality = (await tenant.client.get(url, params={**budgets, **only})).json()["readiness"]
+    assert quality["score"] == pytest.approx(0.8)
+
+
+@requires_services
+@pytest.mark.parametrize(
+    ("stored", "status"), [(None, "completed"), (summary({"accuracy": grader()}), "cancelled")]
+)
+async def test_an_unfinished_run_has_no_readiness(tenant, stored, status):
+    run_id = await seeded(tenant, stored, status)
+    assert (await tenant.client.get(f"/v1/eval-runs/{run_id}")).json()["readiness"] is None
+
+
+@requires_services
+@pytest.mark.parametrize(
+    "query",
+    [
+        "weight_quality=0",
+        "weight_cost=-1",
+        "weight_latency=nan",
+        "budget_p95_latency_ms=0",
+        "budget_mean_cost_usd=inf",
+        "budget_error_rate=1",
+    ],
+)
+async def test_bad_query_values_are_refused(tenant, query):
+    run_id = await seeded(tenant, summary({"accuracy": grader()}))
+    assert (await tenant.client.get(f"/v1/eval-runs/{run_id}?{query}")).status_code == 422

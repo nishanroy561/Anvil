@@ -22,6 +22,7 @@ from .conftest import requires_services
 from .test_eval_schedules import make_schedule
 from .test_monitors import make_monitor
 from .test_prompts import make_prompt
+from .test_read_api import insert_trace
 
 pytestmark = requires_services
 
@@ -351,6 +352,7 @@ async def test_no_route_open_to_a_read_key_returns_the_webhook_url(tenant):
         "monitor_id": (await make_monitor(tenant))["id"],
         "template_id": (await make_prompt(tenant))["id"],
         "version": 1,
+        "trace_id": await insert_trace(tenant.project_id),
     }
     key = (await create_key(tenant, scope="read"))["key"]
 
@@ -396,12 +398,14 @@ KEY_ROUTES = {
     "DELETE /v1/datasets/{dataset_id}": FULL,
     "GET /v1/datasets/{dataset_id}/items": READ,
     "POST /v1/datasets/{dataset_id}/items": FULL,
+    "POST /v1/projects/{project_id}/datasets/{dataset_id}/clone": FULL,
     "POST /v1/projects/{project_id}/datasets/{dataset_id}/items/import": FULL,
     "PATCH /v1/dataset-items/{item_id}": FULL,
     "DELETE /v1/dataset-items/{item_id}": FULL,
     "POST /v1/datasets/{dataset_id}/promote": FULL,
     "POST /v1/datasets/{dataset_id}/snapshots": FULL,
     "GET /v1/graders": READ,
+    "GET /v1/traces/{trace_id}": READ,
     "POST /v1/eval-runs": FULL,
     "GET /v1/projects/{project_id}/eval-runs": READ,
     "DELETE /v1/projects/{project_id}/eval-runs/{run_id}": FULL,

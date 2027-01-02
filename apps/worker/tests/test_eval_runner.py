@@ -447,6 +447,41 @@ def test_summary_of_an_all_errored_grader_is_null_not_zero():
     assert summary["graders"]["j"]["errored_items"] == 1
 
 
+def _verbosity_rows(scores):
+    return [
+        {
+            "scores": {"j": {"score": score}},
+            "output": {"value": "x" * (10 * (i + 1))},
+            "latency_ms": 1,
+            "cost_usd": None,
+            "error": None,
+        }
+        for i, score in enumerate(scores)
+    ]
+
+
+def test_summary_flags_strong_length_score_correlation_as_verbosity_bias():
+    rows = _verbosity_rows([i / 11 for i in range(12)])
+    summary = summarize(rows, [{"name": "j", "config": {}}])
+    grader = summary["graders"]["j"]
+    assert grader["length_score_correlation"] == pytest.approx(1.0)
+    assert grader["verbosity_bias"] is True
+
+
+def test_summary_length_correlation_is_none_for_constant_scores():
+    rows = _verbosity_rows([0.5] * 12)
+    grader = summarize(rows, [{"name": "j", "config": {}}])["graders"]["j"]
+    assert grader["length_score_correlation"] is None
+    assert grader["verbosity_bias"] is False
+
+
+def test_summary_length_correlation_is_none_for_short_lists():
+    rows = _verbosity_rows([i / 4 for i in range(5)])
+    grader = summarize(rows, [{"name": "j", "config": {}}])["graders"]["j"]
+    assert grader["length_score_correlation"] is None
+    assert grader["verbosity_bias"] is False
+
+
 # ---- rescore grades the recorded output, not the reference (ADR-0018) -------
 
 

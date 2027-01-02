@@ -755,3 +755,38 @@ async def test_delete_enforces_tenancy_and_auth(client, tenant_factory):
     own = await delete_traces(globex, {"trace_ids": [secret]})
     assert own.json() == {"deleted": 0, "has_more": False}
     assert await trace_ids(acme) == {secret}
+
+
+# ── API-key access to a single trace (ADR-0026) ─────────────────────────
+
+
+async def test_api_key_reads_its_own_projects_trace(tenant, client):
+    trace_id = await insert_trace(tenant.project_id, spans=2)
+
+    res = await client.get(f"/v1/traces/{trace_id}", headers=tenant.headers)
+
+    assert res.status_code == 200
+    assert res.json()["id"] == trace_id
+    assert len(res.json()["spans"]) == 2
+
+
+async def test_api_key_cannot_read_another_tenants_trace(tenant_factory, client):
+    acme = await tenant_factory("Acme")
+    globex = await tenant_factory("Globex")
+    acme_trace = await insert_trace(acme.project_id)
+
+    res = await client.get(f"/v1/traces/{acme_trace}", headers=globex.headers)
+
+    assert res.status_code == 404
+    assert res.json()["error"]["code"] == "not_found"
+
+
+async def test_revoked_key_cannot_read_a_trace_even_with_a_session(tenant):
+    trace_id = await insert_trace(tenant.project_id)
+    revoked = await tenant.client.delete(f"/v1/api-keys/{tenant.key_id}")
+    assert revoked.status_code == 204
+
+    res = await tenant.client.get(f"/v1/traces/{trace_id}", headers=tenant.headers)
+
+    assert res.status_code == 401
+    assert res.json()["error"]["code"] == "invalid_api_key"
