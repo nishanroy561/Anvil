@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, getTrace } from "@/lib/api";
 import { formatCost, formatDateTime, formatDuration, formatTokens, shortId } from "@/lib/format";
@@ -25,6 +26,7 @@ function HeaderStat({ label, value }: { label: string; value: string }) {
 }
 
 export default function TracePage({ params }: { params: { traceId: string } }) {
+  const router = useRouter();
   const [trace, setTrace] = useState<TraceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -167,7 +169,15 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div className="flex min-h-[300px] min-w-0 flex-1">
-          <Waterfall trace={trace} selectedId={selectedId} onSelect={setSelectedId} />
+          <Waterfall
+            trace={trace}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onBack={() => {
+              if (window.history.length > 1) router.back();
+              else router.push(`/p/${trace.project_id}/traces`);
+            }}
+          />
         </div>
 
         <aside

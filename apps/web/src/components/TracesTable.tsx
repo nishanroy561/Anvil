@@ -4,9 +4,10 @@ import clsx from "clsx";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { formatAgo, formatCost, formatDuration, formatTime, formatTokens } from "@/lib/format";
 import type { TraceSummary } from "@/lib/types";
+import { ignoreTraceNavigationTarget, nextTraceIndex, traceNavigationAction } from "@/lib/traceNavigation";
 import { FeedbackBadge } from "./Feedback";
 import { StatusBadge } from "./StatusBadge";
 import { Spinner, Timestamp } from "./ui";
@@ -25,6 +26,7 @@ export function TracesTable({
   selected,
   onToggle,
   onToggleAll,
+  onClearSelection,
 }: {
   traces: TraceSummary[];
   hasMore: boolean;
@@ -33,9 +35,12 @@ export function TracesTable({
   selected: Set<string>;
   onToggle: (traceId: string) => void;
   onToggleAll: () => void;
+  onClearSelection: () => void;
 }) {
   const router = useRouter();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const pendingFocus = useRef<string | null>(null);
 
   const virtualizer = useVirtualizer({
     count: traces.length,
@@ -44,10 +49,78 @@ export function TracesTable({
     overscan: 12,
   });
 
+  const focusPending = useCallback(() => {
+    const id = pendingFocus.current;
+    if (id === null) return;
+    const item = rootRef.current?.querySelector<HTMLElement>(
+      `[data-trace-nav-item="${CSS.escape(id)}"]`,
+    );
+    if (item) {
+      pendingFocus.current = null;
+      item.focus({ preventScroll: true });
+    }
+  }, []);
+
+  // Virtualized items may mount only after scrollToIndex has run.
+  useEffect(() => {
+    focusPending();
+  });
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const root = rootRef.current;
+      const target = event.target;
+      if (!root || ignoreTraceNavigationTarget(target)) return;
+      if (!(target instanceof Node) || !root.contains(target)) return;
+
+      const action = traceNavigationAction(event);
+      if (!action) return;
+
+      const focused = target instanceof Element
+        ? target.closest<HTMLElement>("[data-trace-nav-item]")
+        : null;
+      const id = pendingFocus.current ?? focused?.dataset.traceNavItem;
+      const current = traces.findIndex((trace) => trace.id === id);
+
+      if (action === "clear") {
+        if (current < 0 && selected.size === 0) return;
+        event.preventDefault();
+        pendingFocus.current = null;
+        onClearSelection();
+        root.focus({ preventScroll: true });
+        return;
+      }
+
+      if (action === "activate") {
+        if (current < 0) return;
+        event.preventDefault();
+        router.push(`/traces/${traces[current].id}`);
+        return;
+      }
+
+      const next = nextTraceIndex(current, traces.length, action);
+      if (next < 0) return;
+      event.preventDefault();
+      pendingFocus.current = traces[next].id;
+      root.focus({ preventScroll: true });
+      virtualizer.scrollToIndex(next, { align: "auto" });
+      focusPending();
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [traces, selected.size, router, virtualizer, onClearSelection, focusPending]);
+
   const allSelected = traces.length > 0 && selected.size === traces.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
+    <div
+      ref={rootRef}
+      tabIndex={0}
+      role="region"
+      aria-label="Trace list keyboard navigation"
+      className="flex min-h-0 flex-1 flex-col overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-ember"
+    >
       <div
         className={`${GRID} h-8 border-b border-line font-mono text-2xs uppercase tracking-wider text-ink-faint`}
       >
@@ -94,14 +167,15 @@ export function TracesTable({
                 <div
                   role="button"
                   tabIndex={0}
+                  data-trace-nav-item={t.id}
                   onClick={() => router.push(`/traces/${t.id}`)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
+                    if (e.key === " " && e.target === e.currentTarget) {
                       e.preventDefault();
                       router.push(`/traces/${t.id}`);
                     }
                   }}
-                  className={`grid min-w-0 flex-1 ${ROW_COLS} cursor-pointer items-center gap-x-2.5 text-left`}
+                  className={`grid min-w-0 flex-1 ${ROW_COLS} cursor-pointer items-center gap-x-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ember`}
                 >
                   <Timestamp
                     iso={t.started_at}
