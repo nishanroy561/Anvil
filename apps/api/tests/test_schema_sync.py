@@ -148,3 +148,32 @@ def test_tool_sequence_config_validation():
         {"expected_tools": ["search"], "extra": True},
     ):
         assert validate_grader_config(name, invalid_config) is not None
+
+
+def test_judge_consistency_config_validation():
+    from anvil_api.services.graders_catalog import validate_grader_config
+
+    for name in ("accuracy", "hallucination", "tone", "custom"):
+        base = {"rubric": "Be accurate."} if name == "custom" else {}
+        assert validate_grader_config(name, {**base, "check_consistency": True}) is None
+        assert (
+            validate_grader_config(
+                name,
+                {
+                    **base,
+                    "rubric_variants": ["Check factual accuracy.", "Verify claims."],
+                    "consistency_threshold": 0.25,
+                },
+            )
+            is None
+        )
+        for invalid in (
+            {**base, "rubric_variants": "not-a-list"},
+            {**base, "rubric_variants": [""]},
+            {**base, "rubric_variants": ["v1", "v2", "v3", "v4"]},
+            {**base, "check_consistency": "yes"},
+            {**base, "consistency_threshold": -0.1},
+            {**base, "consistency_threshold": 1.1},
+            {**base, "consistency_threshold": True},
+        ):
+            assert validate_grader_config(name, invalid) is not None, (name, invalid)
