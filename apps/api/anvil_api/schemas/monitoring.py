@@ -108,8 +108,9 @@ class MonitorScoreSeries(BaseModel):
 
 
 class ThresholdCalibrationRequest(BaseModel):
-    # The share of healthy scores that may fall below the threshold.
-    target_fpr: float = Field(default=0.05, gt=0.0, lt=1.0)
+    # The share of healthy scores that may fall below the threshold. 0.0001 already
+    # needs 9,999 scores.
+    target_fpr: float = Field(default=0.05, ge=0.0001, lt=1.0)
     days: int = Field(default=14, ge=1, le=90)
     # Unset uses the scores of every grader, like the `eval_score` alert metric.
     grader: str | None = Field(default=None, min_length=1)

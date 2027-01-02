@@ -1005,7 +1005,14 @@ async def test_calibration_needs_enough_scores_for_the_target(tenant):
 
 
 @pytest.mark.parametrize(
-    "body", [{"target_fpr": 0}, {"target_fpr": 1}, {"days": 0}, {"days": 91}, {"grader": ""}]
+    "body", [
+        {"target_fpr": 0},
+        {"target_fpr": 5e-324},
+        {"target_fpr": 1},
+        {"days": 0},
+        {"days": 91},
+        {"grader": ""},
+    ]
 )
 async def test_calibration_refuses_invalid_settings(tenant, body):
     monitor = await make_monitor(tenant)
