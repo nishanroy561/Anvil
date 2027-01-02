@@ -236,6 +236,34 @@ async def test_clone_keeps_edited_reference_separate_from_recorded_output(tenant
     assert (await tenant.client.get(url)).json()["total"] == 3
 
 
+@pytest.mark.parametrize("name", ["Experiment", "  eXPERIMENT  "], ids=["same", "case-and-padding"])
+async def test_clone_rejects_taken_name(tenant, name):
+    source = await make_dataset(tenant)
+    await make_dataset(tenant, name="Experiment")
+    url = f"/v1/projects/{tenant.project_id}/datasets"
+    before = (await tenant.client.get(url)).json()
+
+    response = await tenant.client.post(f"{url}/{source['id']}/clone", json={"name": name})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "conflict"
+    assert (await tenant.client.get(url)).json() == before
+
+
+async def test_clone_rejects_repeated_default_name(tenant):
+    source = await make_dataset(tenant)
+    path = f"/v1/projects/{tenant.project_id}/datasets/{source['id']}/clone"
+    first = await tenant.client.post(path)
+    assert first.status_code == 201
+    assert first.json()["name"] == "Golden set (copy)"
+
+    repeated = await tenant.client.post(path)
+    assert repeated.status_code == 409, repeated.text
+    assert repeated.json()["error"]["code"] == "conflict"
+    renamed = await tenant.client.post(path, json={"name": "Second experiment"})
+    assert renamed.status_code == 201
+
+
 async def test_clone_empty_dataset_and_isolate_projects(tenant_factory):
     mine, theirs = await tenant_factory(), await tenant_factory()
     dataset = await make_dataset(mine)

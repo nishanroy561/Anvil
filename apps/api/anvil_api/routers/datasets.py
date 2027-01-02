@@ -238,6 +238,7 @@ async def clone_dataset(
 
     suffix = " (copy)"
     name = body.name if body and body.name else source.name[: 256 - len(suffix)] + suffix
+    await _refuse_taken_name(name, project.id, session)
     clone = Dataset(project_id=project.id, name=name, description=source.description)
     session.add(clone)
     await session.flush()
