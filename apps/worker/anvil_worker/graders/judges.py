@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from ..dogfood import trace_judge
+from ..judge_usage import record_judge_call
 from ..providers import NO_KEY_ERROR, build_chat_model, default_provider
 from . import GradeContext, GradeResult
 
@@ -210,11 +211,14 @@ def _model_name(config: dict) -> str | None:
     return config.get("model") or (default_provider() or (None, None))[1]
 
 
-async def _invoke(model: Any, prompt: str) -> Any:
+async def _invoke(model: Any, prompt: str, model_name: str | None) -> Any:
     """Call the model, retrying retryable provider errors with jittered backoff."""
     for attempt in range(MAX_ATTEMPTS):
         try:
-            return await model.ainvoke(prompt)
+            reply = await model.ainvoke(prompt)
+            # Before parsing: a reply that fails validation was still billed.
+            record_judge_call(model_name, reply)
+            return reply
         except Exception as exc:
             if not _is_retryable(exc) or attempt == MAX_ATTEMPTS - 1:
                 raise
@@ -231,7 +235,7 @@ async def _single_judge(
     model_name = _model_name(config)
 
     with trace_judge(grader, model_name, prompt) as recorder:
-        verdict, tokens_in, tokens_out = _unpack(await _invoke(model, prompt))
+        verdict, tokens_in, tokens_out = _unpack(await _invoke(model, prompt, model_name))
 
         # Structured output may be Verdict or dict depending on LangChain/mock.
         if isinstance(verdict, Verdict):
@@ -460,7 +464,7 @@ async def _structured_judge(
     model = _build_model(config, context.model_factory, schema)
     model_name = _model_name(config)
     with trace_judge(grader, model_name, prompt) as recorder:
-        reply, tokens_in, tokens_out = _unpack(await _invoke(model, prompt))
+        reply, tokens_in, tokens_out = _unpack(await _invoke(model, prompt, model_name))
         verdict = schema.model_validate(reply)
         recorder.record(verdict.score, verdict.reasoning, tokens_in, tokens_out)
     return verdict, tokens_in, tokens_out, model_name
@@ -508,7 +512,7 @@ async def _compare_once(
     model = _build_model(config, context.model_factory, PairwiseVerdict)
     model_name = _model_name(config)
     with trace_judge("pairwise", model_name, prompt) as recorder:
-        reply, tokens_in, tokens_out = _unpack(await _invoke(model, prompt))
+        reply, tokens_in, tokens_out = _unpack(await _invoke(model, prompt, model_name))
         verdict = PairwiseVerdict.model_validate(reply)
         winner = _SWAPPED[verdict.winner] if swapped else verdict.winner
         recorder.record(_SCORE_OF_A[winner], verdict.reasoning, tokens_in, tokens_out)

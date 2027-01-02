@@ -24,6 +24,8 @@ from .config import get_settings
 from .db import transaction
 from .eval_cache import EvalCache, generation_key, judge_key, result_from, result_payload
 from .graders import GradeContext, compares_expected, load_graders, run_grader
+from .judge_usage import collect_judge_usage
+from .judge_usage import judge_cost as price_judge
 from .metrics import EVAL_ITEMS, EVAL_RUNS
 from .providers import build_chat_model
 from .registry import resolve_price
@@ -170,37 +172,38 @@ async def _grade(
         config = spec.get("config") or {}
         key = judge_key(name, output, context, config) if cache is not None else None
         hit = await cache.get(key) if key is not None else None
+        # Calls made now. A cache hit makes none and is priced from its stored tokens.
+        calls = []
+        grader_error = None
         if hit is not None:
             result = result_from(hit)
             cached_ms += hit["latency_ms"]
         else:
             started = time.perf_counter()
-            result, grader_error = await run_grader(name, output, context, config)
+            with collect_judge_usage() as calls:
+                result, grader_error = await run_grader(name, output, context, config)
             # Errors are not cached, so a retry asks the judge again.
-            if grader_error is not None:
-                scores[name] = {"error": grader_error}
-                continue
-            if key is not None:
+            if grader_error is None and key is not None:
                 payload = result_payload(result, _elapsed_ms(started))
                 await cache.put("judge", key, payload, result.tokens_in, result.tokens_out)
-        scores[name] = {"score": result.score, "detail": result.detail}
-        compares = result.compares_expected
-        if compares is None:
-            compares = compares_expected(name)
-        if self_referential and compares:
-            scores[name]["tautological"] = True
-        if result.reasoning:
-            reasoning[name] = result.reasoning
-        if result.tokens_in is not None and result.tokens_out is not None:
-            judge_price = resolve_price(result.model)
-            if judge_price:
-                this_grader = (result.tokens_in / 1_000_000) * judge_price[0] + (
-                    result.tokens_out / 1_000_000
-                ) * judge_price[1]
-                judge_cost += this_grader
-                scores[name]["cost_usd"] = round(this_grader, 8)
-                if hit is not None:
-                    cache.saved_usd += this_grader
+        # Priced before the error check: a failed grader's calls were still billed.
+        spent = price_judge(calls, result)
+        if grader_error is not None:
+            scores[name] = {"error": grader_error}
+        else:
+            scores[name] = {"score": result.score, "detail": result.detail}
+            compares = result.compares_expected
+            if compares is None:
+                compares = compares_expected(name)
+            if self_referential and compares:
+                scores[name]["tautological"] = True
+            if result.reasoning:
+                reasoning[name] = result.reasoning
+        if spent is not None:
+            judge_cost += spent
+            scores[name]["cost_usd"] = round(spent, 8)
+            if hit is not None:
+                cache.saved_usd += spent
     return scores, reasoning, judge_cost, cached_ms
 
 
