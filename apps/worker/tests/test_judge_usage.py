@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from anvil_worker.eval_runner import _grade
 from anvil_worker.graders import GradeContext, judges
 from anvil_worker.judge_usage import collect_judge_usage, judge_cost, record_judge_call
 
@@ -61,3 +62,17 @@ def test_unparseable_judge_replies_are_still_recorded(samples):
         return calls
 
     assert len(asyncio.run(run())) == samples
+
+
+def test_failed_grading_counts_toward_eval_cost():
+    item = {"input": "q", "expected_output": "a", "metadata": {}}
+    graders = [{"name": "tone", "config": {"model": "claude-sonnet-5"}}]
+
+    scores, _, cost = asyncio.run(
+        _grade(item, "a", graders, False, lambda _name: Unparseable())
+    )
+
+    assert "error" in scores["tone"]
+    assert "score" not in scores["tone"]
+    assert cost > 0
+    assert scores["tone"]["cost_usd"] == round(cost, 8)
