@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from anvil_worker.graders import GradeContext, judges
 from anvil_worker.judge_usage import collect_judge_usage, judge_cost, record_judge_call
 
 
@@ -42,3 +43,21 @@ def test_unknown_cost_is_none_not_zero():
         assert judge_cost(calls) is None
         record_judge_call("no-such-model", reply())
     assert judge_cost(calls) is None
+
+
+class Unparseable:
+    async def ainvoke(self, _prompt):
+        return {**reply(), "parsing_error": ValueError("bad reply")}
+
+
+@pytest.mark.parametrize("samples", [1, 3])
+def test_unparseable_judge_replies_are_still_recorded(samples):
+    context = GradeContext(input="q", model_factory=lambda _name: Unparseable())
+    config = {"model": "claude-sonnet-5", "samples": samples}
+
+    async def run():
+        with collect_judge_usage() as calls, pytest.raises(RuntimeError):
+            await judges.ToneJudge().grade("a", context, config)
+        return calls
+
+    assert len(asyncio.run(run())) == samples
