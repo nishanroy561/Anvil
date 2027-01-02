@@ -6,7 +6,7 @@ import { isTruncationMarker } from "@/lib/types";
 
 function TruncationNotice({ bytes }: { bytes?: number }) {
   return (
-    <div className="rounded-md border border-line bg-iron-850 px-3 py-2 text-2xs text-ink-muted">
+    <div className="border border-line bg-iron-850 px-3 py-2 text-2xs text-ink-muted">
       Content truncated at ingest
       {bytes ? ` (original ${(bytes / 1024).toFixed(0)} KB)` : ""} — the SDK caps
       fields at 100 KB.

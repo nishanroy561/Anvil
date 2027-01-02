@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { createMonitor, listGraders } from "@/lib/api";
 import type { GraderInfo } from "@/lib/types";
-import { Spinner } from "@/components/ui";
+import { Select, Spinner } from "@/components/ui";
 
 const CRON_PRESETS = [
   { label: "every 10 minutes", value: "*/10 * * * *" },
@@ -56,7 +56,7 @@ export function CreateMonitorForm({
           setBusy(false);
         }
       }}
-      className="rounded-lg border border-line bg-iron-900 p-4"
+      className="border border-line bg-white p-4"
     >
       <div className="grid gap-3 md:grid-cols-3">
         <label className="flex flex-col gap-1">
@@ -66,7 +66,7 @@ export function CreateMonitorForm({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="answer quality"
-            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink placeholder:text-ink-faint focus:border-ember focus:outline-none"
+            className="field"
           />
         </label>
         <label className="flex flex-col gap-1">
@@ -87,17 +87,13 @@ export function CreateMonitorForm({
           <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">
             Schedule (UTC)
           </span>
-          <select
+          <Select
+            aria-label="Schedule (UTC)"
             value={cron}
-            onChange={(e) => setCron(e.target.value)}
-            className="rounded-md border border-line bg-iron-950 px-2 py-1.5 text-[13px] text-ink focus:border-ember focus:outline-none"
-          >
-            {CRON_PRESETS.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
+            onChange={setCron}
+            options={CRON_PRESETS}
+            className="w-full"
+          />
         </label>
       </div>
 

@@ -50,10 +50,14 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex items-center justify-between border-b border-line px-4 py-3">
+      <header className="flex items-center justify-between border-b border-line bg-white px-5 py-3.5">
         <div className="flex items-baseline gap-3">
-          <h1 className="font-display text-base font-semibold tracking-tight">Evals</h1>
-          {runs && <span className="font-mono text-2xs text-ink-faint">{runs.length} runs</span>}
+          <h1 className="font-display text-[20px] font-medium tracking-[-0.025em] text-ink">Evals</h1>
+          {runs && (
+            <span className="border border-line bg-iron-850 px-2 py-0.5 font-mono text-[10.5px] text-ink-muted">
+              {runs.length} runs
+            </span>
+          )}
         </div>
         <Link href={`/p/${projectId}/evals/new`} className="btn-ember">
           New eval run
@@ -101,9 +105,9 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
           </div>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-auto">
           <div
-            className={`${GRID} border-b border-line px-4 py-2 font-mono text-2xs uppercase tracking-wider text-ink-faint`}
+            className={`${GRID} min-w-[660px] border-b border-line bg-iron-850 px-4 py-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted`}
           >
             <span className="sr-only">Select</span>
             <span aria-hidden />
@@ -116,7 +120,7 @@ export default function EvalsPage({ params }: { params: { projectId: string } })
           {runs.map((run) => (
             <div
               key={run.id}
-              className={`${GRID} border-b border-line/50 px-4 py-2.5 transition-colors duration-150 hover:bg-iron-850`}
+              className={`${GRID} min-w-[660px] border-b border-line/50 px-4 py-2.5 transition-colors duration-150 hover:bg-iron-850`}
             >
               <input
                 type="checkbox"

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ApiError, exportTraces, type TraceFilters } from "@/lib/api";
+import { Select } from "./ui";
 
 export function ExportTraces({ projectId, filters }: { projectId: string; filters: TraceFilters }) {
   const [format, setFormat] = useState<"jsonl" | "csv">("jsonl");
@@ -38,21 +39,22 @@ export function ExportTraces({ projectId, filters }: { projectId: string; filter
 
   return (
     <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2" aria-busy={loading}>
-      <select
+      <Select
         aria-label="Trace export format"
         value={format}
         disabled={loading}
-        onChange={(event) => setFormat(event.target.value as "jsonl" | "csv")}
-        className="field min-w-0 cursor-pointer disabled:opacity-50"
-      >
-        <option value="jsonl">JSONL</option>
-        <option value="csv">CSV</option>
-      </select>
+        onChange={(v) => setFormat(v as "jsonl" | "csv")}
+        options={[
+          { value: "jsonl", label: "JSONL" },
+          { value: "csv", label: "CSV" },
+        ]}
+        className="min-w-0"
+      />
       <button
         type="button"
         disabled={loading}
         onClick={download}
-        className="rounded-md border border-line px-2.5 py-1.5 font-mono text-2xs hover:text-ember disabled:cursor-wait disabled:opacity-50"
+        className="h-8 border border-line bg-white px-2.5 font-mono text-[11px] text-ink-muted transition-colors duration-150 hover:border-line-strong hover:bg-iron-850 hover:text-ink disabled:cursor-wait disabled:opacity-50"
       >
         {loading ? "Exporting…" : "Export"}
       </button>

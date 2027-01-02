@@ -117,7 +117,7 @@ export function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChange
   const graders = monitor.grader_config?.graders ?? [];
 
   return (
-    <section className="rounded-lg border border-line bg-iron-900 p-4">
+    <section className="rounded-md border border-line bg-white p-4">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-display text-sm font-semibold tracking-tight">{monitor.name}</h2>
         <span className="font-mono text-2xs text-ink-faint">

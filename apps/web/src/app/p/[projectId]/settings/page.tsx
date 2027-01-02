@@ -5,7 +5,7 @@ import { listApiKeys, listProjects } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import type { ApiKey, ApiKeyScope, Project } from "@/lib/types";
 import { UsagePanel } from "@/components/UsagePanel";
-import { CopyButton, ErrorNote, Spinner } from "@/components/ui";
+import { CopyButton, ErrorNote, Select, Spinner } from "@/components/ui";
 
 const SCOPES: { value: ApiKeyScope; label: string }[] = [
   { value: "full", label: "Full access" },
@@ -128,7 +128,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
 
         <section>
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Project</h2>
-          <div className="rounded-lg border border-line bg-iron-900 p-4">
+          <div className="border border-line bg-white p-4">
             {project ? (
               <dl className="grid grid-cols-[80px_1fr] gap-y-1.5 text-[13px]">
                 <dt className="text-ink-muted">Name</dt>
@@ -149,7 +149,7 @@ export default function SettingsPage({ params }: { params: { projectId: string }
 
         <section>
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">Quickstart</h2>
-          <div className="rounded-lg border border-line bg-iron-900 p-4">
+          <div className="border border-line bg-white p-4">
             <div className="flex items-start gap-2">
               <pre className="min-w-0 flex-1 overflow-x-auto font-mono text-2xs text-ink-muted">
                 <code>{ingestSnippet}</code>
@@ -163,18 +163,18 @@ export default function SettingsPage({ params }: { params: { projectId: string }
           <h2 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">API keys</h2>
 
           {freshKey && (
-            <div className="mb-3 rounded-lg border border-ember/40 bg-ember/5 p-3">
+            <div className="mb-3 border border-ember/40 bg-[#EEF4FF] p-3">
               <p className="text-[13px] text-ink">
                 Key created. Copy it now — it won&apos;t be shown again.
               </p>
-              <div className="mt-2 flex items-center gap-2 rounded-md border border-line bg-iron-950 px-2.5 py-1.5">
+              <div className="mt-2 flex items-center gap-2 border border-line bg-iron-950 px-2.5 py-1.5">
                 <code className="min-w-0 flex-1 truncate font-mono text-2xs text-ember">{freshKey}</code>
                 <CopyButton value={freshKey} label="Copy API key" />
               </div>
             </div>
           )}
 
-          <div className="overflow-hidden rounded-lg border border-line bg-iron-900">
+          <div className="overflow-hidden border border-line bg-white">
             {keys === null ? (
               <div className="flex justify-center p-6">
                 <Spinner />
@@ -224,17 +224,13 @@ export default function SettingsPage({ params }: { params: { projectId: string }
             />
             <label className="flex min-w-48 flex-1 flex-col gap-1">
               <span className="font-mono text-2xs text-ink-faint">Scope</span>
-              <select
+              <Select
+                aria-label="Scope"
                 value={newKeyScope}
-                onChange={(e) => setNewKeyScope(e.target.value as ApiKeyScope)}
-                className="field w-full cursor-pointer"
-              >
-                {SCOPES.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setNewKeyScope(v as ApiKeyScope)}
+                options={SCOPES}
+                className="w-full"
+              />
             </label>
             <label className="flex min-w-48 flex-1 flex-col gap-1">
               <span className="font-mono text-2xs text-ink-faint">Expires (optional)</span>

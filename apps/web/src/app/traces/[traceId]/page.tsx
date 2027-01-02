@@ -86,9 +86,9 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
     <main className="flex min-h-screen flex-col lg:h-screen">
       <TopBar projectId={trace.project_id} />
 
-      <header className="border-b border-line px-4 py-3">
+      <header className="border-b border-line bg-white px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="min-w-0 truncate font-display text-base font-semibold tracking-tight">
+          <h1 className="min-w-0 truncate font-display text-[20px] font-medium tracking-[-0.025em] text-ink">
             {trace.name}
           </h1>
           <StatusBadge status={trace.status} />
@@ -118,17 +118,27 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
           </div>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-end gap-x-8 gap-y-2">
-          <HeaderStat label="started" value={formatDateTime(trace.started_at)} />
-          <HeaderStat label="latency" value={formatDuration(trace.latency_ms)} />
-          <HeaderStat
-            label="tokens in/out"
-            value={`${formatTokens(trace.total_tokens_in)} / ${formatTokens(trace.total_tokens_out)}`}
-          />
-          <HeaderStat label="cost" value={formatCost(trace.total_cost_usd)} />
-          <HeaderStat label="model(s)" value={models} />
+        <div className="mt-3 flex flex-wrap items-stretch divide-x divide-line border border-line bg-white">
+          <div className="px-3.5 py-2">
+            <HeaderStat label="started" value={formatDateTime(trace.started_at)} />
+          </div>
+          <div className="px-3.5 py-2">
+            <HeaderStat label="latency" value={formatDuration(trace.latency_ms)} />
+          </div>
+          <div className="px-3.5 py-2">
+            <HeaderStat
+              label="tokens in/out"
+              value={`${formatTokens(trace.total_tokens_in)} / ${formatTokens(trace.total_tokens_out)}`}
+            />
+          </div>
+          <div className="px-3.5 py-2">
+            <HeaderStat label="cost" value={formatCost(trace.total_cost_usd)} />
+          </div>
+          <div className="px-3.5 py-2">
+            <HeaderStat label="model(s)" value={models} />
+          </div>
           {trace.session_id && (
-            <div className="flex flex-col">
+            <div className="flex flex-col px-3.5 py-2">
               <span className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
                 session
               </span>
@@ -140,24 +150,28 @@ export default function TracePage({ params }: { params: { traceId: string } }) {
               </Link>
             </div>
           )}
-          {trace.user_ref && <HeaderStat label="user" value={trace.user_ref} />}
+          {trace.user_ref && (
+            <div className="px-3.5 py-2">
+              <HeaderStat label="user" value={trace.user_ref} />
+            </div>
+          )}
         </div>
 
         {showTraceIO && (
           <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <div className="rounded-md border border-line bg-iron-900 p-3">
-              <h3 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
+            <div className="border border-line bg-white">
+              <h3 className="border-b border-line bg-iron-850 px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted">
                 Trace input
               </h3>
-              <div className="max-h-48 overflow-y-auto">
+              <div className="max-h-48 overflow-y-auto p-3">
                 <JsonView value={trace.input} />
               </div>
             </div>
-            <div className="rounded-md border border-line bg-iron-900 p-3">
-              <h3 className="mb-2 font-mono text-2xs uppercase tracking-wider text-ink-faint">
+            <div className="border border-line bg-white">
+              <h3 className="border-b border-line bg-iron-850 px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted">
                 Trace output
               </h3>
-              <div className="max-h-48 overflow-y-auto">
+              <div className="max-h-48 overflow-y-auto p-3">
                 <JsonView value={trace.output} />
               </div>
             </div>

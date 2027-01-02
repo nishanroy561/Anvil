@@ -44,7 +44,7 @@ export default function SignupPage() {
   }
 
   return (
-    <form onSubmit={submit} className="rounded-lg border border-line bg-iron-900 p-5 shadow-panel">
+    <form onSubmit={submit} className="border border-line bg-white p-5">
       <div className="flex flex-col gap-4">
         <label className="flex flex-col gap-1.5">
           <span className="text-2xs font-medium uppercase tracking-wider text-ink-muted">

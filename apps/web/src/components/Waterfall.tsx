@@ -125,8 +125,8 @@ export function Waterfall({
       className="min-w-0 flex-1 overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-ember"
     >
       <div className="w-full min-w-[520px] sm:min-w-0">
-        <div className="sticky top-0 z-10 flex border-b border-line bg-iron-950">
-          <div className="w-[140px] shrink-0 border-r border-line px-3 py-1.5 font-mono text-2xs uppercase tracking-wider text-ink-faint sm:w-[220px]">
+        <div className="sticky top-0 z-10 flex border-b border-line bg-iron-850">
+          <div className="w-[140px] shrink-0 border-r border-line px-3 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted sm:w-[220px]">
             {model.rows.length} spans
           </div>
           <div className="relative h-7 flex-1">
@@ -149,7 +149,7 @@ export function Waterfall({
             ))}
           </div>
           <div
-            className="sticky right-0 z-[1] w-16 shrink-0 border-l border-line bg-iron-950 px-2 py-1.5 text-right font-mono text-2xs uppercase tracking-wider text-ink-muted"
+            className="sticky right-0 z-[1] w-[72px] shrink-0 whitespace-nowrap border-l border-line bg-iron-850 px-2 py-1.5 text-right font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted"
             title="Share of elapsed trace time; spans can overlap"
           >
             % trace
@@ -178,11 +178,14 @@ export function Waterfall({
                 key={s.id}
                 role="listitem"
                 className={clsx(
-                  "group flex border-b border-line/40 transition-colors duration-150",
-                  isSelected ? "bg-iron-800" : "hover:bg-iron-850",
+                  "group relative flex border-b border-line/60 transition-colors duration-150",
+                  isSelected ? "bg-[#EEF4FF]/70" : "hover:bg-iron-850/70",
                 )}
                 style={{ height: ROW_H }}
               >
+                {isSelected && (
+                  <span className="absolute inset-y-0 left-0 w-[2px] bg-ember" aria-hidden="true" />
+                )}
                 <div
                   className="flex w-[140px] shrink-0 items-center gap-1 overflow-hidden border-r border-line pr-2 sm:w-[220px]"
                   style={{ paddingLeft: 8 + row.depth * 14 }}
@@ -227,7 +230,7 @@ export function Waterfall({
                     </span>
                     {row.orphan && (
                       <span
-                        className="shrink-0 rounded border border-line px-1 font-mono text-2xs text-ink-faint"
+                        className="shrink-0 border border-line bg-iron-850 px-1 font-mono text-[10px] text-ink-faint"
                         title="Parent span was never received — shown at root level"
                       >
                         orphan
@@ -253,7 +256,7 @@ export function Waterfall({
                   ))}
 
                   <span
-                    className={clsx("absolute top-1/2 h-3.5 -translate-y-1/2 rounded-[3px]", isHot && "shadow-ember")}
+                    className={clsx("absolute top-1/2 h-3.5 -translate-y-1/2 rounded-[2px]", isHot && "shadow-ember")}
                     style={{
                       left: `${leftPct}%`,
                       width: `max(${widthPct}%, 3px)`,
@@ -283,8 +286,8 @@ export function Waterfall({
                   aria-hidden="true"
                   title={share === null ? "Share unavailable" : `${share} of elapsed trace time`}
                   className={clsx(
-                    "sticky right-0 z-[1] flex w-16 shrink-0 items-center justify-end border-l border-line/40 px-2 font-mono text-2xs tabular-nums",
-                    isSelected ? "bg-iron-800" : "bg-iron-950 group-hover:bg-iron-850",
+                    "sticky right-0 z-[1] flex w-[72px] shrink-0 items-center justify-end border-l border-line/60 px-2 font-mono text-2xs tabular-nums",
+                    isSelected ? "bg-[#EEF4FF]" : "bg-iron-950 group-hover:bg-iron-850",
                     isHot ? "font-medium text-ember-bright" : "text-ink-muted",
                   )}
                 >

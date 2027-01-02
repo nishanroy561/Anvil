@@ -33,28 +33,28 @@ function StatTile({
 }) {
   const body = (
     <>
-      <p className="font-mono text-2xs uppercase tracking-wider text-ink-faint">{label}</p>
+      <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-faint">{label}</p>
       <p
         className={clsx(
-          "mt-1.5 font-mono text-2xl font-medium tabular-nums tracking-tight",
+          "mt-2 font-mono text-[26px] font-medium leading-none tabular-nums tracking-[-0.03em]",
           alarming ? "text-status-error" : attention ? "text-status-warn" : "text-ink",
         )}
       >
         {value}
       </p>
-      {sub && <p className="mt-0.5 font-mono text-2xs text-ink-muted">{sub}</p>}
+      {sub && <p className="mt-1.5 font-mono text-[11px] text-ink-muted">{sub}</p>}
     </>
   );
 
   return href ? (
     <Link
       href={href}
-      className="block rounded-lg border border-line bg-iron-900 p-4 transition-colors duration-150 hover:border-line-strong"
+      className="block bg-white px-4 py-3.5 transition-colors duration-150 hover:bg-[#EEF4FF]/50"
     >
       {body}
     </Link>
   ) : (
-    <div className="rounded-lg border border-line bg-iron-900 p-4">{body}</div>
+    <div className="bg-white px-4 py-3.5">{body}</div>
   );
 }
 
@@ -83,9 +83,14 @@ export default function OverviewPage({ params }: { params: { projectId: string }
 
   return (
     <div className="flex h-screen flex-col overflow-y-auto">
-      <header className="flex items-center justify-between border-b border-line px-4 py-3">
-        <h1 className="font-display text-base font-semibold tracking-tight">Overview</h1>
-        <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Time range">
+      <header className="flex items-center justify-between border-b border-line bg-white px-5 py-3.5">
+        <div className="flex items-baseline gap-3">
+          <h1 className="font-display text-[20px] font-medium tracking-[-0.025em] text-ink">Overview</h1>
+          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-faint">
+            {range.key} window
+          </span>
+        </div>
+        <div className="flex divide-x divide-line border border-line bg-iron-850" role="group" aria-label="Time range">
           {RANGES.map((r) => (
             <button
               key={r.key}
@@ -93,10 +98,10 @@ export default function OverviewPage({ params }: { params: { projectId: string }
               onClick={() => setRange(r)}
               aria-pressed={range.key === r.key}
               className={clsx(
-                "cursor-pointer px-2.5 py-1.5 font-mono text-2xs transition-colors duration-150",
+                "cursor-pointer px-2.5 py-1.5 font-mono text-[11px] transition-colors duration-150",
                 range.key === r.key
-                  ? "bg-iron-800 text-ink"
-                  : "bg-iron-900 text-ink-muted hover:text-ink",
+                  ? "bg-ink font-medium text-white"
+                  : "bg-transparent text-ink-muted hover:bg-white hover:text-ink",
               )}
             >
               {r.key}
@@ -105,7 +110,7 @@ export default function OverviewPage({ params }: { params: { projectId: string }
         </div>
       </header>
 
-      <div className="flex flex-col gap-4 p-4">
+      <div className="flex flex-col gap-5 p-5">
         {error && <ErrorNote message={error} onRetry={load} />}
 
         {!metrics && !error ? (
@@ -114,7 +119,7 @@ export default function OverviewPage({ params }: { params: { projectId: string }
           </div>
         ) : metrics ? (
           <>
-            <div className="grid grid-cols-2 gap-4 xl:grid-cols-5">
+            <div className="grid grid-cols-2 divide-x divide-y divide-line border border-line bg-white xl:grid-cols-5 xl:divide-y-0">
               <StatTile label={`Traces · ${range.key}`} value={formatCount(metrics.total_traces)} />
               <StatTile
                 label="Error rate"

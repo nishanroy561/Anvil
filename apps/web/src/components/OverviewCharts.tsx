@@ -19,8 +19,8 @@ const CHART = {
   ok: "#039855",
   error: "#D5544A",
   cost: "#3B76FF",
-  grid: "#ECECEA",
-  axis: "#72727F",
+  grid: "#E5E7EB",
+  axis: "#6E7378",
   down: "#B54708",
   up: "#047857",
 };
@@ -51,7 +51,7 @@ function toRows(m: MetricsOverview): BucketRow[] {
   });
 }
 
-function DarkTooltip({
+function ChartTooltip({
   active,
   payload,
   label,
@@ -68,7 +68,7 @@ function DarkTooltip({
   const rows = signed ? payload.filter((p) => p.value !== 0) : payload;
   if (rows.length === 0) return null;
   return (
-    <div className="rounded-md border border-line bg-iron-850 px-2.5 py-1.5 font-mono text-2xs shadow-panel">
+    <div className="border border-line bg-white px-2.5 py-1.5 font-mono text-2xs tabular-nums shadow-panel">
       <p className="mb-1 text-ink-faint">{label}</p>
       {rows.map((p) => (
         <p key={p.name} className="flex items-center gap-1.5 text-ink">
@@ -90,21 +90,21 @@ function ChartFrame({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-line bg-iron-900 p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="font-mono text-2xs uppercase tracking-wider text-ink-muted">{title}</h2>
+    <section className="border border-line bg-white">
+      <div className="flex items-center justify-between border-b border-line bg-iron-850 px-4 py-2.5">
+        <h2 className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted">{title}</h2>
         {legend && (
           <ul className="flex items-center gap-3">
             {legend.map((l) => (
-              <li key={l.label} className="flex items-center gap-1.5 font-mono text-2xs text-ink-muted">
-                <span className="h-1.5 w-1.5 rounded-sm" style={{ background: l.color }} aria-hidden="true" />
+              <li key={l.label} className="flex items-center gap-1.5 font-mono text-[10.5px] text-ink-muted">
+                <span className="h-[7px] w-[7px]" style={{ background: l.color }} aria-hidden="true" />
                 {l.label}
               </li>
             ))}
           </ul>
         )}
       </div>
-      <div className="h-44">{children}</div>
+      <div className="h-44 p-4">{children}</div>
     </section>
   );
 }
@@ -131,9 +131,9 @@ export function TracesChart({ metrics }: { metrics: MetricsOverview }) {
           <CartesianGrid stroke={CHART.grid} strokeDasharray="0" vertical={false} />
           <XAxis dataKey="label" {...AXIS_PROPS} interval="preserveStartEnd" minTickGap={32} />
           <YAxis {...AXIS_PROPS} allowDecimals={false} />
-          <Tooltip content={<DarkTooltip />} cursor={{ fill: "rgba(19,19,22,0.04)" }} />
+          <Tooltip content={<ChartTooltip />} cursor={{ fill: "rgba(19,19,22,0.04)" }} />
           <Bar dataKey="errors" name="error" stackId="t" fill={CHART.error} radius={[0, 0, 0, 0]} />
-          <Bar dataKey="ok" name="ok" stackId="t" fill={CHART.ok} radius={[3, 3, 0, 0]} />
+          <Bar dataKey="ok" name="ok" stackId="t" fill={CHART.ok} radius={[0, 0, 0, 0]} />
         </BarChart>
       </ResponsiveContainer>
     </ChartFrame>
@@ -188,9 +188,9 @@ export function FeedbackChart({ metrics }: { metrics: MetricsOverview }) {
               tickFormatter={(v: number) => String(Math.abs(v))}
             />
             <ReferenceLine y={0} stroke={CHART.axis} strokeWidth={1} />
-            <Tooltip content={<DarkTooltip signed />} cursor={{ fill: "rgba(19,19,22,0.04)" }} />
-            <Bar dataKey="down" name="down" fill={CHART.down} radius={[0, 0, 3, 3]} maxBarSize={26} />
-            <Bar dataKey="up" name="up" fill={CHART.up} radius={[3, 3, 0, 0]} maxBarSize={26} />
+            <Tooltip content={<ChartTooltip signed />} cursor={{ fill: "rgba(19,19,22,0.04)" }} />
+            <Bar dataKey="down" name="down" fill={CHART.down} radius={[0, 0, 0, 0]} maxBarSize={26} />
+            <Bar dataKey="up" name="up" fill={CHART.up} radius={[0, 0, 0, 0]} maxBarSize={26} />
           </BarChart>
         </ResponsiveContainer>
       )}
@@ -217,7 +217,7 @@ export function CostChart({ metrics }: { metrics: MetricsOverview }) {
             tickFormatter={(v: number) => (v >= 0.01 || v === 0 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`)}
             width={64}
           />
-          <Tooltip content={<DarkTooltip money />} cursor={{ stroke: CHART.axis, strokeWidth: 1 }} />
+          <Tooltip content={<ChartTooltip money />} cursor={{ stroke: CHART.axis, strokeWidth: 1 }} />
           <Area
             type="monotone"
             dataKey="cost"

@@ -83,7 +83,7 @@ export function AddToDataset({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-30 mt-1 w-64 rounded-md border border-line bg-iron-850 py-1 shadow-panel"
+          className="absolute right-0 top-full z-30 mt-1 w-64 rounded-md border border-line bg-white py-1 shadow-panel"
         >
           {feedback && (
             <p className="border-b border-line px-3 py-2 text-2xs text-ember">{feedback}</p>

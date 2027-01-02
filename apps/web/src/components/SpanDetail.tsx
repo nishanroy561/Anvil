@@ -25,7 +25,7 @@ function Section({
   return (
     <section className="border-b border-line px-4 py-3 last:border-b-0">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h3 className="font-mono text-2xs uppercase tracking-wider text-ink-faint">
+        <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-faint">
           {title}
         </h3>
         {action}
@@ -61,7 +61,7 @@ function Chunks({ output }: { output: unknown }) {
   return (
     <ol className="flex flex-col gap-2">
       {output.map((chunk, i) => (
-        <li key={i} className="rounded-md border border-line bg-iron-850 p-2.5">
+        <li key={i} className="border border-line bg-iron-850 p-2.5">
           <div className="mb-1.5 flex items-center gap-2 font-mono text-2xs text-ink-faint">
             <span className="text-span-retrieval">#{i + 1}</span>
             {chunk.metadata &&
@@ -152,18 +152,18 @@ export function SpanDetail({ span }: { span: Span }) {
           <CopyButton value={span.id} label="Copy span ID" />
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
           <CopyButton
             value={spanJson}
             label="Copy span JSON"
             text="JSON"
-            className="rounded-full border border-line px-2.5 py-1 hover:border-ink-muted"
+            className="border border-line bg-iron-850 px-2.5 py-1 hover:border-ember/35 hover:bg-[#EEF4FF] hover:text-ember"
           />
           <CopyButton
             value={curlSnippet}
             label="Copy reproducible cURL"
             text="cURL"
-            className="rounded-full border border-line px-2.5 py-1 hover:border-ink-muted"
+            className="border border-line bg-iron-850 px-2.5 py-1 hover:border-ember/35 hover:bg-[#EEF4FF] hover:text-ember"
           />
         </div>
       </div>
@@ -195,7 +195,7 @@ export function SpanDetail({ span }: { span: Span }) {
 
       {span.error && (
         <Section title="Error">
-          <pre className="whitespace-pre-wrap break-words rounded-md border border-status-error/30 bg-status-error/5 p-2.5 font-mono text-2xs leading-relaxed text-status-error">
+          <pre className="whitespace-pre-wrap break-words border border-status-error/30 bg-status-error/5 p-2.5 font-mono text-2xs leading-relaxed text-status-error">
             {span.error}
           </pre>
         </Section>

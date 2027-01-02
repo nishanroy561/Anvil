@@ -7,7 +7,7 @@ import type { Prompt, PromptVersion } from "@/lib/types";
 import { usePromptVersion } from "@/lib/usePromptVersion";
 import { TemperatureNote } from "@/components/evals/TemperatureNote";
 import { PromptVersionView } from "@/components/prompts/PromptVersionView";
-import { ErrorNote, Spinner } from "@/components/ui";
+import { ErrorNote, Select, Spinner } from "@/components/ui";
 
 function PickedVersion({
   prompt,
@@ -92,36 +92,29 @@ export function PromptPicker({
       <div className="flex flex-wrap gap-3">
         <label className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="text-2xs font-medium text-ink-muted">Saved prompt</span>
-          <select
+          <Select
+            aria-label="Saved prompt"
             value={prompt.id}
-            onChange={(e) => {
-              const next = prompts.find((p) => p.id === e.target.value);
+            onChange={(v) => {
+              const next = prompts.find((p) => p.id === v);
               if (next) choose(next);
             }}
-            className="field w-full min-w-0 cursor-pointer"
-          >
-            {prompts.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            options={prompts.map((p) => ({ value: p.id, label: p.name }))}
+            className="w-full min-w-0"
+          />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-2xs font-medium text-ink-muted">Version</span>
-          <select
-            value={number}
-            onChange={(e) => setNumber(Number(e.target.value))}
-            className="field cursor-pointer font-mono"
-          >
-            {Array.from({ length: prompt.latest_version }, (_, i) => prompt.latest_version - i).map(
-              (n) => (
-                <option key={n} value={n}>
-                  v{n}
-                </option>
-              ),
-            )}
-          </select>
+          <Select
+            aria-label="Version"
+            value={String(number)}
+            onChange={(v) => setNumber(Number(v))}
+            options={Array.from(
+              { length: prompt.latest_version },
+              (_, i) => prompt.latest_version - i,
+            ).map((n) => ({ value: String(n), label: `v${n}` }))}
+            className="font-mono"
+          />
         </label>
       </div>
       <PickedVersion prompt={prompt} number={number} onPick={onPick} />
